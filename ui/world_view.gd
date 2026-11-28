@@ -1190,7 +1190,7 @@ func _sync_sites_and_recruits() -> void:
 	var cost_m: int = world.next_outpost_cost().get("materiales", 0)
 	for st in world.sites:
 		var sn: Dictionary = _site_nodes[st["id"]]
-		var show := not st["founded"] and world.cell_explored(world.world_cell(st["pos"]))
+		var show: bool = not st["founded"] and world.cell_explored(world.world_cell(st["pos"]))
 		sn["root"].visible = show
 		if show:
 			if sn.has("flag"):
@@ -1210,7 +1210,7 @@ func _sync_chars() -> void:
 	for c in world.chars:
 		var cn: Dictionary = _char_nodes[c.id]
 		var root: Node3D = cn["root"]
-		var in_tower := c.alive and c.order["type"] == "operate" and world.grid.operators.get(c.order.get("i", -1), -1) == c.id
+		var in_tower: bool = c.alive and c.order["type"] == "operate" and world.grid.operators.get(c.order.get("i", -1), -1) == c.id
 		root.visible = c.alive and not in_tower
 		if not root.visible:
 			continue
@@ -1257,7 +1257,7 @@ func _sync_chars() -> void:
 				wm.material_override = Art.mat(Color(0.42, 0.28, 0.15) if is_melee else Color(0.18, 0.18, 0.22), 0.4, 0.6)
 
 		var is_sel := selected.has(c.id)
-		var is_hold := c.order["type"] == "hold"
+		var is_hold: bool = c.order["type"] == "hold"
 		cn["ring"].visible = is_sel or is_hold
 		if cn["ring"].visible:
 			cn["ring"].material_override = _ring_hold_mat if is_hold else _ring_sel_mat

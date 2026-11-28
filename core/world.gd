@@ -249,7 +249,7 @@ func _build_map() -> void:
 			var range_: Array = poi["lugares"][lugar_id]
 			var n := rng.randi_range(range_[0], range_[1])
 			var ldef: Dictionary = lugar_defs[lugar_id]
-			var big_bld := lugar_id in ["hospital", "supermercado", "almacen", "deposito_militar"]
+			var big_bld: bool = lugar_id in ["hospital", "supermercado", "almacen", "deposito_militar"]
 			for _b in n:
 				for _try in 55:
 					var bw := rng.randi_range(5, 7) if big_bld else rng.randi_range(4, 5)
@@ -743,7 +743,7 @@ func tick() -> void:
 	var calive := PackedByteArray()
 	for c in chars:
 		cpos.append(c.pos)
-		var in_tower := c.alive and c.order["type"] == "operate" and grid.operators.get(c.order.get("i", -1), -1) == c.id
+		var in_tower: bool = c.alive and c.order["type"] == "operate" and grid.operators.get(c.order.get("i", -1), -1) == c.id
 		calive.append(1 if (c.alive and not in_tower) else 0)
 	swarm.step(tick_dt, grid, field, central_pos(), cpos, calive)
 	if not swarm.trap_log.is_empty():
