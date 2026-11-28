@@ -131,7 +131,8 @@ func _wav(duration: float, f: Callable, loop: bool = false) -> AudioStreamWAV:
 	bytes.resize(n * 2)
 	for i in n:
 		var t := float(i) / RATE
-		var v: float = clampf(f.call(t, duration), -1.0, 1.0)
+		var sample: float = float(f.call(t, duration))
+		var v: float = clampf(sample, -1.0, 1.0)
 		bytes.encode_s16(i * 2, int(v * 32000.0))
 	var s := AudioStreamWAV.new()
 	s.format = AudioStreamWAV.FORMAT_16_BITS
@@ -173,7 +174,8 @@ func _build_streams() -> void:
 	_streams["heal"] = _wav(0.34, func(t, _d): return (sin(TAU * 440.0 * t) + sin(TAU * 660.0 * t) * 0.5) * 0.24 * exp(-t * 7.5))
 	_streams["death"] = _wav(0.7, func(t, d): return sin(TAU * (260.0 - 180.0 * t / d) * t) * 0.45 * (1.0 - t / d))
 	_streams["wave"] = _wav(1.5, func(t, d): return (sin(TAU * 110.0 * t) + sin(TAU * 165.0 * t) * 0.6 + sin(TAU * 220.0 * t) * 0.3) * 0.25 * minf(t * 8.0, 1.0) * (1.0 - t / d))
-	_streams["recruit"] = _wav(0.5, func(t, _d): return sin(TAU * [392.0, 494.0, 587.0][mini(int(t / 0.16), 2)] * t) * 0.28 * exp(-fmod(t, 0.16) * 7.0))
+	var recruit_notes: Array[float] = [392.0, 494.0, 587.0]
+	_streams["recruit"] = _wav(0.5, func(t, _d): return sin(TAU * recruit_notes[mini(int(t / 0.16), 2)] * t) * 0.28 * exp(-fmod(t, 0.16) * 7.0))
 	_streams["blip"] = _wav(0.12, func(t, _d): return sin(TAU * 700.0 * t) * 0.3 * exp(-t * 25.0))
 	_streams["break"] = _wav(0.35, func(t, d): return (_noise() * 0.7 + sin(TAU * (120.0 - 70.0 * t / d) * t) * 0.5) * exp(-t * 11.0))
 	_streams["groan"] = _wav(0.9, func(t, d): return (sin(TAU * (70.0 + 25.0 * sin(t * 6.0)) * t) * 0.5 + _noise() * 0.12 * sin(t * 9.0)) * sin(PI * t / d))

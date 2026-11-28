@@ -19,10 +19,10 @@ static func exists(slot: int = -1) -> bool:
 	return FileAccess.file_exists(slot_path(slot))
 
 static func any_exists() -> bool:
-	if exists(-1):
+	if not read_raw(-1).is_empty():
 		return true
 	for s in SLOT_COUNT:
-		if exists(s):
+		if not read_raw(s).is_empty():
 			return true
 	return false
 
@@ -43,7 +43,9 @@ static func read_raw(slot: int = -1) -> Dictionary:
 	if typeof(d) != TYPE_DICTIONARY:
 		return {}
 	var ver := int(d.get("v", 0))
-	if ver < 1 or ver > WorldSave.VERSION:
+	if ver != WorldSave.VERSION:
+		return {}
+	if typeof(d.get("explored")) != TYPE_STRING or typeof(d.get("pieces")) != TYPE_ARRAY or typeof(d.get("chars")) != TYPE_ARRAY:
 		return {}
 	return d
 

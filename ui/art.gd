@@ -321,8 +321,8 @@ static func zombie_mesh(kind: int, type_id: String = "") -> Mesh:
 	var key := "%d|%s" % [kind, type_id]
 	if _zombie_meshes.has(key):
 		return _zombie_meshes[key]
-	var default_ids := ["caminante", "corredor", "bruto", "acechador", "titan"]
-	var tid := type_id if type_id != "" else (default_ids[kind] if kind < default_ids.size() else "caminante")
+	var default_ids: Array[String] = ["caminante", "corredor", "bruto", "acechador", "titan"]
+	var tid: String = type_id if type_id != "" else (default_ids[kind] if kind >= 0 and kind < default_ids.size() else "caminante")
 	var custom := _try_load_mesh("entidades", tid)
 	if custom != null:
 		_zombie_meshes[key] = custom

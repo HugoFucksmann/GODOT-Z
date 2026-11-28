@@ -710,10 +710,15 @@ func cmd_loot(cids: Array, container_id: int, queue: bool = false) -> void:
 func cmd_recruit(cids: Array, recruit_id: int) -> String:
 	if cids.is_empty():
 		return "sin_personaje"
+	if recruit_id < 0 or recruit_id >= recruits.size():
+		return "invalido"
 	var r: Dictionary = recruits[recruit_id]
 	if r["taken"]:
 		return "ya_reclutado"
-	_assign(chars[cids[0]], {"type": "recruit", "rid": recruit_id})
+	var cid: int = int(cids[0])
+	if cid < 0 or cid >= chars.size() or not chars[cid].alive:
+		return "sin_personaje"
+	_assign(chars[cid], {"type": "recruit", "rid": recruit_id})
 	return ""
 
 ## Devuelve "" si salió bien o el motivo.
@@ -783,11 +788,13 @@ func cmd_help_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> void:
 			_assign(chars[id], {"type": "upgrade", "i": i}, queue)
 
 func cmd_repair(cids: Array, cell: Vector2i, chain: bool = false, queue: bool = false) -> void:
+	if not grid.in_bounds(cell.x, cell.y):
+		return
 	var i := grid.idx(cell.x, cell.y)
 	if grid.piece[i] == "":
 		return
 	for id in cids:
-		if chars[id].alive:
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "repair", "i": i, "chain": chain}, queue)
 
 func cmd_repair_damaged(cids: Array) -> String:
@@ -818,20 +825,25 @@ func _next_damaged_idx() -> int:
 	return best
 
 func cmd_operate(cid: int, cell: Vector2i) -> String:
+	if not grid.in_bounds(cell.x, cell.y):
+		return "fuera_de_rango"
+	if cid < 0 or cid >= chars.size() or not chars[cid].alive:
+		return "sin_personaje"
 	var i := grid.idx(cell.x, cell.y)
 	var id := grid.piece[i]
-	if id == "" or not grid.defs[id].get("requiere_operador", false):
+	if id == "" or not grid.defs.has(id) or not grid.defs[id].get("requiere_operador", false):
 		return "no_es_de_puesto"
-	if grid.operators.has(i) and grid.operators[i] != cid and chars[grid.operators[i]].alive:
+	if grid.operators.has(i) and grid.operators[i] != cid and grid.operators[i] >= 0 and grid.operators[i] < chars.size() and chars[grid.operators[i]].alive:
 		return "ocupado"
-	if chars[cid].alive:
-		_assign(chars[cid], {"type": "operate", "i": i})
+	_assign(chars[cid], {"type": "operate", "i": i})
 	return ""
 
 ## Fundar un puesto avanzado: el sitio debe estar limpio de zombies y se pagan materiales al llegar.
 func cmd_found(cids: Array, site_id: int, queue: bool = false) -> String:
 	if cids.is_empty():
 		return "sin_personaje"
+	if site_id < 0 or site_id >= sites.size():
+		return "invalido"
 	var s: Dictionary = sites[site_id]
 	if s["founded"]:
 		return "ya_fundado"
@@ -839,9 +851,10 @@ func cmd_found(cids: Array, site_id: int, queue: bool = false) -> String:
 		return "limite_puestos"
 	if not can_afford(next_outpost_cost()):
 		return "sin_materiales"
-	if not chars[cids[0]].alive:
+	var cid: int = int(cids[0])
+	if cid < 0 or cid >= chars.size() or not chars[cid].alive:
 		return "muerto"
-	_assign(chars[cids[0]], {"type": "found", "site": site_id}, queue)
+	_assign(chars[cid], {"type": "found", "site": site_id}, queue)
 	return ""
 
 func cmd_demolish(cell: Vector2i) -> bool:
@@ -1818,6 +1831,9 @@ func _do_upgrade(c: Character, dt: float) -> void:
 
 func _do_repair(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
+	if i < 0 or i >= grid.piece.size():
+		_finish_order(c)
+		return
 	var id := grid.piece[i]
 	if id == "" or grid.hp[i] >= grid.max_hp(id):
 		if c.order.get("chain", false):
@@ -1844,7 +1860,7 @@ func _do_repair(c: Character, dt: float) -> void:
 
 func _do_operate(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
-	if grid.piece[i] == "":
+	if i < 0 or i >= grid.piece.size() or grid.piece[i] == "":
 		_finish_order(c)
 		return
 	var cell := grid.cell_of(i)

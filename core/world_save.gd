@@ -112,23 +112,49 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 
 ## Crea un World a partir de un guardado.
 static func from_dict(data: Dictionary, d: Dictionary) -> World:
-	var w := World.new(data, int(d["seed"]), false, false)
+	if int(d.get("v", 0)) != VERSION:
+		return null
+	var exp_raw: PackedByteArray = Marshalls.base64_to_raw(str(d.get("explored", "")))
+	var w := World.new(data, int(d.get("seed", 1)), false, false)
 	var g := w.grid
+	if exp_raw.size() != g.width * g.height:
+		return null
 	w.chars.clear()
 	w._deposit_t.clear()
-	for p in d["pieces"]:
+	for p in d.get("pieces", []):
+		if not (p is Array) or p.size() < 3:
+			continue
 		var i := int(p[0])
+		if i < 0 or i >= g.piece.size():
+			continue
 		if i == g.central_idx:
 			g.hp[i] = float(p[2])
 			continue
-		g._put(i, p[1])
+		var pid := str(p[1])
+		if not g.defs.has(pid):
+			continue
+		g._put(i, pid)
 		g.hp[i] = float(p[2])
-	for b in d["blueprints"]:
-		g.blueprints[int(b[0])] = {"id": b[1], "progress": float(b[2])}
+	for b in d.get("blueprints", []):
+		if not (b is Array) or b.size() < 3:
+			continue
+		var bi := int(b[0])
+		var bid := str(b[1])
+		if bi >= 0 and bi < g.piece.size() and g.defs.has(bid):
+			g.blueprints[bi] = {"id": bid, "progress": float(b[2])}
 	for u in d.get("upgrades", []):
-		g.upgrades[int(u[0])] = {"id": u[1], "progress": float(u[2])}
-	for o in d["operators"]:
-		g.operators[int(o[0])] = int(o[1])
+		if not (u is Array) or u.size() < 3:
+			continue
+		var ui := int(u[0])
+		var uid := str(u[1])
+		if ui >= 0 and ui < g.piece.size() and g.defs.has(uid):
+			g.upgrades[ui] = {"id": uid, "progress": float(u[2])}
+	for o in d.get("operators", []):
+		if not (o is Array) or o.size() < 2:
+			continue
+		var oi := int(o[0])
+		if oi >= 0 and oi < g.piece.size():
+			g.operators[oi] = int(o[1])
 	g.version += 1
 	g.cell_changed.emit(0)
 	var saved_sites: Array = d.get("sites", [])
@@ -139,11 +165,13 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	w.buildings.clear()
 	w._rasterize_rivers_and_bridges()
 	for b in d.get("buildings", []):
+		if not (b is Array) or b.size() < 5:
+			continue
 		var rect := Rect2i(int(b[0]), int(b[1]), int(b[2]), int(b[3]))
 		w.buildings.append({"rect": rect, "lugar": b[4]})
 		w._mark_building_walls(rect)
 	w._sync_nav_terrain()
-	for cd in d["chars"]:
+	for cd in d.get("chars", []):
 		var c := Character.new()
 		c.id = int(cd["id"])
 		c.char_name = cd["name"]
@@ -167,7 +195,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		w.chars.append(c)
 		w._deposit_t[c.id] = World.DEPOSIT_EVERY
 	w.containers.clear()
-	for cd in d["containers"]:
+	for cd in d.get("containers", []):
 		var c := LootContainer.new()
 		c.id = int(cd["id"])
 		c.pos = _fv(cd["pos"])
@@ -180,9 +208,9 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.is_body = bool(cd["body"])
 		c.body_name = cd["bname"]
 		w.containers[c.id] = c
-	w._next_container_id = int(d["next_container"])
+	w._next_container_id = int(d.get("next_container", 1))
 	w.recruits.clear()
-	for r in d["recruits"]:
+	for r in d.get("recruits", []):
 		var st: Dictionary = r["stats"]
 		w.recruits.append({"id": int(r["id"]), "pos": _fv(r["pos"]), "taken": bool(r["taken"]),
 			"stats": {"vida": int(st["vida"]), "armas": st["armas"], "manejo": int(st["manejo"])}})
@@ -207,28 +235,28 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	else:
 		w._build_communities()
 	w.swarm.clear()
-	for z in d["zombies"]:
+	for z in d.get("zombies", []):
 		var u := w.swarm.add(z[1], Vector2(float(z[4]), float(z[5])), int(z[2]), Vector2(float(z[7]), float(z[8])), float(z[9]))
 		var i := w.swarm.index_of(u)
 		w.swarm.uid[i] = int(z[0])
 		w.swarm.state[i] = int(z[3])
 		w.swarm.hp[i] = float(z[6])
-	w.swarm._next_uid = int(d["next_uid"])
-	w.swarm.kills = int(d["kills"])
+	w.swarm._next_uid = int(d.get("next_uid", 1))
+	w.swarm.kills = int(d.get("kills", 0))
 	w.swarm.trap_kills = int(d.get("trap_kills", 0))
-	w.reserve = _ints(d["reserve"])
-	w.inventory = d["inventory"]
-	w.explored = Marshalls.base64_to_raw(d["explored"])
-	w.game_time = float(d["time"])
+	w.reserve = _ints(d.get("reserve", {}))
+	w.inventory = d.get("inventory", [])
+	w.explored = exp_raw
+	w.game_time = float(d.get("time", 0.0))
 	w.day_time = float(d.get("day_time", w.day_time))
 	w._was_night = bool(d.get("was_night", w.is_night()))
-	w.wave_n = int(d["wave_n"])
-	w.next_wave_t = float(d["next_wave_t"])
+	w.wave_n = int(d.get("wave_n", 0))
+	w.next_wave_t = float(d.get("next_wave_t", 90.0))
 	w.next_wave_angle = float(d.get("wave_angle", w.next_wave_angle))
-	w.wave_warned = bool(d["wave_warned"])
-	w.last_wave_size = int(d["last_wave_size"])
-	w._food_acc = float(d["food_acc"])
-	w._water_acc = float(d["water_acc"])
+	w.wave_warned = bool(d.get("wave_warned", false))
+	w.last_wave_size = int(d.get("last_wave_size", 0))
+	w._food_acc = float(d.get("food_acc", 0.0))
+	w._water_acc = float(d.get("water_acc", 0.0))
 	w._recompute_field()
 	w._update_fog()
 	return w

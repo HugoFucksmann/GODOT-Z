@@ -94,19 +94,20 @@ func _ready() -> void:
 
 	_add_section(body, "Atajos de teclado (clic para cambiar)")
 	for act in GameSettings.DEFAULT_KEYS.keys():
+		var act_id: String = str(act)
 		var row := HBoxContainer.new()
 		body.add_child(row)
 		var lbl := Label.new()
-		lbl.text = GameSettings.KEY_LABELS.get(act, act)
+		lbl.text = GameSettings.KEY_LABELS.get(act_id, act_id)
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(lbl)
 		var kb := Button.new()
 		kb.custom_minimum_size = Vector2(150, 28)
 		kb.pressed.connect(func():
-			_rebinding = act
+			_rebinding = act_id
 			refresh())
 		row.add_child(kb)
-		_key_btns[act] = kb
+		_key_btns[act_id] = kb
 
 	var foot := HBoxContainer.new()
 	vb.add_child(foot)

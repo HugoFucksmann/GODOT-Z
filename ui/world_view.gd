@@ -645,7 +645,7 @@ func flash(text: String) -> void:
 func selected_chars() -> Array[Character]:
 	var out: Array[Character] = []
 	for id in selected:
-		if world.chars[id].alive:
+		if id >= 0 and id < world.chars.size() and world.chars[id].alive:
 			out.append(world.chars[id])
 	return out
 
@@ -1029,7 +1029,7 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
-	if _drag_building and build_piece != "" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
+	if _drag_building and build_piece != "" and world.grid.defs.has(build_piece) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
 		world.cmd_build([], _hover, build_piece)
 	if _msg_t > 0.0:
 		_msg_t -= delta
@@ -1755,6 +1755,8 @@ func _update_overlays() -> void:
 	pst.begin(Mesh.PRIMITIVE_LINES)
 	var has_paths := false
 	for id in selected:
+		if id < 0 or id >= world.chars.size():
+			continue
 		var c := world.chars[id]
 		if not c.alive:
 			continue

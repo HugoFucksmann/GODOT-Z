@@ -339,10 +339,14 @@ func _build() -> void:
 	_mini_tex = ImageTexture.create_from_image(_mini_img)
 	_mini = Control.new()
 	_mini.custom_minimum_size = Vector2(MINI, MINI)
-	_mini.size = Vector2(MINI, MINI)
-	_mini.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	_mini.position = Vector2(-MINI - 8, -MINI - 8)
-	_mini.size = Vector2(MINI, MINI)
+	_mini.anchor_left = 1.0
+	_mini.anchor_right = 1.0
+	_mini.anchor_top = 1.0
+	_mini.anchor_bottom = 1.0
+	_mini.offset_left = -MINI - 8.0
+	_mini.offset_right = -8.0
+	_mini.offset_top = -MINI - 8.0
+	_mini.offset_bottom = -8.0
 	_mini.mouse_filter = Control.MOUSE_FILTER_STOP
 	_mini.draw.connect(_draw_minimap)
 	_mini.gui_input.connect(_on_mini_input)
@@ -375,10 +379,11 @@ func _build() -> void:
 	btabs.add_theme_constant_override("separation", 6)
 	bvb.add_child(btabs)
 	for cat_pair in [["todas", "Todas"], ["bloques", "Bloques"], ["barricadas", "Barricadas"], ["puertas", "Puertas"], ["trampas", "Trampas"], ["defensas", "Defensas"], ["produccion", "Producción"]]:
+		var cat_id: String = str(cat_pair[0])
 		var cb := Button.new()
-		cb.text = cat_pair[1]
+		cb.text = str(cat_pair[1])
 		cb.pressed.connect(func():
-			_build_cat = cat_pair[0]
+			_build_cat = cat_id
 			_refresh_build_catalog())
 		btabs.add_child(cb)
 	var bsc := ScrollContainer.new()
@@ -478,7 +483,19 @@ func _build() -> void:
 	_help_panel.visible = false
 	_root.add_child(_help_panel)
 
-	# Slots de guardado/carga
+	_menu_overlay = _make_overlay("PAUSA", [
+		["Continuar", func(): resume_requested.emit()],
+		["Guardar rápido", func(): save_requested.emit()],
+		["Guardar / Cargar Slots", _open_slots_panel],
+		["Opciones y controles", func():
+			_options_panel.refresh()
+			_options_panel.visible = true
+			_options_panel.move_to_front()],
+		["Guardar y volver al menú", func(): menu_requested.emit()],
+	])
+	_pause_label = _menu_overlay.get_meta("body")
+
+	# Slots de guardado/carga (se agregan después de _menu_overlay para quedar arriba al abrirlos desde Pausa)
 	_slots_panel = PanelContainer.new()
 	_slots_panel.add_theme_stylebox_override("panel", _panel_style(0.96))
 	_slots_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -491,7 +508,7 @@ func _build() -> void:
 	_slots_panel.add_child(_slots_box)
 	_root.add_child(_slots_panel)
 
-	# Opciones
+	# Opciones (también por encima de _menu_overlay)
 	_options_panel = OptionsPanel.new()
 	_options_panel.visible = false
 	_options_panel.settings_changed.connect(func():
@@ -500,16 +517,6 @@ func _build() -> void:
 			_help_lbl.text = _build_help_text())
 	_root.add_child(_options_panel)
 
-	_menu_overlay = _make_overlay("PAUSA", [
-		["Continuar", func(): resume_requested.emit()],
-		["Guardar rápido", func(): save_requested.emit()],
-		["Guardar / Cargar Slots", _open_slots_panel],
-		["Opciones y controles", func():
-			_options_panel.refresh()
-			_options_panel.visible = true],
-		["Guardar y volver al menú", func(): menu_requested.emit()],
-	])
-	_pause_label = _menu_overlay.get_meta("body")
 	_defeat_overlay = _make_overlay("DERROTA", [
 		["Reintentar", func(): restart_requested.emit()],
 		["Menú principal", func(): menu_requested.emit()],
@@ -1003,10 +1010,11 @@ func _update_equipment() -> void:
 			sl_lbl.add_theme_font_size_override("font_size", 11)
 			slot_row.add_child(sl_lbl)
 			if sl_v != "":
+				var char_id: int = c.id
 				var ub := Button.new()
 				ub.text = "Quitar"
 				ub.add_theme_font_size_override("font_size", 10)
-				ub.pressed.connect(func(): view._report(world.cmd_unequip(c.id, sl_k)))
+				ub.pressed.connect(func(): view._report(world.cmd_unequip(char_id, sl_k)))
 				slot_row.add_child(ub)
 		_equip_box.add_child(cbox)
 
@@ -1022,16 +1030,20 @@ func _update_equipment() -> void:
 			drow.add_theme_constant_override("separation", 6)
 			_equip_box.add_child(drow)
 			for k in sc.loot:
+				var loot_k: String = str(k)
+				var loot_amt: int = int(sc.loot.get(k, 1))
 				var db := Button.new()
-				db.text = "Soltar %d %s" % [sc.loot[k], k]
+				db.text = "Soltar %d %s" % [loot_amt, loot_k]
 				db.add_theme_font_size_override("font_size", 11)
-				db.pressed.connect(func(): world.cmd_drop_loot(sc.id, k, int(sc.loot.get(k, 1))))
+				db.pressed.connect(func(): world.cmd_drop_loot(sc.id, loot_k, loot_amt))
 				drow.add_child(db)
 			for k in sc.ammo:
+				var ammo_k: String = str(k)
+				var ammo_amt: int = int(sc.ammo.get(k, 1))
 				var db := Button.new()
-				db.text = "Soltar %d %s" % [sc.ammo[k], k]
+				db.text = "Soltar %d %s" % [ammo_amt, ammo_k]
 				db.add_theme_font_size_override("font_size", 11)
-				db.pressed.connect(func(): world.cmd_drop_loot(sc.id, k, int(sc.ammo.get(k, 1))))
+				db.pressed.connect(func(): world.cmd_drop_loot(sc.id, ammo_k, ammo_amt))
 				drow.add_child(db)
 
 	var c_hdr := Label.new()
@@ -1065,17 +1077,18 @@ func _update_equipment() -> void:
 		_equip_box.add_child(e)
 	var seen := {}
 	for id in world.inventory:
-		if seen.has(id):
+		var item_id: String = str(id)
+		if seen.has(item_id):
 			continue
-		seen[id] = true
+		seen[item_id] = true
 		var b := Button.new()
-		b.text = "Equipar " + _item_label(id)
+		b.text = "Equipar " + _item_label(item_id)
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.disabled = sel.is_empty()
 		b.pressed.connect(func():
 			var ss := view.selected_chars()
 			if not ss.is_empty():
-				var err := world.cmd_equip(ss[0].id, id)
+				var err := world.cmd_equip(ss[0].id, item_id)
 				if err != "":
 					view.flash("No domina ese tipo de arma" if err == "no_domina" else err))
 		_equip_box.add_child(b)
@@ -1200,6 +1213,7 @@ func _refresh_community() -> void:
 func _open_slots_panel() -> void:
 	_refresh_slots_panel()
 	_slots_panel.visible = true
+	_slots_panel.move_to_front()
 
 func _refresh_slots_panel() -> void:
 	for ch in _slots_box.get_children():
