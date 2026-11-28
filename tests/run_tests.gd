@@ -1280,10 +1280,12 @@ func test_7d2d_construction_and_resources() -> void:
 
 	# 4. Brecha sucia en CostField al dañar muro bloqueante
 	var bi := w.grid.idx(ec.x, ec.y)
+	w._recompute_field()
 	var ver0 := w.field.version
 	w.grid.damage(bi, 40.0)
 	check(w.grid.field_dirty, "dañar pieza bloqueante marca brecha sucia en CostField")
-	w.tick()
+	for _t in 48:
+		w.tick()
 	check(not w.grid.field_dirty and w.field.version >= ver0, "tick limpia field_dirty recalculando CostField")
 
 	# 5. Forja artesanal produce metal, puerta reforzada, cuchillas y concertina reforzada

@@ -321,17 +321,7 @@ func _build_map() -> void:
 	var occupied: Array[Rect2i] = []
 	var keepout := Vector2(grid.central)
 	var mapa: Dictionary = data["mapa"]
-	var corridors: Array = [] # [Vector2 a, Vector2 b, float pad]
-	for rd in mapa.get("carreteras", []):
-		var pts: Array = rd["puntos"]
-		var pad: float = 3.0 if rd.get("tipo", "tierra") == "asfalto" else 2.2
-		for k in pts.size() - 1:
-			corridors.append([Vector2(pts[k][0], pts[k][1]), Vector2(pts[k + 1][0], pts[k + 1][1]), pad])
-	for rv in mapa.get("rios", []):
-		var rpts: Array = rv["puntos"]
-		var rpad: float = float(rv.get("ancho", 4.0)) * 0.5 + 2.0
-		for k in rpts.size() - 1:
-			corridors.append([Vector2(rpts[k][0], rpts[k][1]), Vector2(rpts[k + 1][0], rpts[k + 1][1]), rpad])
+	var corridors := _build_map_corridors()
 	var poi_keepouts: Array = []
 	for r_pt in mapa.get("reclutas", []):
 		var rp := Vector2(r_pt["pos"][0], r_pt["pos"][1]) + Vector2(0.5, 0.5)
@@ -470,6 +460,29 @@ func _build_map() -> void:
 		rid += 1
 	_spawn_resource_nodes(corridors, occupied)
 	_build_communities()
+
+func _build_map_corridors() -> Array:
+	var mapa: Dictionary = data["mapa"]
+	var corridors: Array = [] # [Vector2 a, Vector2 b, float pad]
+	for rd in mapa.get("carreteras", []):
+		var pts: Array = rd["puntos"]
+		var pad: float = 3.0 if rd.get("tipo", "tierra") == "asfalto" else 2.2
+		for k in pts.size() - 1:
+			corridors.append([Vector2(pts[k][0], pts[k][1]), Vector2(pts[k + 1][0], pts[k + 1][1]), pad])
+	for rv in mapa.get("rios", []):
+		var rpts: Array = rv["puntos"]
+		var rpad: float = float(rv.get("ancho", 4.0)) * 0.5 + 2.0
+		for k in rpts.size() - 1:
+			corridors.append([Vector2(rpts[k][0], rpts[k][1]), Vector2(rpts[k + 1][0], rpts[k + 1][1]), rpad])
+	return corridors
+
+func ensure_resource_nodes() -> void:
+	if not resource_nodes.is_empty():
+		return
+	var occupied: Array[Rect2i] = []
+	for b in buildings:
+		occupied.append(b["rect"])
+	_spawn_resource_nodes(_build_map_corridors(), occupied)
 
 func _spawn_resource_nodes(corridors: Array, occupied: Array[Rect2i]) -> void:
 	var target_total := 66

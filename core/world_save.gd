@@ -237,6 +237,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 			"respawn_in": float(nd.get("respawn", -1.0)),
 		}
 	w._next_node_id = int(d.get("next_node", 1))
+	if not d.has("nodes"):
+		w.ensure_resource_nodes()
 	w.recruits.clear()
 	for r in d.get("recruits", []):
 		var st: Dictionary = r["stats"]
@@ -273,6 +275,16 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	w.swarm.kills = int(d.get("kills", 0))
 	w.swarm.trap_kills = int(d.get("trap_kills", 0))
 	w.reserve = _ints(d.get("reserve", {}))
+	if w.reserve.has("materiales"):
+		var legacy_mat: int = int(w.reserve.get("materiales", 0))
+		w.reserve.erase("materiales")
+		if legacy_mat > 0:
+			var w_part := int(ceil(float(legacy_mat) * 0.5))
+			var s_part := int(floor(float(legacy_mat) * 0.35))
+			var m_part := maxi(legacy_mat - w_part - s_part, 0)
+			w.reserve["madera"] = int(w.reserve.get("madera", 0)) + w_part
+			w.reserve["piedra"] = int(w.reserve.get("piedra", 0)) + s_part
+			w.reserve["metal"] = int(w.reserve.get("metal", 0)) + m_part
 	w.inventory = d.get("inventory", [])
 	w.explored = exp_raw
 	w.game_time = float(d.get("time", 0.0))

@@ -895,6 +895,8 @@ func clear_manual_input() -> void:
 	_panning = false
 	_rotating = false
 	_drag_building = false
+	_drag_upgrading = false
+	_last_drag_cell = Vector2i(-999, -999)
 	if world != null:
 		world.manual_move_dir = Vector2.ZERO
 
@@ -1320,7 +1322,7 @@ func _report(err: String) -> void:
 		"ya_fundado": "Ya hay un puesto ahí", "limite_puestos": "Alcanzaste el máximo de puestos",
 		"sin_danios": "No hay estructuras dañadas", "sin_pieza": "No hay ninguna estructura ahí",
 		"ya_mejorando": "Esa pieza ya se está mejorando", "nivel_maximo": "Ya está en su nivel máximo",
-		"requiere_reparar": "Repará la estructura antes de mejorarla (R o clic derecho)",
+		"requiere_reparar": "Repará la estructura antes de mejorarla (%s o clic derecho)" % GameSettings.key_name("repair"),
 		"requiere_banco": "Necesitás construir un Banco de munición",
 		"muy_lejos": "Acercá un personaje al campamento para interactuar",
 		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
@@ -2156,6 +2158,10 @@ func _sync_chars() -> void:
 			"loot":
 				if c.work > 0.0:
 					work_ratio = c.work / world.bal["jugador"]["tiempo_saqueo"]
+			"gather":
+				if c.work > 0.0:
+					work_ratio = c.work / World.NODE_GATHER_TIME
+					work_col = Color(0.95, 0.72, 0.35)
 			"build":
 				var bi := int(c.order.get("i", -1))
 				if world.grid.blueprints.has(bi):
@@ -2516,9 +2522,12 @@ func _on_piece_fx(cell: Vector2i, id: String, built: bool) -> void:
 	if not built and Vector2(cell).distance_to(camera_center()) < 22.0:
 		_shake_amp = maxf(_shake_amp, 0.22)
 	var p3 := Vector3((cell.x + 0.5) * TILE, 0.6, (cell.y + 0.5) * TILE)
+	var mat_id := str(world.grid.defs.get(id, {}).get("material", ""))
 	var col := Color(0.75, 0.65, 0.45, 0.9) if built else Color(0.45, 0.3, 0.18, 0.95)
-	if id == "muro_metal" or id == "torreta":
+	if mat_id == "metal":
 		col = Color(0.6, 0.65, 0.7, 0.95)
+	elif mat_id == "piedra":
+		col = Color(0.64, 0.64, 0.60, 0.95) if built else Color(0.46, 0.46, 0.44, 0.95)
 	for _k in 6:
 		var sp := MeshInstance3D.new()
 		var bm := BoxMesh.new()
@@ -2693,7 +2702,7 @@ func _update_overlays() -> void:
 			else:
 				_hover_mat.albedo_color = Color(1.0, 0.3, 0.3, 0.4)
 				if err == "requiere_reparar":
-					_hover_lbl.text = "Reparar antes de mejorar (clic der. / R)"
+					_hover_lbl.text = "Reparar antes de mejorar (clic der. / %s)" % GameSettings.key_name("repair")
 				elif err == "sin_pieza":
 					_hover_lbl.text = "Sin pieza"
 				elif err == "ya_mejorando":
