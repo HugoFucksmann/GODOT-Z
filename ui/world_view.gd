@@ -1294,7 +1294,7 @@ func _sync_chars() -> void:
 
 func _sync_zombies() -> void:
 	var sw := world.swarm
-	var counts := [0, 0, 0]
+	var counts: Array[int] = [0, 0, 0]
 	var c0 := world.central_pos()
 	var bar_i := 0
 	var cam_c := camera_center()
@@ -1303,7 +1303,7 @@ func _sync_zombies() -> void:
 		if not world.cell_visible(world.cell_of(p)):
 			continue
 		var k := sw.kind[i]
-		var slot := counts[k]
+		var slot: int = counts[k]
 		if slot >= MAX_ZOMBIES_PER_KIND:
 			continue
 		counts[k] = slot + 1

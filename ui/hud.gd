@@ -9,7 +9,6 @@ signal restart_requested
 signal save_requested
 
 const MINI := 184.0
-const BUILD_ORDER := WorldView.BUILD_ORDER
 
 var world: World
 var view: WorldView

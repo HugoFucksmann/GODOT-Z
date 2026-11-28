@@ -260,7 +260,9 @@ func test_wave() -> void:
 	print("oleadas")
 	var w := World.new(_data, 11, false, false)
 	var warned := [false]
-	w.alert.connect(func(t, _l): if t.contains("camino"): warned[0] = true)
+	w.alert.connect(func(t, _l):
+		if t.contains("camino"):
+			warned[0] = true)
 	w.game_time = w.next_wave_t - 10.0
 	w.tick()
 	check(warned[0], "avisa con anticipación")

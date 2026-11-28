@@ -31,7 +31,9 @@ func setup(w: World, v: WorldView) -> void:
 			_trap_t = 0.18
 			_play_at(pos, "trap", -11.0))
 	w.sfx.connect(func(kind): play(kind, -4.0))
-	w.alert.connect(func(_t, level): if level == 1: play("blip", -12.0))
+	w.alert.connect(func(_t, level):
+		if level == 1:
+			play("blip", -12.0))
 
 func _play_at(tile_pos: Vector2, kind: String, base_db: float) -> void:
 	if _view == null:
