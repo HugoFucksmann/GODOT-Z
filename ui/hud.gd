@@ -1372,7 +1372,7 @@ func _draw_map_layers(ctrl: Control, px_size: float, detailed: bool) -> void:
 		ctrl.draw_circle(wp, 5.5 if detailed else 3.2, Color(1.0, 0.22, 0.2))
 
 	for c in world.alive_chars():
-		var col := WorldView.CHAR_COLORS[c.id % 6]
+		var col: Color = WorldView.CHAR_COLORS[c.id % 6]
 		ctrl.draw_circle(c.pos * s, 4.5 if detailed else 2.5, col)
 		if detailed:
 			ctrl.draw_string(ThemeDB.fallback_font, c.pos * s + Vector2(6, 4), "F%d" % (c.id + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)

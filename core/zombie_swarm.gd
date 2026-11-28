@@ -315,10 +315,10 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 	if ni != old_idx and grid.is_terrain_blocked(ni):
 		# Deslizar por eje libre para bordear agua o muros de edificio.
 		var moved := false
-		for alt in [Vector2(dir.x, 0.0), Vector2(0.0, dir.y)]:
+		for alt: Vector2 in [Vector2(dir.x, 0.0), Vector2(0.0, dir.y)]:
 			if alt.length_squared() < 0.01:
 				continue
-			var cand := p + alt.normalized() * step_len
+			var cand: Vector2 = p + alt.normalized() * step_len
 			var cx := clampi(int(cand.x), 0, w - 1)
 			var cy := clampi(int(cand.y), 0, grid.height - 1)
 			var ci := cy * w + cx
