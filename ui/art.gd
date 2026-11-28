@@ -350,28 +350,42 @@ static func zombie_mesh(kind: int, type_id: String = "") -> Mesh:
 	var is_heavy := (tid == "bruto" or tid == "titan" or kind == 2 or kind == 4)
 	var is_boss := (tid == "titan" or kind == 4)
 	var is_stalker := (tid == "acechador" or kind == 3)
-	var w := 0.72 if is_boss else (0.64 if is_heavy else (0.4 if is_stalker else 0.44))
-	# Piernas
-	_add_box(st, Vector3(-0.12, 0.28, 0.0), Vector3(0.15 if is_heavy else 0.13, 0.56, 0.16), pants)
-	_add_box(st, Vector3(0.12, 0.28, 0.0), Vector3(0.15 if is_heavy else 0.13, 0.56, 0.16), pants)
-	# Torso + detalle
-	_add_box(st, Vector3(0.0, 0.82, 0.0), Vector3(w, 0.6 if is_boss else 0.58, 0.32 if is_boss else 0.26), cloth)
+	var w := 0.76 if is_boss else (0.64 if is_heavy else (0.40 if is_stalker else 0.45))
+	# Botas y piernas
+	_add_box(st, Vector3(-0.12, 0.08, 0.03), Vector3(0.16 if is_heavy else 0.14, 0.16, 0.22), _shade(pants, 0.6))
+	_add_box(st, Vector3(0.12, 0.08, 0.03), Vector3(0.16 if is_heavy else 0.14, 0.16, 0.22), _shade(pants, 0.6))
+	_add_box(st, Vector3(-0.12, 0.34, 0.0), Vector3(0.15 if is_heavy else 0.13, 0.44, 0.16), pants)
+	_add_box(st, Vector3(0.12, 0.34, 0.0), Vector3(0.15 if is_heavy else 0.13, 0.44, 0.16), pants)
+	# Torso encorvado y detalles
+	_add_box(st, Vector3(0.0, 0.82, 0.02 if is_stalker else 0.0), Vector3(w, 0.62 if is_boss else 0.58, 0.34 if is_boss else 0.27), cloth)
+	_add_box(st, Vector3(0.0, 1.06, 0.03), Vector3(w * 0.92, 0.18, 0.28 if is_boss else 0.24), _shade(cloth, 0.82))
 	if is_boss:
-		_add_box(st, Vector3(0.0, 0.84, 0.17), Vector3(0.26, 0.26, 0.04), Color(1.0, 0.42, 0.1))
-		_add_box(st, Vector3(-w * 0.46, 1.12, 0.0), Vector3(0.24, 0.24, 0.32), Color(0.28, 0.28, 0.32))
-		_add_box(st, Vector3(w * 0.46, 1.12, 0.0), Vector3(0.24, 0.24, 0.32), Color(0.28, 0.28, 0.32))
-		_add_cyl(st, Vector3(-0.18, 1.42, 0.0), Vector3(-0.28, 1.72, 0.08), 0.06, 0.01, 5, Color(0.75, 0.7, 0.62))
-		_add_cyl(st, Vector3(0.18, 1.42, 0.0), Vector3(0.28, 1.72, 0.08), 0.06, 0.01, 5, Color(0.75, 0.7, 0.62))
+		_add_box(st, Vector3(0.0, 0.84, 0.18), Vector3(0.28, 0.28, 0.05), Color(1.0, 0.42, 0.1))
+		_add_box(st, Vector3(-w * 0.46, 1.14, 0.0), Vector3(0.26, 0.26, 0.34), Color(0.28, 0.28, 0.32))
+		_add_box(st, Vector3(w * 0.46, 1.14, 0.0), Vector3(0.26, 0.26, 0.34), Color(0.28, 0.28, 0.32))
+		_add_cyl(st, Vector3(-0.18, 1.44, 0.0), Vector3(-0.30, 1.78, 0.08), 0.06, 0.01, 5, Color(0.75, 0.7, 0.62))
+		_add_cyl(st, Vector3(0.18, 1.44, 0.0), Vector3(0.30, 1.78, 0.08), 0.06, 0.01, 5, Color(0.75, 0.7, 0.62))
+		_add_cyl(st, Vector3(0.0, 1.12, -0.18), Vector3(0.0, 1.38, -0.36), 0.06, 0.01, 5, Color(0.85, 0.36, 0.12))
+	elif is_heavy:
+		_add_box(st, Vector3(-w * 0.44, 1.08, 0.0), Vector3(0.22, 0.2, 0.28), Color(0.32, 0.34, 0.36))
+		_add_box(st, Vector3(0.05, 0.82, 0.145), Vector3(w * 0.45, 0.26, 0.02), Color(0.54, 0.06, 0.06))
 	else:
-		_add_box(st, Vector3(0.04, 0.82, 0.135), Vector3(w * 0.45, 0.24, 0.02), Color(0.5, 0.05, 0.05))
-	# Brazos estirados hacia +Z
-	_add_box(st, Vector3(-w * 0.5 - 0.07, 0.96, 0.24 if is_stalker else 0.22), Vector3(0.14 if is_heavy else 0.12, 0.14, 0.58 if is_stalker else 0.52), skin)
-	_add_box(st, Vector3(w * 0.5 + 0.07, 0.96, 0.24 if is_stalker else 0.22), Vector3(0.14 if is_heavy else 0.12, 0.14, 0.58 if is_stalker else 0.52), skin)
-	# Cabeza y ojos
+		_add_box(st, Vector3(0.04, 0.82, 0.14), Vector3(w * 0.45, 0.24, 0.02), Color(0.5, 0.05, 0.05))
+	# Brazos estirados hacia +Z (+ garras en acechador)
+	var arm_len := 0.62 if is_stalker else 0.52
+	var arm_z := 0.26 if is_stalker else 0.22
+	_add_box(st, Vector3(-w * 0.5 - 0.07, 0.96, arm_z), Vector3(0.14 if is_heavy else 0.12, 0.14, arm_len), skin)
+	_add_box(st, Vector3(w * 0.5 + 0.07, 0.96, arm_z), Vector3(0.14 if is_heavy else 0.12, 0.14, arm_len), skin)
+	if is_stalker:
+		_add_cyl(st, Vector3(-w * 0.5 - 0.07, 0.95, arm_z + 0.30), Vector3(-w * 0.5 - 0.07, 0.90, arm_z + 0.48), 0.03, 0.005, 4, Color(0.75, 0.85, 0.85))
+		_add_cyl(st, Vector3(w * 0.5 + 0.07, 0.95, arm_z + 0.30), Vector3(w * 0.5 + 0.07, 0.90, arm_z + 0.48), 0.03, 0.005, 4, Color(0.75, 0.85, 0.85))
+	# Cabeza, mandíbula y ojos brillantes
 	var eye_col := Color(1.0, 0.65, 0.1) if is_boss else (Color(0.3, 0.95, 0.9) if is_stalker else Color(0.95, 0.12, 0.1))
-	_add_box(st, Vector3(0.0, 1.28, 0.08 if is_stalker else 0.02), Vector3(0.34 if is_boss else 0.3, 0.32 if is_boss else 0.3, 0.3), skin)
-	_add_box(st, Vector3(-0.07, 1.30, 0.235 if is_stalker else 0.175), Vector3(0.065, 0.05, 0.02), eye_col)
-	_add_box(st, Vector3(0.07, 1.30, 0.235 if is_stalker else 0.175), Vector3(0.065, 0.05, 0.02), eye_col)
+	var hz := 0.09 if is_stalker else 0.02
+	_add_box(st, Vector3(0.0, 1.30, hz), Vector3(0.34 if is_boss else 0.3, 0.30 if is_boss else 0.28, 0.3), skin)
+	_add_box(st, Vector3(0.0, 1.15, hz + 0.03), Vector3(0.24 if is_boss else 0.21, 0.08, 0.22), _shade(skin, 0.8))
+	_add_box(st, Vector3(-0.07, 1.32, hz + 0.155), Vector3(0.065, 0.05, 0.02), eye_col)
+	_add_box(st, Vector3(0.07, 1.32, hz + 0.155), Vector3(0.065, 0.05, 0.02), eye_col)
 	st.generate_normals()
 	var m := st.commit()
 	_zombie_meshes[key] = m
@@ -468,20 +482,38 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 	var floor_m := _box_node(Vector3(w - 0.1, 0.08, d - 0.1), Color(0.18, 0.16, 0.14), Vector3(0, 0.04, 0))
 	root.add_child(floor_m)
 
-	# Cuerpo principal del edificio (paredes)
+	# Zócalo y cuerpo principal del edificio
+	root.add_child(_box_node(Vector3(w + 0.22, 0.26, d + 0.22), _shade(wall_col, 0.55), Vector3(0, 0.13, 0), 0.94))
 	var body := _box_node(Vector3(w, h, d), _shade(wall_col, 0.85), Vector3(0, h * 0.5, 0))
 	root.add_child(body)
 
-	# Ventanas y puerta en fachada (+Z y -Z)
+	# Ventanas con marco en fachadas (+Z, -Z) y laterales (+X, -X)
+	var win_mat := mat(Color(0.08, 0.12, 0.16), 0.25, 0.3)
+	var frame_col := _shade(wall_col, 0.45)
 	var nwin := maxi(int(rect_tiles.size.x), 3)
 	for k in nwin:
 		var wx := -w * 0.5 + w * (k + 0.5) / nwin
 		if k == nwin / 2:
-			root.add_child(_box_node(Vector3(0.95, 1.65, 0.1), Color(0.14, 0.09, 0.06), Vector3(wx, 0.825, d * 0.5 + 0.02)))
+			root.add_child(_box_node(Vector3(1.06, 1.75, 0.12), frame_col, Vector3(wx, 0.88, d * 0.5 + 0.02)))
+			root.add_child(_box_node(Vector3(0.88, 1.62, 0.14), Color(0.14, 0.09, 0.06), Vector3(wx, 0.82, d * 0.5 + 0.03)))
 		else:
-			root.add_child(_box_node(Vector3(0.7, 0.65, 0.1), Color(0.08, 0.11, 0.15), Vector3(wx, 1.35, d * 0.5 + 0.02)))
+			var wf := _box_node(Vector3(0.82, 0.76, 0.1), frame_col, Vector3(wx, 1.38, d * 0.5 + 0.02))
+			var wg := _box_node(Vector3(0.68, 0.62, 0.12), Color(0.1, 0.14, 0.19), Vector3(wx, 1.38, d * 0.5 + 0.03))
+			wg.material_override = win_mat
+			root.add_child(wf)
+			root.add_child(wg)
+		var wb := _box_node(Vector3(0.68, 0.62, 0.1), Color(0.09, 0.12, 0.16), Vector3(wx, 1.38, -d * 0.5 - 0.02))
+		wb.material_override = win_mat
+		root.add_child(wb)
+	var nside := maxi(int(rect_tiles.size.y) - 1, 1)
+	for ks in nside:
+		var wz := -d * 0.5 + d * (ks + 0.5) / nside
+		for sx in [-1.0, 1.0]:
+			var ws := _box_node(Vector3(0.1, 0.62, 0.72), Color(0.09, 0.12, 0.16), Vector3(sx * (w * 0.5 + 0.02), 1.38, wz))
+			ws.material_override = win_mat
+			root.add_child(ws)
 
-	# Techo separado (para poder hacerlo semitransparente cuando entran personajes)
+	# Techo separado con cornisa y equipos de azotea
 	var roof_mat := StandardMaterial3D.new()
 	roof_mat.albedo_color = roof_col
 	roof_mat.roughness = 0.82
@@ -495,9 +527,15 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 	roof_mesh.mesh = rbm
 	roof_mesh.material_override = roof_mat
 	roof_node.add_child(roof_mesh)
+	# Cornisa perimetral + unidad de aire acondicionado
+	var trim_col := _shade(roof_col, 0.68)
+	roof_node.add_child(_box_node(Vector3(w + 0.56, 0.14, 0.16), trim_col, Vector3(0, 0.26, d * 0.5 + 0.2)))
+	roof_node.add_child(_box_node(Vector3(w + 0.56, 0.14, 0.16), trim_col, Vector3(0, 0.26, -d * 0.5 - 0.2)))
+	roof_node.add_child(_box_node(Vector3(0.75, 0.36, 0.65), Color(0.45, 0.48, 0.52), Vector3(-w * 0.28, 0.38, -d * 0.22), 0.5, 0.4))
+	roof_node.add_child(_cyl_node(0.24, 0.24, 0.32, Color(0.36, 0.38, 0.4), Vector3(w * 0.28, 0.34, d * 0.24), 8))
 
 	if lugar == "hospital":
-		var cw := mat(Color.WHITE)
+		var cw := mat(Color.WHITE, 0.5, 0.0, false, Color(0.8, 0.2, 0.2), 0.45)
 		var c1 := _box_node(Vector3(0.5, 0.08, 1.8), Color.WHITE, Vector3(0, 0.26, 0))
 		c1.material_override = cw
 		var c2 := _box_node(Vector3(1.8, 0.08, 0.5), Color.WHITE, Vector3(0, 0.26, 0))
@@ -519,6 +557,9 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 	match lugar:
 		"taller_gasolinera":
 			root.add_child(_box_node(Vector3(w * 0.72, 0.16, 1.6), Color(0.55, 0.32, 0.12), Vector3(0, 1.75, d * 0.5 + 1.05)))
+			var neon := _box_node(Vector3(w * 0.7, 0.12, 0.1), Color(1.0, 0.65, 0.2), Vector3(0, 1.85, d * 0.5 + 1.82))
+			neon.material_override = mat(Color(1.0, 0.65, 0.2), 0.4, 0.0, false, Color(1.0, 0.55, 0.15), 1.3)
+			root.add_child(neon)
 			for px in [-0.7, 0.7]:
 				root.add_child(_box_node(Vector3(0.32, 0.95, 0.32), Color(0.75, 0.2, 0.16), Vector3(px, 0.48, d * 0.5 + 1.05)))
 		"deposito_militar":
@@ -528,12 +569,12 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 			root.add_child(_box_node(Vector3(w + 0.4, 0.45, 0.35), Color(0.46, 0.42, 0.3), Vector3(0, 0.225, d * 0.5 + 0.45)))
 		"comisaria":
 			var beacon := _box_node(Vector3(0.4, 0.22, 0.4), Color(0.25, 0.55, 0.95), Vector3(0, 0.32, d * 0.35))
-			beacon.material_override = mat(Color(0.25, 0.55, 0.95), 0.4, 0.0, false, Color(0.2, 0.5, 1.0), 1.4)
+			beacon.material_override = mat(Color(0.25, 0.55, 0.95), 0.4, 0.0, false, Color(0.2, 0.5, 1.0), 1.8)
 			roof_node.add_child(beacon)
 		"supermercado":
 			root.add_child(_box_node(Vector3(w * 0.65, 0.12, 0.9), Color(0.25, 0.52, 0.32), Vector3(0, 1.65, d * 0.5 + 0.5)))
 		"farmacia":
-			var cg := mat(Color(0.18, 0.85, 0.42), 0.4, 0.0, false, Color(0.1, 0.6, 0.25), 0.9)
+			var cg := mat(Color(0.18, 0.85, 0.42), 0.4, 0.0, false, Color(0.1, 0.6, 0.25), 1.1)
 			var p1 := _box_node(Vector3(0.4, 0.08, 1.4), Color.GREEN, Vector3(0, 0.26, 0))
 			p1.material_override = cg
 			var p2 := _box_node(Vector3(1.4, 0.08, 0.4), Color.GREEN, Vector3(0, 0.26, 0))
@@ -842,15 +883,21 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(_cyl_node(0.08, 0.06, 2.8, Color(0.36, 0.4, 0.44), Vector3(0, 1.5, 0), 8))
 			root.add_child(_box_node(Vector3(0.55, 0.28, 0.36), Color(0.2, 0.22, 0.26), Vector3(0, 2.95, 0), 0.4, 0.7))
 			var bulb := _box_node(Vector3(0.42, 0.14, 0.28), Color(1.0, 0.95, 0.75), Vector3(0, 2.84, 0))
-			bulb.material_override = mat(Color(1.0, 0.95, 0.75), 0.3, 0.0, false, Color(1.0, 0.9, 0.65), 2.4)
+			bulb.material_override = mat(Color(1.0, 0.95, 0.75), 0.3, 0.0, false, Color(1.0, 0.9, 0.65), 2.8)
 			root.add_child(bulb)
+			var pool := MeshInstance3D.new()
+			pool.mesh = ring_mesh(0.2, s * 3.8, 32)
+			pool.position = Vector3(0, 0.03, 0)
+			pool.material_override = mat(Color(1.0, 0.92, 0.65, 0.08), 1.0, 0.0, true)
+			root.add_child(pool)
 			var flood := OmniLight3D.new()
 			flood.position = Vector3(0, 2.75, 0)
 			flood.light_color = Color(1.0, 0.92, 0.72)
-			flood.light_energy = 3.2
-			flood.omni_range = 18.0
+			flood.light_energy = 3.6
+			flood.omni_range = 20.0
 			root.add_child(flood)
 			info["floodlight"] = flood
+			info["pool"] = pool
 		"mesa_municion":
 			root.add_child(_box_node(Vector3(s * 0.88, 0.16, s * 0.62), Color(0.32, 0.35, 0.38), Vector3(0, 0.76, 0), 0.5, 0.6))
 			for lx in [-s * 0.36, s * 0.36]:
@@ -1017,20 +1064,32 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 	var skin := Color(0.86, 0.7, 0.58)
 	var pants := _shade(cloth, 0.45)
 
-	# Piernas con pivote en cadera
+	# Sombra de contacto en suelo
+	var shad := MeshInstance3D.new()
+	shad.mesh = disc_mesh()
+	shad.scale = Vector3(0.46, 1.0, 0.46)
+	shad.position = Vector3(0, 0.025, 0)
+	shad.material_override = mat(Color(0.02, 0.02, 0.03, 0.45), 1.0, 0.0, true)
+	root.add_child(shad)
+
+	# Piernas con pivote en cadera y botas
 	var leg_l := Node3D.new()
 	leg_l.position = Vector3(-0.12, 0.58, 0)
-	leg_l.add_child(_box_node(Vector3(0.16, 0.58, 0.18), pants, Vector3(0, -0.29, 0)))
+	leg_l.add_child(_box_node(Vector3(0.16, 0.44, 0.18), pants, Vector3(0, -0.22, 0)))
+	leg_l.add_child(_box_node(Vector3(0.17, 0.16, 0.24), Color(0.16, 0.12, 0.09), Vector3(0, -0.50, 0.03)))
 	rig.add_child(leg_l)
 
 	var leg_r := Node3D.new()
 	leg_r.position = Vector3(0.12, 0.58, 0)
-	leg_r.add_child(_box_node(Vector3(0.16, 0.58, 0.18), pants, Vector3(0, -0.29, 0)))
+	leg_r.add_child(_box_node(Vector3(0.16, 0.44, 0.18), pants, Vector3(0, -0.22, 0)))
+	leg_r.add_child(_box_node(Vector3(0.17, 0.16, 0.24), Color(0.16, 0.12, 0.09), Vector3(0, -0.50, 0.03)))
 	rig.add_child(leg_r)
 
-	# Torso y cinturón
+	# Torso, chaleco táctico, cinturón y mochila
 	rig.add_child(_box_node(Vector3(0.48, 0.62, 0.28), cloth, Vector3(0, 0.89, 0)))
-	rig.add_child(_box_node(Vector3(0.5, 0.1, 0.3), Color(0.15, 0.1, 0.07), Vector3(0, 0.62, 0)))
+	rig.add_child(_box_node(Vector3(0.44, 0.38, 0.31), _shade(cloth, 0.65), Vector3(0, 0.96, 0.01), 0.78))
+	rig.add_child(_box_node(Vector3(0.5, 0.1, 0.31), Color(0.15, 0.1, 0.07), Vector3(0, 0.62, 0)))
+	rig.add_child(_box_node(Vector3(0.38, 0.46, 0.20), Color(0.28, 0.26, 0.2), Vector3(0, 0.92, -0.22)))
 
 	# Brazos
 	var arm_l := Node3D.new()
@@ -1047,8 +1106,10 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 	arm_r.add_child(weapon_mesh)
 	rig.add_child(arm_r)
 
-	# Cabeza y pelo
+	# Cabeza, ojos y pelo
 	rig.add_child(_box_node(Vector3(0.32, 0.32, 0.32), skin, Vector3(0, 1.38, 0)))
+	rig.add_child(_box_node(Vector3(0.06, 0.04, 0.02), Color(0.12, 0.14, 0.18), Vector3(-0.07, 1.40, 0.165)))
+	rig.add_child(_box_node(Vector3(0.06, 0.04, 0.02), Color(0.12, 0.14, 0.18), Vector3(0.07, 1.40, 0.165)))
 	rig.add_child(_box_node(Vector3(0.35, 0.16, 0.35), hair, Vector3(0, 1.5, -0.02)))
 
 	var ring := MeshInstance3D.new()
@@ -1166,3 +1227,33 @@ static func create_npc(faction: String, is_raider: bool = false) -> Dictionary:
 	lbl.outline_size = 6
 	root.add_child(lbl)
 	return {"root": root, "rig": rig, "hp": hp, "lbl": lbl}
+
+static func create_road_prop(kind: String, tint: Color = Color(0.45, 0.22, 0.18)) -> Node3D:
+	var root := Node3D.new()
+	match kind:
+		"car":
+			root.add_child(_box_node(Vector3(1.55, 0.54, 3.1), tint, Vector3(0, 0.42, 0), 0.65, 0.35))
+			root.add_child(_box_node(Vector3(1.38, 0.46, 1.55), _shade(tint, 0.9), Vector3(0, 0.90, -0.15), 0.6, 0.35))
+			root.add_child(_box_node(Vector3(1.30, 0.34, 1.62), Color(0.12, 0.15, 0.19), Vector3(0, 0.88, -0.15), 0.25, 0.4))
+			for wx in [-0.78, 0.78]:
+				for wz in [-0.95, 0.95]:
+					var wh := _cyl_node(0.26, 0.26, 0.18, Color(0.1, 0.1, 0.11), Vector3(wx, 0.26, wz), 8)
+					wh.rotation_degrees = Vector3(0, 0, 90)
+					root.add_child(wh)
+		"barrier":
+			root.add_child(_box_node(Vector3(1.9, 0.56, 0.46), Color(0.55, 0.54, 0.51), Vector3(0, 0.28, 0), 0.92))
+			root.add_child(_box_node(Vector3(1.88, 0.24, 0.24), Color(0.48, 0.47, 0.45), Vector3(0, 0.66, 0), 0.92))
+			root.add_child(_box_node(Vector3(0.42, 0.12, 0.48), Color(0.85, 0.55, 0.15), Vector3(-0.5, 0.46, 0)))
+			root.add_child(_box_node(Vector3(0.42, 0.12, 0.48), Color(0.85, 0.55, 0.15), Vector3(0.5, 0.46, 0)))
+		"drum":
+			root.add_child(_cyl_node(0.32, 0.32, 0.88, tint, Vector3(0, 0.44, 0), 10))
+			root.add_child(_cyl_node(0.34, 0.34, 0.08, _shade(tint, 0.7), Vector3(0, 0.26, 0), 10))
+			root.add_child(_cyl_node(0.34, 0.34, 0.08, _shade(tint, 0.7), Vector3(0, 0.64, 0), 10))
+		"lamp":
+			root.add_child(_cyl_node(0.09, 0.06, 3.6, Color(0.28, 0.31, 0.34), Vector3(0, 1.8, 0), 6))
+			root.add_child(_box_node(Vector3(0.12, 0.1, 0.95), Color(0.28, 0.31, 0.34), Vector3(0, 3.55, 0.42), 0.5, 0.6))
+			var lb := _box_node(Vector3(0.24, 0.08, 0.32), Color(1.0, 0.86, 0.55), Vector3(0, 3.48, 0.78))
+			lb.material_override = mat(Color(1.0, 0.86, 0.55), 0.4, 0.0, false, Color(1.0, 0.78, 0.4), 1.6)
+			root.add_child(lb)
+	return root
+

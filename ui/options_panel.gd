@@ -19,11 +19,8 @@ var _rebinding := ""
 
 func _ready() -> void:
 	GameSettings.ensure_loaded()
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.09, 0.11, 0.97)
-	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(14)
-	add_theme_stylebox_override("panel", sb)
+	theme = GameTheme.build()
+	add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.07, 0.09, 0.11, 0.97), Color(0.28, 0.38, 0.42, 0.95), 8, 16, 1))
 	set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	custom_minimum_size = Vector2(560, 520)
 	grow_horizontal = Control.GROW_DIRECTION_BOTH

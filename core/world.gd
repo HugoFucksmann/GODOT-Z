@@ -57,6 +57,8 @@ var last_wave_size := 0
 var is_over := false
 var over_reason := ""
 var rng := RandomNumberGenerator.new()
+var manual_control_id := -1
+var manual_move_dir := Vector2.ZERO
 
 var _tick_n := 0
 var _next_container_id := 1
@@ -1456,38 +1458,50 @@ func _check_community_defeated(comm: Dictionary) -> void:
 
 # ------------------------------------------------------------ personajes
 
+func set_manual_control(cid: int, move_dir: Vector2) -> void:
+	manual_control_id = cid
+	manual_move_dir = move_dir
+
 func _update_char(c: Character, dt: float) -> void:
 	c.cooldown = maxf(c.cooldown - dt, 0.0)
 	c.repath_t -= dt
-	var o := c.order
-	match o["type"]:
-		"idle":
-			_reactive_fire(c, true)
-		"hold":
-			_reactive_fire(c, false)
-		"move":
-			if _walk(c, dt):
-				_finish_order(c)
-		"attack_move":
-			_do_attack_move(c, dt)
-		"attack":
-			_do_attack(c, dt)
-		"attack_npc":
-			_do_attack_npc(c, dt)
-		"loot":
-			_do_loot(c, dt)
-		"build":
-			_do_build(c, dt)
-		"upgrade":
-			_do_upgrade(c, dt)
-		"repair":
-			_do_repair(c, dt)
-		"operate":
-			_do_operate(c, dt)
-		"recruit":
-			_do_recruit(c, dt)
-		"found":
-			_do_found(c, dt)
+	if c.id == manual_control_id and manual_move_dir.length_squared() > 0.001:
+		if c.order["type"] == "operate":
+			var free_c := _free_cell_near(cell_of(c.pos))
+			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
+		if c.order["type"] != "idle":
+			_assign(c, {"type": "idle"})
+		_step_manual(c, manual_move_dir.normalized() * float(bal["jugador"]["velocidad"]) * dt)
+	else:
+		var o := c.order
+		match o["type"]:
+			"idle":
+				_reactive_fire(c, true)
+			"hold":
+				_reactive_fire(c, false)
+			"move":
+				if _walk(c, dt):
+					_finish_order(c)
+			"attack_move":
+				_do_attack_move(c, dt)
+			"attack":
+				_do_attack(c, dt)
+			"attack_npc":
+				_do_attack_npc(c, dt)
+			"loot":
+				_do_loot(c, dt)
+			"build":
+				_do_build(c, dt)
+			"upgrade":
+				_do_upgrade(c, dt)
+			"repair":
+				_do_repair(c, dt)
+			"operate":
+				_do_operate(c, dt)
+			"recruit":
+				_do_recruit(c, dt)
+			"found":
+				_do_found(c, dt)
 	# Depósito y reabastecimiento al estar en la zona de la central o de un puesto (decisiones 39, 53 y 55).
 	if in_deposit_zone(c.pos):
 		_deposit_t[c.id] = _deposit_t.get(c.id, DEPOSIT_EVERY) + dt
@@ -1496,6 +1510,20 @@ func _update_char(c: Character, dt: float) -> void:
 			_deposit(c)
 	else:
 		_deposit_t[c.id] = DEPOSIT_EVERY
+
+func _step_manual(c: Character, delta: Vector2) -> void:
+	var cand := Vector2(
+		clampf(c.pos.x + delta.x, 0.3, grid.width - 0.3),
+		clampf(c.pos.y + delta.y, 0.3, grid.height - 0.3))
+	if not nav.is_point_solid(cell_of(cand)):
+		c.pos = cand
+		return
+	var cx := Vector2(clampf(c.pos.x + delta.x, 0.3, grid.width - 0.3), c.pos.y)
+	if absf(delta.x) > 0.0001 and not nav.is_point_solid(cell_of(cx)):
+		c.pos = cx
+	var cy := Vector2(c.pos.x, clampf(c.pos.y + delta.y, 0.3, grid.height - 0.3))
+	if absf(delta.y) > 0.0001 and not nav.is_point_solid(cell_of(cy)):
+		c.pos = cy
 
 func in_deposit_zone(p: Vector2) -> bool:
 	if p.distance_to(central_pos()) <= bal["bases"]["central"]["radio_deposito"]:
@@ -1593,6 +1621,8 @@ func _nearest_hostile_npc(p: Vector2, radius: float) -> Dictionary:
 	return best
 
 func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
+	if c.id == manual_control_id:
+		return
 	c.retreat_t -= tick_dt
 	var st := weapon_stats(c)
 	# Retroceso reactivo (docs/11): herido y con un zombie encima, se aleja para dar tiempo al jugador.
@@ -1618,6 +1648,165 @@ func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
 	var hnpc := _nearest_hostile_npc(c.pos, st["alcance"] + 0.3)
 	if not hnpc.is_empty():
 		_fire_npc(c, hnpc, st)
+
+func _ray_wall_dist(origin: Vector2, dir_norm: Vector2, max_dist: float) -> float:
+	var step := 0.22
+	var d := 0.35
+	while d < max_dist:
+		var pt := origin + dir_norm * d
+		if pt.x < 0.0 or pt.y < 0.0 or pt.x >= grid.width or pt.y >= grid.height:
+			return d
+		var cc := Vector2i(int(pt.x), int(pt.y))
+		if grid.terrain[grid.idx(cc.x, cc.y)] == Grid.TERRAIN_WALL:
+			return d
+		d += step
+	return max_dist
+
+## Disparo o ataque cuerpo a cuerpo manual apuntando hacia `aim_pos` (sin auto-disparo).
+func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
+	if cid < 0 or cid >= chars.size() or not chars[cid].alive:
+		return "sin_personaje"
+	var c := chars[cid]
+	if c.cooldown > 0.0:
+		return "cooldown"
+	var st := weapon_stats(c)
+	c.cooldown = 1.0 / float(st["cadencia"])
+	var dir := aim_pos - c.pos
+	if dir.length_squared() < 0.0001:
+		dir = Vector2.DOWN
+	var d_norm := dir.normalized()
+	if st["municion"] != "":
+		c.ammo[st["municion"]] -= 1
+		if c.ammo[st["municion"]] <= 0:
+			c.ammo.erase(st["municion"])
+			alert.emit("%s se quedó sin munición" % c.char_name, 1)
+	var skind := _shot_fx_kind(st)
+	var kb: float = float(st.get("empuje", 0.0))
+	var max_range := float(st["alcance"])
+	var dmg := float(st["danio"])
+	var pellets: int = int(st.get("perdigones", 1))
+	var occ_range := _ray_wall_dist(c.pos, d_norm, max_range + (0.5 if pellets > 1 else 0.0))
+
+	if max_range <= 1.6:
+		var reach := minf(max_range + 0.35, occ_range + 0.2)
+		var swing_pt := c.pos + d_norm * minf(max_range, 1.1)
+		shot.emit(c.pos, swing_pt, false)
+		shot_kind.emit(c.pos, swing_pt, "melee")
+		var hits := swarm.uids_in_cone(c.pos, d_norm, reach, 1.22, 2)
+		for hid in hits:
+			var hzi := swarm.index_of(hid)
+			if hzi >= 0:
+				var hp2 := swarm.pos[hzi]
+				zombie_hit.emit(hp2, dmg)
+				swarm.damage_uid(hid, dmg)
+				if kb > 0.0:
+					swarm.knockback_uid(hid, hp2 - c.pos, kb, grid)
+		for npc in npcs.duplicate():
+			if not npc["alive"]:
+				continue
+			var np: Vector2 = npc["pos"]
+			var v := np - c.pos
+			var dist := v.length()
+			if dist > reach:
+				continue
+			var ok_fac: bool = npc["faction"] == "hostil" or aim_pos.distance_to(np) < 0.85
+			if ok_fac and (dist < 0.05 or v.normalized().dot(d_norm) >= cos(1.22)):
+				zombie_hit.emit(np, dmg)
+				_damage_npc(npc["id"], dmg, c.id)
+		return ""
+
+	if pellets > 1:
+		var spread: float = float(st.get("dispersion", 0.55))
+		var hits := swarm.uids_in_cone(c.pos, d_norm, occ_range, spread, pellets)
+		var npc_hits: Array = []
+		var min_dot := cos(spread)
+		for npc in npcs:
+			if not npc["alive"]:
+				continue
+			var np: Vector2 = npc["pos"]
+			var v := np - c.pos
+			var dist := v.length()
+			if dist > 0.05 and dist <= occ_range and v.normalized().dot(d_norm) >= min_dot:
+				if npc["faction"] == "hostil" or aim_pos.distance_to(np) < 0.85:
+					npc_hits.append(npc)
+		if hits.is_empty() and npc_hits.is_empty():
+			for ang in [-spread * 0.65, 0.0, spread * 0.65]:
+				var miss_pt := c.pos + d_norm.rotated(ang) * occ_range
+				shot.emit(c.pos, miss_pt, true)
+				shot_kind.emit(c.pos, miss_pt, "shotgun")
+			return ""
+		for hid in hits:
+			var hzi := swarm.index_of(hid)
+			if hzi >= 0:
+				var hp2 := swarm.pos[hzi]
+				shot.emit(c.pos, hp2, true)
+				shot_kind.emit(c.pos, hp2, "shotgun")
+				zombie_hit.emit(hp2, dmg)
+				swarm.damage_uid(hid, dmg)
+				if kb > 0.0:
+					swarm.knockback_uid(hid, hp2 - c.pos, kb, grid)
+		for nh in npc_hits:
+			var np: Vector2 = nh["pos"]
+			shot.emit(c.pos, np, true)
+			shot_kind.emit(c.pos, np, "shotgun")
+			zombie_hit.emit(np, dmg)
+			_damage_npc(nh["id"], dmg, c.id)
+		return ""
+
+	# Disparo único (pistola, subfusil, rifle, arco) a lo largo de la línea de mira
+	var best_proj := INF
+	var hit_z_uid := -1
+	var hit_z_pos := Vector2.ZERO
+	var hit_npc_id := -1
+	var hit_npc_pos := Vector2.ZERO
+	for i in swarm.count:
+		var zp := swarm.pos[i]
+		var v := zp - c.pos
+		var proj := v.dot(d_norm)
+		if proj <= 0.05 or proj > occ_range + 0.35:
+			continue
+		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
+		var hit_r := 0.56 * swarm.scale_of(i)
+		var cursor_lock := zp.distance_to(aim_pos) <= hit_r and proj <= occ_range + 0.4
+		if (perp <= hit_r and proj <= occ_range) or cursor_lock:
+			if proj < best_proj:
+				best_proj = proj
+				hit_z_uid = swarm.uid[i]
+				hit_z_pos = zp
+	for npc in npcs:
+		if not npc["alive"]:
+			continue
+		var np: Vector2 = npc["pos"]
+		var v := np - c.pos
+		var proj := v.dot(d_norm)
+		if proj <= 0.05 or proj > occ_range + 0.35:
+			continue
+		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
+		var cursor_lock := np.distance_to(aim_pos) <= 0.65
+		var ok_fac: bool = npc["faction"] == "hostil" or cursor_lock
+		if ok_fac and ((perp <= 0.55 and proj <= occ_range) or cursor_lock):
+			if proj < best_proj:
+				best_proj = proj
+				hit_z_uid = -1
+				hit_npc_id = int(npc["id"])
+				hit_npc_pos = np
+	if hit_z_uid >= 0:
+		shot.emit(c.pos, hit_z_pos, true)
+		shot_kind.emit(c.pos, hit_z_pos, skind)
+		zombie_hit.emit(hit_z_pos, dmg)
+		swarm.damage_uid(hit_z_uid, dmg)
+		if kb > 0.0:
+			swarm.knockback_uid(hit_z_uid, d_norm, kb, grid)
+	elif hit_npc_id >= 0:
+		shot.emit(c.pos, hit_npc_pos, true)
+		shot_kind.emit(c.pos, hit_npc_pos, skind)
+		zombie_hit.emit(hit_npc_pos, dmg)
+		_damage_npc(hit_npc_id, dmg, c.id)
+	else:
+		var end_pt := c.pos + d_norm * occ_range
+		shot.emit(c.pos, end_pt, true)
+		shot_kind.emit(c.pos, end_pt, skind)
+	return ""
 
 func _shot_fx_kind(st: Dictionary) -> String:
 	if st["alcance"] <= 1.6:
