@@ -23,10 +23,21 @@ static func item_label(h, id: String) -> String:
 static func update_equipment(h) -> void:
 	if not h._equip_panel.visible:
 		return
-	var target_c: Character = h.view.active_controlled()
-	var sel: Array[Character] = h.view.selected_chars()
-	if target_c == null and not sel.is_empty():
-		target_c = sel[0]
+	var target_c: Character = null
+	for c in h.world.alive_chars():
+		if c.id == h._equip_target_id:
+			target_c = c
+			break
+	if target_c == null:
+		target_c = h.view.active_controlled()
+		if target_c == null:
+			var sel: Array[Character] = h.view.selected_chars()
+			if not sel.is_empty():
+				target_c = sel[0]
+		if target_c == null and not h.world.alive_chars().is_empty():
+			target_c = h.world.alive_chars()[0]
+		if target_c != null:
+			h._equip_target_id = target_c.id
 	var r: Dictionary = h.world.reserve
 	var bench: bool = h.world.has_ammo_bench()
 	var ammo_sig := "%d/%d/%d/%d/%d/%d/%d/%s" % [r.get("madera", 0), r.get("piedra", 0), r.get("metal", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0), str(bench)]
@@ -62,15 +73,30 @@ static func update_equipment(h) -> void:
 	h._equip_box.add_child(al)
 
 	for c in h.world.alive_chars():
+		var char_id: int = c.id
 		var cbox := VBoxContainer.new()
 		cbox.add_theme_constant_override("separation", 3)
+		var chdr := HBoxContainer.new()
+		chdr.add_theme_constant_override("separation", 6)
+		cbox.add_child(chdr)
 		var cl := Label.new()
-		var role_tag := " ★" if c.id == target_id else ""
+		var is_target := (char_id == target_id)
+		var role_tag := " ★" if is_target else ""
 		cl.text = "%s%s (Def %d · domina: %s)" % [c.char_name, role_tag, c.manejo_defensas, ", ".join(c.dominated)]
 		cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		cl.add_theme_font_size_override("font_size", 13)
-		cl.add_theme_color_override("font_color", WorldView.CHAR_COLORS[c.id % 6])
-		cbox.add_child(cl)
+		cl.add_theme_color_override("font_color", WorldView.CHAR_COLORS[char_id % 6])
+		chdr.add_child(cl)
+		var sel_b := Button.new()
+		sel_b.text = "Seleccionado" if is_target else "Equipar aquí"
+		sel_b.disabled = is_target
+		sel_b.focus_mode = Control.FOCUS_NONE
+		sel_b.add_theme_font_size_override("font_size", 10)
+		sel_b.pressed.connect(func():
+			h._equip_target_id = char_id
+			h._equip_sig = "")
+		chdr.add_child(sel_b)
 		var slot_row := HFlowContainer.new()
 		slot_row.add_theme_constant_override("h_separation", 8)
 		slot_row.add_theme_constant_override("v_separation", 4)
@@ -86,7 +112,6 @@ static func update_equipment(h) -> void:
 			sl_lbl.add_theme_font_size_override("font_size", 11)
 			pair_box.add_child(sl_lbl)
 			if sl_v != "":
-				var char_id: int = c.id
 				var ub := Button.new()
 				ub.text = "Quitar"
 				ub.add_theme_font_size_override("font_size", 10)
@@ -171,14 +196,10 @@ static func update_equipment(h) -> void:
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.disabled = target_c == null
+		var tc_id: int = target_id
 		b.pressed.connect(func():
-			var tc: Character = h.view.active_controlled()
-			if tc == null:
-				var sel_now: Array[Character] = h.view.selected_chars()
-				if not sel_now.is_empty():
-					tc = sel_now[0]
-			if tc != null:
-				var err: String = h.world.cmd_equip(tc.id, item_id)
+			if tc_id >= 0:
+				var err: String = h.world.cmd_equip(tc_id, item_id)
 				if err != "":
 					h.view.flash("No domina ese tipo de arma" if err == "no_domina" else err))
 		h._equip_box.add_child(b)
@@ -351,6 +372,7 @@ static func refresh_slots_panel(h) -> void:
 		var sb := Button.new()
 		sb.text = "Guardar"
 		sb.custom_minimum_size = Vector2(82, 34)
+		sb.disabled = h.world.is_over
 		var sl := s
 		sb.pressed.connect(func():
 			h.save_slot_requested.emit(sl)
@@ -362,6 +384,14 @@ static func refresh_slots_panel(h) -> void:
 		lb.disabled = sum.is_empty()
 		lb.pressed.connect(func(): h.load_slot_requested.emit(sl))
 		row.add_child(lb)
+		var db := Button.new()
+		db.text = "Borrar"
+		db.custom_minimum_size = Vector2(74, 34)
+		db.disabled = sum.is_empty()
+		db.pressed.connect(func():
+			SaveGame.delete(sl)
+			h.call_deferred("_refresh_slots_panel"))
+		row.add_child(db)
 		h._slots_box.add_child(row)
 
 

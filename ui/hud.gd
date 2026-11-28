@@ -70,6 +70,7 @@ var _equip_panel: PanelContainer
 var _equip_scroll: ScrollContainer
 var _equip_box: VBoxContainer
 var _equip_sig := ""
+var _equip_target_id := -1
 var _help_panel: PanelContainer
 var _help_lbl: Label
 var _options_panel: OptionsPanel
@@ -132,6 +133,15 @@ func toggle_equip_panel() -> void:
 	var want := not _equip_panel.visible
 	if want:
 		_close_toggle_panels(_equip_panel)
+		var cur_ok := false
+		if _equip_target_id >= 0:
+			for c in world.alive_chars():
+				if c.id == _equip_target_id:
+					cur_ok = true
+					break
+		if not cur_ok:
+			var ac := view.active_controlled()
+			_equip_target_id = ac.id if ac != null else -1
 		_equip_sig = ""
 	else:
 		_release_focus()
@@ -593,7 +603,7 @@ func _build() -> void:
 	var thdr := HBoxContainer.new()
 	tvb.add_child(thdr)
 	var ttitle := Label.new()
-	ttitle.text = "MAPA TÁCTICO (clic izq.: mover cámara)"
+	ttitle.text = "MAPA TÁCTICO (clic izq.: cámara · clic der.: orden)"
 	ttitle.add_theme_font_size_override("font_size", 15)
 	ttitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	thdr.add_child(ttitle)
@@ -615,7 +625,7 @@ func _build() -> void:
 	_tact_canvas.mouse_exited.connect(func(): _tact_tip.text = "")
 	tvb.add_child(_tact_canvas)
 	var tleg := Label.new()
-	tleg.text = "Edificios dorados: botín · Grises: vacíos · Cuadro amarillo: Base · Celeste: Puestos · Verde/Ámbar/Rojo: Comunidades"
+	tleg.text = "Edificios dorados: botín · Grises: vacíos · Naranja: cuerpos · Nodos: mad/pie/met · Amarillo: Base · Celeste: Puestos · Fucsia: saqueadores"
 	tleg.add_theme_font_size_override("font_size", 10)
 	tleg.add_theme_color_override("font_color", Color(0.8, 0.84, 0.86))
 	tleg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -747,6 +757,7 @@ func _build() -> void:
 
 	_defeat_overlay = _make_overlay("DERROTA", [
 		["Reintentar", func(): restart_requested.emit()],
+		["Cargar ranura", _open_slots_panel],
 		["Menú principal", func(): menu_requested.emit()],
 	])
 	_defeat_label = _defeat_overlay.get_meta("body")

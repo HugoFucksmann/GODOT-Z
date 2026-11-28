@@ -8,12 +8,13 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
    - piezas/:
      central.glb, puesto.glb,
      barricada.glb, barricada_piedra.glb, barricada_metal.glb,
-     muro_madera.glb, muro_piedra.glb, muro_metal.glb,
-     puerta_madera.glb, puerta_metal.glb,
-     trampa_pinchos.glb, trampa_metal.glb, alambre_puas.glb,
+     marco_madera.glb, muro_madera.glb, muro_piedra.glb, muro_metal.glb,
+     puerta_madera.glb, puerta_piedra.glb, puerta_metal.glb,
+     trampa_pinchos.glb, trampa_metal.glb, trampa_cuchillas.glb,
+     alambre_puas.glb, alambre_reforzado.glb,
      torre_vigia.glb, torre_vigia_piedra.glb,
      torreta.glb, torreta_pesada.glb, foco.glb,
-     huerto.glb, pozo.glb, mesa_municion.glb
+     huerto.glb, pozo.glb, forja.glb, mesa_municion.glb
 
    - edificios/:
      casa.glb, supermercado.glb, hospital.glb, farmacia.glb,
@@ -26,7 +27,8 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
 
    - props/:
      caja.glb, cuerpo.glb, bandera_sitio.glb,
-     tree.glb, dead_tree.glb, bush.glb, rock.glb
+     tree.glb, dead_tree.glb, bush.glb, rock.glb,
+     nodo_madera.glb, nodo_piedra.glb, nodo_metal.glb
 
 2. Convención de modelado recomendada:
    - Eje vertical: +Y arriba. Frente del modelo: +Z.

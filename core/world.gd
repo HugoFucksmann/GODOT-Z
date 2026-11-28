@@ -308,6 +308,9 @@ func alive_chars() -> Array[Character]:
 			out.append(c)
 	return out
 
+func is_operating(c: Character) -> bool:
+	return c != null and c.alive and c.order.get("type", "") == "operate" and grid.operators.get(int(c.order.get("i", -1)), -1) == c.id
+
 func cell_visible(cell: Vector2i) -> bool:
 	if not grid.in_bounds(cell.x, cell.y):
 		return false
@@ -891,6 +894,7 @@ func tick() -> void:
 	var night_now := is_night()
 	if night_now != _was_night:
 		_was_night = night_now
+		_update_fog()
 		day_changed.emit(night_now, day_number())
 		if night_now:
 			alert.emit("Cae la noche (Día %d): baja la visibilidad y los zombies se aceleran" % day_number(), 1)
@@ -907,8 +911,7 @@ func tick() -> void:
 	var calive := PackedByteArray()
 	for c in chars:
 		cpos.append(c.pos)
-		var in_tower: bool = c.alive and c.order["type"] == "operate" and grid.operators.get(int(c.order.get("i", -1)), -1) == c.id
-		calive.append(1 if (c.alive and not in_tower) else 0)
+		calive.append(1 if (c.alive and not is_operating(c)) else 0)
 	var npos := PackedVector2Array()
 	var nalive := PackedByteArray()
 	for npc in npcs:
@@ -1337,21 +1340,28 @@ func _mark_circle(cx: int, cy: int, r: float) -> void:
 func _update_fog() -> void:
 	visible.fill(0)
 	var vr := float(bal["exploracion"]["vision_personaje"])
-	if is_night():
+	var night := is_night()
+	if night:
 		vr *= float(bal.get("ciclo_dia", {}).get("vision_noche_factor", 0.62))
 	for c in chars:
 		if c.alive:
 			var cc := cell_of(c.pos)
-			_mark_circle(cc.x, cc.y, vr)
+			var char_vr := vr
+			if is_operating(c):
+				var ti := int(c.order.get("i", -1))
+				if ti >= 0 and ti < grid.piece.size() and grid.piece[ti] != "":
+					char_vr = maxf(vr, float(grid.defs.get(grid.piece[ti], {}).get("alcance", 0.0)) + 2.0)
+			_mark_circle(cc.x, cc.y, char_vr)
 	_mark_circle(grid.central.x, grid.central.y, BASE_VISION)
 	for s in sites:
 		if s["founded"]:
 			var sc := world_cell(s["pos"])
 			_mark_circle(sc.x, sc.y, 10.0)
-	for li in _lights:
-		var lc := grid.cell_of(li)
-		var r := float(grid.defs[grid.piece[li]].get("radio_luz", 10.0))
-		_mark_circle(lc.x, lc.y, r)
+	if night:
+		for li in _lights:
+			var lc := grid.cell_of(li)
+			var r := float(grid.defs[grid.piece[li]].get("radio_luz", 10.0))
+			_mark_circle(lc.x, lc.y, r)
 	var exp_n := 0
 	for i in visible.size():
 		if visible[i] == 1:

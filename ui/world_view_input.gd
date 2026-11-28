@@ -175,10 +175,8 @@ static func pick_char_at_screen(v, screen_mp: Vector2, max_px: float = 24.0) -> 
 	var best := -1
 	var bd := max_px
 	for c in v.world.alive_chars():
-		var in_tower: bool = c.order["type"] == "operate" and v.world.grid.operators.get(c.order.get("i", -1), -1) == c.id
-		if in_tower:
-			continue
-		var d := screen_pos(v, c.pos, 0.85).distance_to(screen_mp)
+		var h := 1.25 if v.world.is_operating(c) else 0.85
+		var d := screen_pos(v, c.pos, h).distance_to(screen_mp)
 		if d < bd:
 			bd = d
 			best = c.id
@@ -238,10 +236,12 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 						v._firing_held = false
 						v.focus_principal(picked_c)
 					elif not v.sim_paused:
-						v._firing_held = true
 						var ch: Character = v.active_controlled()
-						if ch != null:
+						if ch != null and not v.world.is_operating(ch):
+							v._firing_held = true
 							v.world.cmd_manual_fire(ch.id, mouse_tile(v))
+						else:
+							v._firing_held = false
 				v.get_viewport().set_input_as_handled()
 			else:
 				v._drag_building = false
@@ -481,7 +481,7 @@ static func update_manual_input(v) -> void:
 	var sprint := move_dir != Vector2.ZERO and Input.is_key_pressed(KEY_SHIFT)
 	v.world.set_manual_control(ch.id, move_dir, sprint)
 	if v._firing_held:
-		if v.sim_paused or v.build_piece != "" or v.demolish or v.upgrade_mode or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		if v.sim_paused or v.build_piece != "" or v.demolish or v.upgrade_mode or v.world.is_operating(ch) or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			v._firing_held = false
 		else:
 			v.world.cmd_manual_fire(ch.id, mouse_tile(v))

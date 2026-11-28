@@ -73,6 +73,7 @@ func _init() -> void:
 	test_7d2d_construction_and_resources()
 	test_bugfixes_saves_operators_repair_and_bounds()
 	test_bugfixes_towers_walls_fog_save_config_ff()
+	test_bugfixes_tower_fog_lights_save()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1553,3 +1554,59 @@ func test_bugfixes_towers_walls_fog_save_config_ff() -> void:
 		wcfg.tick()
 	check(cont.restock_in < 0.0, "reposicion_botin_pausa_si_hay_personajes_cerca = false repone botín incluso con personaje cerca")
 	check(r_id > 0, "saqueador de prueba asignado correctamente")
+
+func test_bugfixes_tower_fog_lights_save() -> void:
+	print("regresión: operador en torre (disparo manual y visión nocturna), foco diurno y guardado dodge_dir/starving")
+
+	# 1. Operador dentro de torre vigía no dispara arma personal manualmente ni gasta munición
+	var wt := _bare_world()
+	var c := wt.grid.central
+	var tc := Vector2i(c.x + 2, c.y)
+	wt.grid.place(tc, "torre_vigia")
+	var ch := wt.chars[0]
+	ch.pos = Vector2(tc) + Vector2(0.5, 0.5)
+	ch.weapon = "pistola"
+	ch.ammo = {"balas_pistola": 7}
+	wt.cmd_operate(0, tc)
+	wt.tick()
+	check(wt.is_operating(ch), "operador queda activo en torre vigía")
+	check(wt.cmd_manual_fire(0, Vector2(tc) + Vector2(4.0, 0.0)) == "en_torre", "cmd_manual_fire devuelve en_torre si opera una torre")
+	check(ch.ammo.get("balas_pistola", 0) == 7, "operar torre no gasta munición personal en disparo manual")
+
+	# 2. Operador en torre vigía conserva visión nocturna acorde al alcance de la torre (alcance + 2)
+	var dur := float(wt.bal["ciclo_dia"]["duracion_segundos"])
+	wt.day_time = dur * 0.72
+	wt.tick()
+	check(wt.is_night(), "cambia a noche y actualiza niebla inmediatamente")
+	wt.cmd_hold([0])
+	var far_tc := Vector2i(c.x + 11, c.y)
+	check(wt.grid.place(far_tc, "torre_vigia") == "", "coloca torre vigía dentro del radio de base")
+	ch.pos = Vector2(far_tc) + Vector2(0.5, 0.5)
+	wt.cmd_operate(0, far_tc)
+	for _t in 8:
+		wt.tick()
+	var t_reach := float(wt.grid.defs["torre_vigia"]["alcance"])
+	check(wt.is_operating(ch) and wt.cell_visible(Vector2i(far_tc.x + int(t_reach) + 1, far_tc.y)), "operador en torre vigía ve de noche al menos alcance + 2 tiles")
+
+	# 3. Foco de luz ilumina de noche pero NO revela niebla de día
+	var wf := _bare_world()
+	var fc := Vector2i(wf.grid.central.x + 11, wf.grid.central.y)
+	check(wf.grid.place(fc, "foco") == "", "coloca foco dentro del radio de base")
+	wf.day_time = dur * 0.1
+	for _t in 8:
+		wf.tick()
+	check(not wf.is_night() and not wf.cell_visible(Vector2i(fc.x + 6, fc.y)), "foco apagado de día no revela niebla")
+	wf.day_time = dur * 0.72
+	for _t in 8:
+		wf.tick()
+	check(wf.is_night() and wf.cell_visible(Vector2i(fc.x + 6, fc.y)), "foco encendido de noche revela niebla en su radio")
+
+	# 4. WorldSave persiste dodge_dir y _starving
+	var ws := _bare_world()
+	ws.chars[0].dodge_dir = Vector2(0.6, -0.8).normalized()
+	ws.chars[0].dodge_t = 0.2
+	ws._starving = true
+	var ws2 := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(ws))))
+	check(ws2.chars[0].dodge_dir.distance_to(ws.chars[0].dodge_dir) < 0.01, "WorldSave persiste dodge_dir")
+	check(ws2.is_starving(), "WorldSave persiste estado _starving")
+

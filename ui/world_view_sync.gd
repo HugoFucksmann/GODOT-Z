@@ -327,7 +327,7 @@ static func sync_chars(v) -> void:
 	for c in v.world.chars:
 		var cn: Dictionary = v._char_nodes[c.id]
 		var root: Node3D = cn["root"]
-		var in_tower: bool = c.alive and c.order["type"] == "operate" and v.world.grid.operators.get(c.order.get("i", -1), -1) == c.id
+		var in_tower: bool = v.world.is_operating(c)
 		root.visible = c.alive and not in_tower
 		if not root.visible:
 			if cn.has("flashlight"):
@@ -867,7 +867,7 @@ static func aim_has_target(v, origin: Vector2, aim: Vector2, d_norm: Vector2, oc
 
 static func update_aim_overlay(v, show_radius: bool) -> void:
 	var ch: Character = v.active_controlled()
-	if show_radius or v.input_blocked or ch == null or v._cam == null:
+	if show_radius or v.input_blocked or ch == null or v._cam == null or v.world.is_operating(ch):
 		v._aim_reticle.visible = false
 		v._aim_line.visible = false
 		return

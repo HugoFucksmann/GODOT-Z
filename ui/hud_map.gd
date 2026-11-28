@@ -91,9 +91,36 @@ static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) ->
 			if detailed:
 				ctrl.draw_string(ThemeDB.fallback_font, cp + Vector2(-42, -9), comm["nombre"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, fcol)
 
+	for nid in h.world.resource_nodes:
+		var nd: Dictionary = h.world.resource_nodes[nid]
+		if int(nd.get("amount", 0)) <= 0:
+			continue
+		var nc := h.world.cell_of(nd["pos"])
+		if h.world.cell_explored(nc):
+			var nkind := str(nd.get("kind", "madera"))
+			var ncol := Color(0.68, 0.48, 0.24) if nkind == "madera" else (Color(0.64, 0.68, 0.72) if nkind == "piedra" else Color(0.45, 0.68, 0.88))
+			var nsz := 3.6 if detailed else 2.2
+			ctrl.draw_rect(Rect2(nd["pos"] * s - Vector2(nsz * 0.5, nsz * 0.5), Vector2(nsz, nsz)), ncol)
+
+	for cid in h.world.containers:
+		var cont: LootContainer = h.world.containers[cid]
+		if not cont.is_body or cont.is_empty():
+			continue
+		var cc := h.world.cell_of(cont.pos)
+		if h.world.cell_visible(cc) or h.world.cell_explored(cc):
+			var is_titan := cont.body_name.contains("Titán")
+			var b_rad := (4.8 if is_titan else 3.4) if detailed else (2.8 if is_titan else 2.0)
+			var b_col := Color(1.0, 0.62, 0.12) if is_titan else Color(0.95, 0.52, 0.18)
+			ctrl.draw_circle(cont.pos * s, b_rad, b_col)
+
 	for rc in h.world.recruits:
 		if not rc["taken"] and h.world.cell_visible(h.world.cell_of(rc["pos"])):
 			ctrl.draw_circle(rc["pos"] * s, 4.0 if detailed else 2.2, Color(0.45, 1.0, 0.55))
+
+	for npc in h.world.npcs:
+		if npc["alive"] and npc["faction"] == "hostil" and h.world.cell_visible(h.world.cell_of(npc["pos"])):
+			var rsz := 4.8 if detailed else 2.8
+			ctrl.draw_rect(Rect2(npc["pos"] * s - Vector2(rsz * 0.5, rsz * 0.5), Vector2(rsz, rsz)), Color(1.0, 0.18, 0.58))
 
 	var sw: ZombieSwarm = h.world.swarm
 	for i in sw.count:
@@ -152,6 +179,16 @@ static func mini_hover_label(h, tile_p: Vector2) -> String:
 			var p2 := Vector2(pt["pos"][0], pt["pos"][1])
 			if h.world.cell_explored(h.world.cell_of(p2)) and tile_p.distance_to(p2) <= float(pt["radio"]) + 4.0:
 				return str(pt["nombre"])
+	for cid in h.world.containers:
+		var cont: LootContainer = h.world.containers[cid]
+		if cont.is_body and not cont.is_empty():
+			var cc := h.world.cell_of(cont.pos)
+			if (h.world.cell_visible(cc) or h.world.cell_explored(cc)) and tile_p.distance_to(cont.pos) < 5.0:
+				return "Botín: %s" % cont.body_name
+	for nid in h.world.resource_nodes:
+		var nd: Dictionary = h.world.resource_nodes[nid]
+		if int(nd.get("amount", 0)) > 0 and h.world.cell_explored(h.world.cell_of(nd["pos"])) and tile_p.distance_to(nd["pos"]) < 5.0:
+			return "Nodo de %s (%d)" % [str(nd["kind"]), int(nd["amount"])]
 	return ""
 
 
@@ -173,9 +210,13 @@ static func on_mini_input(h, e: InputEvent) -> void:
 static func on_tactical_input(h, e: InputEvent) -> void:
 	var tact_sz: float = h.TACT_SIZE
 	var mp := (e.position as Vector2).clamp(Vector2.ZERO, Vector2(tact_sz, tact_sz))
+	var tile_p: Vector2 = mp / tact_sz * h.world.grid.width
 	if e is InputEventMouseMotion:
-		h._tact_tip.text = mini_hover_label(h, mp / tact_sz * h.world.grid.width)
+		h._tact_tip.text = mini_hover_label(h, tile_p)
 	var down: bool = (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) \
 		or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
 	if down:
-		h.view.center_on(mp / tact_sz * h.world.grid.width)
+		h.view.center_on(tile_p)
+	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+		if not h.view.cancel_build_mode():
+			h.view.order_move_at(tile_p, e.shift_pressed, e.ctrl_pressed)

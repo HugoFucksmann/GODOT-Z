@@ -103,7 +103,13 @@ func _set_menu(open: bool) -> void:
 			vp.gui_release_focus()
 
 func _unhandled_input(e: InputEvent) -> void:
-	if world == null or world.is_over:
+	if world == null:
+		return
+	if world.is_over:
+		if e is InputEventKey and e.pressed and not e.echo and e.keycode == KEY_ESCAPE:
+			if hud != null and hud._slots_panel.visible:
+				hud.close_top_modal()
+				get_viewport().set_input_as_handled()
 		return
 	var hard_modal := menu_open or (hud != null and hud.has_hard_modal())
 	if e is InputEventKey and e.pressed and not e.echo:

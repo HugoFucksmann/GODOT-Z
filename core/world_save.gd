@@ -70,7 +70,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"ammo": c.ammo, "loot": c.loot,
 			"follow_id": c.follow_id, "prefer_melee": c.prefer_melee,
 			"work": c.work, "repair_acc": c.repair_acc, "cooldown": c.cooldown, "retreat_t": c.retreat_t,
-			"dodge_t": c.dodge_t, "dodge_cd": c.dodge_cd, "last_hit_t": c.last_hit_t,
+			"dodge_t": c.dodge_t, "dodge_cd": c.dodge_cd, "dodge_dir": _v2(c.dodge_dir), "last_hit_t": c.last_hit_t,
 			"order": _serialize_order(c.order), "queue": q,
 		})
 	var conts := []
@@ -139,7 +139,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 		"recruits": rec, "buildings": blds,
 		"communities": comms, "npcs": npcs_arr, "next_npc": w._next_npc_id,
 		"zombies": zs, "next_uid": sw._next_uid, "kills": sw.kills, "trap_kills": sw.trap_kills,
-		"sites": sites, "food_acc": w._food_acc, "water_acc": w._water_acc,
+		"sites": sites, "food_acc": w._food_acc, "water_acc": w._water_acc, "starving": w._starving,
 	}
 	if not ui_state.is_empty():
 		out["ui"] = ui_state
@@ -243,6 +243,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.retreat_t = float(cd.get("retreat_t", 0.0))
 		c.dodge_t = float(cd.get("dodge_t", 0.0))
 		c.dodge_cd = float(cd.get("dodge_cd", 0.0))
+		if cd.has("dodge_dir") and cd["dodge_dir"] is Array and cd["dodge_dir"].size() >= 2:
+			c.dodge_dir = _fv(cd["dodge_dir"])
 		c.last_hit_t = float(cd.get("last_hit_t", -100.0))
 		for qo in cd.get("queue", []):
 			c.order_queue.append(_deserialize_order(qo))
@@ -357,6 +359,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	w.last_wave_size = int(d.get("last_wave_size", 0))
 	w._food_acc = float(d.get("food_acc", 0.0))
 	w._water_acc = float(d.get("water_acc", 0.0))
+	w._starving = bool(d.get("starving", false))
 	w._recompute_field()
 	w._update_fog()
 	return w

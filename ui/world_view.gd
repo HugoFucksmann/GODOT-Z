@@ -593,6 +593,7 @@ func _report(err: String) -> void:
 		"ya_mejorando": "Esa pieza ya se está mejorando", "nivel_maximo": "Ya está en su nivel máximo",
 		"requiere_reparar": "Repará la estructura antes de mejorarla (%s o clic derecho)" % GameSettings.key_name("repair"),
 		"requiere_banco": "Necesitás construir un Banco de munición",
+		"en_torre": "El operador dispara desde la torre (movete para salir)",
 		"muy_lejos": "Acercá un personaje al campamento para interactuar",
 		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
 	}

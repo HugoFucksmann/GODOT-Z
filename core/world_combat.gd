@@ -184,6 +184,8 @@ static func cmd_manual_fire(w, cid: int, aim_pos: Vector2) -> String:
 	if cid < 0 or cid >= w.chars.size() or not w.chars[cid].alive:
 		return "sin_personaje"
 	var c: Character = w.chars[cid]
+	if w.is_operating(c):
+		return "en_torre"
 	if c.cooldown > 0.0:
 		return "cooldown"
 	var st := weapon_stats(w, c)
