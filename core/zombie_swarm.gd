@@ -1,0 +1,323 @@
+class_name ZombieSwarm
+extends RefCounted
+## Todos los zombies en arrays paralelos (barato con miles). Posiciones en unidades de tile.
+## Dos orígenes (modos): oleada (van a la central por el campo de costos) y mapa (vagan en su
+## zona, detectan personajes, los persiguen y pierden el interés). Colisión entre zombies con
+## un hash espacial.
+
+enum Mode { WAVE, MAP }
+
+const RADIUS := 0.3
+const MIN_DIST := RADIUS * 2.0
+const ATTACK_REACH := 0.95      # distancia al centro de una pieza desde la que se puede golpear
+const ATTACK_CHAR := 0.9        # distancia a un personaje desde la que se lo puede golpear
+const PUSH := 0.5               # fracción del solapamiento que se corrige por tick
+const WANDER_SPEED := 0.35
+
+var count := 0
+var pos := PackedVector2Array()
+var hp := PackedFloat32Array()
+var kind := PackedInt32Array()
+var mode := PackedInt32Array()
+var state := PackedInt32Array()          # 0 = reposo/vagar, 1 = persiguiendo
+var uid := PackedInt32Array()
+var cooldown := PackedFloat32Array()
+var speed_mul := PackedFloat32Array()    # ±15 % para que no avancen en bloque
+var home := PackedVector2Array()
+var zone_r := PackedFloat32Array()
+var wander_t := PackedFloat32Array()
+var wander_goal := PackedVector2Array()
+
+var engage_radius_wave := 2.0            # un zombie de oleada ataca personajes a esta distancia
+var mult_speed := [1.0, 1.0]             # por modo (furia)
+var mult_dmg := [1.0, 1.0]
+var char_dmg := PackedFloat32Array()     # daño acumulado este tick por personaje
+var kills := 0
+var death_log: Array[Vector2] = []       # posiciones de muertes recientes (la vista las consume)
+var trap_kills := 0
+var _next_uid := 1
+
+# Cache por tipo, en el orden de zombies.json.
+var type_ids: Array[String] = []
+var _speed := PackedFloat32Array()
+var _dmg_struct := PackedFloat32Array()
+var _dmg_char := PackedFloat32Array()
+var _interval := PackedFloat32Array()
+var _max_hp := PackedFloat32Array()
+var _detect := PackedFloat32Array()
+
+# Hash espacial (un bucket por tile).
+var _cstart := PackedInt32Array()
+var _cursor := PackedInt32Array()
+var _sorted := PackedInt32Array()
+var _disp := PackedVector2Array()
+var _rng := RandomNumberGenerator.new()
+
+func _init(types: Array, seed_value: int = 12345) -> void:
+	_rng.seed = seed_value
+	for t in types:
+		type_ids.append(t["id"])
+		_speed.append(t["velocidad"])
+		_dmg_struct.append(t["danio_estructuras"])
+		_dmg_char.append(t["danio"])
+		_interval.append(t["intervalo_ataque"])
+		_max_hp.append(t["vida"])
+		_detect.append(t["radio_deteccion"])
+
+func add(type_id: String, p: Vector2, m: int = Mode.WAVE, home_pos: Vector2 = Vector2.ZERO, zone: float = 0.0) -> int:
+	var k := type_ids.find(type_id)
+	assert(k >= 0, "tipo de zombie desconocido: %s" % type_id)
+	pos.append(p)
+	hp.append(_max_hp[k])
+	kind.append(k)
+	mode.append(m)
+	state.append(0)
+	uid.append(_next_uid)
+	cooldown.append(0.0)
+	speed_mul.append(_rng.randf_range(0.85, 1.15))
+	home.append(home_pos if m == Mode.MAP else p)
+	zone_r.append(zone)
+	wander_t.append(_rng.randf() * 4.0)
+	wander_goal.append(p)
+	count += 1
+	_next_uid += 1
+	return _next_uid - 1
+
+func clear() -> void:
+	for a in [pos, home, wander_goal]:
+		a.clear()
+	for a in [hp, cooldown, speed_mul, zone_r, wander_t]:
+		a.clear()
+	for a in [kind, mode, state, uid]:
+		a.clear()
+	count = 0
+
+func index_of(zombie_uid: int) -> int:
+	return uid.find(zombie_uid)
+
+func type_id_of(i: int) -> String:
+	return type_ids[kind[i]]
+
+func _remove(i: int) -> void:
+	var last := count - 1
+	pos[i] = pos[last]
+	home[i] = home[last]
+	wander_goal[i] = wander_goal[last]
+	hp[i] = hp[last]
+	cooldown[i] = cooldown[last]
+	speed_mul[i] = speed_mul[last]
+	zone_r[i] = zone_r[last]
+	wander_t[i] = wander_t[last]
+	kind[i] = kind[last]
+	mode[i] = mode[last]
+	state[i] = state[last]
+	uid[i] = uid[last]
+	pos.resize(last)
+	home.resize(last)
+	wander_goal.resize(last)
+	hp.resize(last)
+	cooldown.resize(last)
+	speed_mul.resize(last)
+	zone_r.resize(last)
+	wander_t.resize(last)
+	kind.resize(last)
+	mode.resize(last)
+	state.resize(last)
+	uid.resize(last)
+	count = last
+
+## Daño a un zombie por uid. Devuelve true si murió (y lo elimina).
+func damage_uid(zombie_uid: int, amount: float) -> bool:
+	var i := uid.find(zombie_uid)
+	if i < 0:
+		return true
+	hp[i] -= amount
+	if hp[i] <= 0.0:
+		_log_death(pos[i])
+		_remove(i)
+		kills += 1
+		return true
+	return false
+
+func _log_death(p: Vector2) -> void:
+	death_log.append(p)
+	if death_log.size() > 256:
+		death_log.pop_front()
+
+## Zombie vivo más cercano a `p` dentro de `radius`: devuelve su uid o -1.
+func nearest_uid(p: Vector2, radius: float) -> int:
+	var best := -1
+	var bd := radius * radius
+	for i in count:
+		var d2 := (pos[i] - p).length_squared()
+		if d2 < bd:
+			bd = d2
+			best = uid[i]
+	return best
+
+func step(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray) -> void:
+	_move(dt, grid, field, central_pos, cpos, calive)
+	_separate(grid)
+
+func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray) -> void:
+	var w := grid.width
+	var blocks := grid.blocks
+	var nch := cpos.size()
+	char_dmg.resize(nch)
+	char_dmg.fill(0.0)
+	var i := 0
+	while i < count:
+		var p := pos[i]
+		var k := kind[i]
+		var m := mode[i]
+		cooldown[i] = maxf(cooldown[i] - dt, 0.0)
+		var sp: float = _speed[k] * speed_mul[i] * dt * mult_speed[m]
+		var engage: float = engage_radius_wave if m == Mode.WAVE else _detect[k] * (1.6 if state[i] == 1 else 1.0)
+		var tgt := -1
+		var td := engage * engage
+		for c in nch:
+			if calive[c] == 1:
+				var d2 := (cpos[c] - p).length_squared()
+				if d2 < td:
+					td = d2
+					tgt = c
+		if tgt >= 0:
+			state[i] = 1
+			if td <= ATTACK_CHAR * ATTACK_CHAR:
+				if cooldown[i] <= 0.0:
+					char_dmg[tgt] += _dmg_char[k] * mult_dmg[m]
+					cooldown[i] = _interval[k]
+			elif not _step_toward(i, p, cpos[tgt], sp, grid):
+				pass
+		elif m == Mode.MAP:
+			state[i] = 0
+			wander_t[i] -= dt
+			if wander_t[i] <= 0.0:
+				wander_t[i] = _rng.randf_range(3.0, 8.0)
+				if _rng.randf() < 0.4:
+					wander_goal[i] = p
+				else:
+					var a := _rng.randf() * TAU
+					wander_goal[i] = home[i] + Vector2(cos(a), sin(a)) * _rng.randf() * zone_r[i]
+			if (wander_goal[i] - p).length_squared() > 0.09:
+				_step_toward(i, p, wander_goal[i], sp * WANDER_SPEED, grid)
+		else:
+			var cx := int(p.x)
+			var cy := int(p.y)
+			var b := field.best_neighbor(grid, cx, cy)
+			if b < 0:
+				if not field.in_window(cx, cy):
+					_step_toward(i, p, central_pos, sp, grid)
+				i += 1
+				continue
+			var target := Vector2(b % w + 0.5, b / w + 0.5)
+			var to := target - p
+			var d := to.length()
+			if blocks[b] == 1:
+				# La pieza que tiene delante en el camino (decisión 40): se acerca y la golpea.
+				if d <= ATTACK_REACH:
+					if cooldown[i] <= 0.0:
+						grid.damage(b, _dmg_struct[k] * mult_dmg[m])
+						cooldown[i] = _interval[k]
+					i += 1
+					continue
+				sp = minf(sp, d - ATTACK_REACH + 0.01)
+			var np := target if sp >= d else p + to * (sp / d)
+			pos[i] = np
+			if _trap_hit(i, k, cy * w + cx, np, w, grid):
+				continue
+		i += 1
+
+## Avanza hacia `goal` en línea recta; si el próximo tile es una pieza que bloquea, la golpea.
+func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> bool:
+	var to := goal - p
+	var d := to.length()
+	if d < 0.001:
+		return false
+	var np := p + to * (minf(sp, d) / d)
+	var w := grid.width
+	var nx := clampi(int(np.x), 0, w - 1)
+	var ny := clampi(int(np.y), 0, grid.height - 1)
+	var ni := ny * w + nx
+	if ni != int(p.y) * w + int(p.x) and grid.blocks[ni] == 1:
+		if cooldown[i] <= 0.0:
+			var k := kind[i]
+			grid.damage(ni, _dmg_struct[k] * mult_dmg[mode[i]])
+			cooldown[i] = _interval[k]
+		return false
+	pos[i] = np
+	return true
+
+## Aplica daño de trampa si cruzó a un tile con trampa. Devuelve true si el zombie murió.
+func _trap_hit(i: int, k: int, old_idx: int, np: Vector2, w: int, grid: Grid) -> bool:
+	var ni := int(np.y) * w + int(np.x)
+	if ni == old_idx:
+		return false
+	var trap := grid.trap_damage(ni)
+	if trap <= 0.0:
+		return false
+	hp[i] -= trap
+	if hp[i] <= 0.0:
+		_log_death(pos[i])
+		_remove(i)
+		kills += 1
+		trap_kills += 1
+		return true
+	return false
+
+func _separate(grid: Grid) -> void:
+	if count < 2:
+		return
+	var w := grid.width
+	var h := grid.height
+	var cells := w * h
+	if _cstart.size() != cells + 1:
+		_cstart.resize(cells + 1)
+		_cursor.resize(cells + 1)
+	_cstart.fill(0)
+	if _sorted.size() < count:
+		_sorted.resize(count * 2)
+		_disp.resize(count * 2)
+	for i in count:
+		var p := pos[i]
+		_cstart[int(p.y) * w + int(p.x) + 1] += 1
+	for c in cells:
+		_cstart[c + 1] += _cstart[c]
+	for c in cells + 1:
+		_cursor[c] = _cstart[c]
+	for i in count:
+		var p := pos[i]
+		var c := int(p.y) * w + int(p.x)
+		_sorted[_cursor[c]] = i
+		_cursor[c] += 1
+	for i in count:
+		var p := pos[i]
+		var cx := int(p.x)
+		var cy := int(p.y)
+		var push := Vector2.ZERO
+		for ny in range(maxi(cy - 1, 0), mini(cy + 2, h)):
+			for nx in range(maxi(cx - 1, 0), mini(cx + 2, w)):
+				var c := ny * w + nx
+				for s in range(_cstart[c], _cstart[c + 1]):
+					var j := _sorted[s]
+					if j == i:
+						continue
+					var dv := p - pos[j]
+					var d2 := dv.length_squared()
+					if d2 >= MIN_DIST * MIN_DIST:
+						continue
+					if d2 < 0.0001:
+						var a := float(i) * 2.399963
+						push += Vector2(cos(a), sin(a)) * MIN_DIST * 0.5
+					else:
+						var d := sqrt(d2)
+						push += dv * ((MIN_DIST - d) / d * 0.5)
+		_disp[i] = push * PUSH
+	var blocks := grid.blocks
+	for i in count:
+		var np := pos[i] + _disp[i]
+		np.x = clampf(np.x, 0.05, w - 0.05)
+		np.y = clampf(np.y, 0.05, h - 0.05)
+		# No empujar a nadie adentro de una pieza que bloquea.
+		if blocks[int(np.y) * w + int(np.x)] == 0 or blocks[int(pos[i].y) * w + int(pos[i].x)] == 1:
+			pos[i] = np

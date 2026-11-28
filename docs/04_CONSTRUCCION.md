@@ -1,0 +1,60 @@
+# Construcción
+
+## Principios
+- Construcción en grilla de tiles.
+- Máxima libertad de combinación: sin plantillas ni posiciones fijas, para que cada base sea distinta.
+- El terreno no se modifica: se construye en cualquier tile libre dentro del radio de una base (decisión 67).
+- Inspirada en 7 Days to Die, pero mucho más simple.
+- Para defender y crear barreras, más producción simple de comida y agua. No hay otra economía de edificios.
+- Construye el personaje que el jugador controla u ordena. Cualquier personaje de la comunidad puede hacerlo; los personajes no construyen por su cuenta.
+- La base empieza rota y se repara antes de ampliarla.
+- La base central es una pieza fija con vida y es el corazón de la base (decisión 53).
+- Solo se construye dentro del radio de una base (decisión 55).
+- El objetivo es complicarles el acceso a los zombies de forma inteligente: laberintos, barreras y trampas bien ubicadas.
+
+## Diseño de piezas (propuesta)
+- Piezas pequeñas y combinables: muros, puertas, barricadas, torres, trampas.
+- Producción simple de comida y agua, para no depender solo del saqueo.
+- Reglas simples de colocación (tile libre, costo, requisitos), sin restricciones de forma global.
+- Construir y reparar consume materiales de la reserva común (ver `06_ECONOMIA.md`).
+- Las propiedades de cada pieza (vida, costo, efecto, tiempo de construcción) viven en `data/`.
+- Tiempo de construcción (decisión 66): algunas piezas son instantáneas (barricadas y las que se definan) y otras lo tienen (torres, armas automáticas y similares). Mientras construye, el personaje queda ocupado.
+- Construir no pausa el juego: pueden llegar zombies durante la obra (decisión 62).
+- El personaje construye o repara desde un alcance corto (1 o 2 tiles, en `data/`). Sus estadísticas no influyen (decisión 70).
+- **Obra en curso (decisión 71):** el costo se paga al empezar, tiene poca vida y no bloquea hasta terminar. Si se interrumpe se retoma; si la destruyen se pierden los materiales.
+- **Reparar (decisión 72):** consume materiales proporcionales al daño. No hay mantenimiento pasivo.
+- **Trampas (decisión 73):** permanentes, con vida y reparables. No se consumen.
+- **Comida y agua (decisión 74):** dos piezas (por ejemplo huerto y pozo) con ritmo fijo en `data/`, sin operador.
+
+## Base central (decisión 53)
+- Pieza fija con vida, ya colocada al empezar. Es el objetivo fijo de las oleadas.
+- Su alrededor es la zona de depósito de botín y reabastecimiento (ver `06_ECONOMIA.md`).
+- Si cae, derrota.
+
+## Puestos avanzados (decisiones 54 a 56)
+- Hasta 2 además de la central (3 bases en total; número en `data/`).
+- Se fundan solo en sitios predefinidos del mapa (por ejemplo comisaría, gasolinera, puente, cuartel). La base no es trasladable: la ubicación importa.
+- Para fundar uno hay que limpiar el sitio de zombies y pagar materiales de la reserva, con costo creciente (el segundo cuesta menos que el tercero; valores en `data/`). No hay otro requisito de progreso (ver `07_PROGRESION.md`).
+- Cada base tiene un radio de construcción, con la libertad de grilla de siempre dentro. Fuera de esos radios no se construye.
+- Cada puesto tiene su zona de depósito y reabastecimiento, más chica que la de la central (ver `06_ECONOMIA.md`).
+- Si cae un puesto se pierde con sus piezas, sin derrota. Solo la central define la derrota.
+- Las oleadas no apuntan a los puestos (ver `05_ZOMBIES.md`).
+
+## Tipos de defensa
+- **Automáticas:** muros, puertas, barricadas, trampas. Funcionan solas.
+- **De puesto:** requieren un personaje ocupándolas. Cuánto mejora su efecto según el manejo de defensas del operador se define más adelante (ver `11_PERSONAJES.md`).
+- Qué piezas son de puesto se marca en `data/` de cada pieza.
+
+## Interacción con los zombies (decisiones 40 a 43)
+- Los zombies van por el camino más corto. Si está bloqueado, rompen la pieza que les corta el paso. Si el desvío es extremadamente largo, rompen en algún punto.
+- Por eso las piezas tienen vida y hay que repararlas.
+- Las trampas no bloquean: se ubican donde los zombies pasan.
+- Las puertas son barreras destructibles para los zombies y se pueden atravesar para los personajes.
+- Detalle y cálculo en `05_ZOMBIES.md`.
+
+## Fuera de alcance (por ahora)
+- Producción de cualquier recurso que no sea comida o agua (el resto es solo saqueo).
+- Vivienda.
+
+## Por definir
+Ver la lista maestra en `DECISIONES.md`.

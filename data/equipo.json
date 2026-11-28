@@ -1,0 +1,32 @@
+{
+  "_nota": "Valores provisorios. peso = unidades de capacidad de carga. reduccion_danio = fraccion del danio de zombies que se evita (decision 79).",
+  "tipos_arma": ["cuerpo_a_cuerpo", "pistola", "escopeta", "rifle", "arco"],
+  "ataque_basico": {"id": "punos", "danio": 5, "alcance": 1, "cadencia": 1.0},
+  "armas": [
+    {"id": "cuchillo",  "tipo": "cuerpo_a_cuerpo", "danio": 10, "alcance": 1,  "cadencia": 1.2, "peso": 1, "valor_progreso": 2},
+    {"id": "bate",      "tipo": "cuerpo_a_cuerpo", "danio": 14, "alcance": 1.5,"cadencia": 0.9, "peso": 3, "valor_progreso": 3},
+    {"id": "pistola",   "tipo": "pistola",  "municion": "balas_pistola",  "danio": 14, "alcance": 7,  "cadencia": 1.5, "peso": 2, "valor_progreso": 5},
+    {"id": "escopeta",  "tipo": "escopeta", "municion": "cartuchos",      "danio": 35, "alcance": 4,  "cadencia": 0.8, "peso": 4, "valor_progreso": 8},
+    {"id": "rifle",     "tipo": "rifle",    "municion": "balas_rifle",    "danio": 28, "alcance": 12, "cadencia": 0.7, "peso": 5, "valor_progreso": 10},
+    {"id": "arco",      "tipo": "arco",     "municion": "flechas",        "danio": 16, "alcance": 9,  "cadencia": 0.8, "peso": 3, "valor_progreso": 6}
+  ],
+  "municion": [
+    {"id": "balas_pistola", "peso": 0.1},
+    {"id": "cartuchos",     "peso": 0.2},
+    {"id": "balas_rifle",   "peso": 0.2},
+    {"id": "flechas",       "peso": 0.1}
+  ],
+  "capacidad": [
+    {"id": "mochila_chica",  "bonus_capacidad": 10, "peso": 0, "valor_progreso": 2},
+    {"id": "cartuchera",     "bonus_capacidad": 5,  "peso": 0, "valor_progreso": 2},
+    {"id": "chaleco_tactico","bonus_capacidad": 8,  "peso": 0, "valor_progreso": 3},
+    {"id": "mochila_militar","bonus_capacidad": 20, "peso": 0, "valor_progreso": 6}
+  ],
+  "tope_reduccion_danio": 0.5,
+  "armaduras": [
+    {"id": "chaleco_improvisado", "reduccion_danio": 0.10, "peso": 2, "valor_progreso": 2},
+    {"id": "chaleco_policial",    "reduccion_danio": 0.25, "peso": 4, "valor_progreso": 5},
+    {"id": "armadura_militar",    "reduccion_danio": 0.40, "peso": 6, "valor_progreso": 9}
+  ],
+  "peso_recursos": {"materiales": 0.2, "comida": 0.3, "agua": 0.3, "medicina": 0.2}
+}

@@ -1,0 +1,85 @@
+class_name Sfx
+extends Node
+## Sonido procedural: sintetiza los efectos al arrancar (sin archivos de audio). Cuando haya
+## sonidos reales, se reemplazan los AudioStream de `_streams` por los archivos del pack.
+
+const RATE := 22050
+
+var _streams := {}
+var _players: Array[AudioStreamPlayer] = []
+var _world: World
+var _view: WorldView
+var _groan_t := 3.0
+var _rng := RandomNumberGenerator.new()
+var muted := false
+
+func setup(w: World, v: WorldView) -> void:
+	_world = w
+	_view = v
+	_rng.randomize()
+	for _i in 10:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		_players.append(p)
+	_build_streams()
+	w.shot.connect(func(_a, _b, ranged): play("shot" if ranged else "melee", -9.0 if ranged else -7.0))
+	w.sfx.connect(func(kind): play(kind, -4.0))
+	w.alert.connect(func(_t, level): if level == 1: play("blip", -12.0))
+
+func play(kind: String, vol_db: float = -6.0, pitch: float = 1.0) -> void:
+	if muted or not _streams.has(kind):
+		return
+	for p in _players:
+		if not p.playing:
+			p.stream = _streams[kind]
+			p.volume_db = vol_db
+			p.pitch_scale = pitch * _rng.randf_range(0.94, 1.06)
+			p.play()
+			return
+
+func _process(delta: float) -> void:
+	if _world == null or _world.is_over:
+		return
+	_groan_t -= delta
+	if _groan_t > 0.0:
+		return
+	_groan_t = _rng.randf_range(2.5, 5.5)
+	var view := _view.camera_view_rect()
+	var n := 0
+	var sw := _world.swarm
+	for i in sw.count:
+		if view.has_point(sw.pos[i]) and _world.cell_visible(_world.cell_of(sw.pos[i])):
+			n += 1
+	if n > 0:
+		play("groan", -16.0 + minf(n, 10) * 0.8, _rng.randf_range(0.8, 1.15))
+
+# ------------------------------------------------------------ síntesis
+
+func _wav(duration: float, f: Callable) -> AudioStreamWAV:
+	var n := int(duration * RATE)
+	var bytes := PackedByteArray()
+	bytes.resize(n * 2)
+	for i in n:
+		var t := float(i) / RATE
+		var v: float = clampf(f.call(t, duration), -1.0, 1.0)
+		bytes.encode_s16(i * 2, int(v * 32000.0))
+	var s := AudioStreamWAV.new()
+	s.format = AudioStreamWAV.FORMAT_16_BITS
+	s.mix_rate = RATE
+	s.stereo = false
+	s.data = bytes
+	return s
+
+func _noise() -> float:
+	return _rng.randf() * 2.0 - 1.0
+
+func _build_streams() -> void:
+	_streams["shot"] = _wav(0.22, func(t, _d): return _noise() * exp(-t * 26.0) * 0.7 + sin(TAU * 150.0 * t) * exp(-t * 18.0) * 0.5)
+	_streams["melee"] = _wav(0.14, func(t, _d): return (_noise() * 0.5 + sin(TAU * 90.0 * t) * 0.6) * exp(-t * 30.0))
+	_streams["loot"] = _wav(0.25, func(t, _d): return sin(TAU * (520.0 if t < 0.1 else 780.0) * t) * 0.3 * exp(-fmod(t, 0.1) * 18.0))
+	_streams["build"] = _wav(0.3, func(t, _d): return (sin(TAU * 210.0 * t) * 0.5 + _noise() * 0.3) * exp(-fmod(t, 0.15) * 40.0))
+	_streams["death"] = _wav(0.7, func(t, d): return sin(TAU * (260.0 - 180.0 * t / d) * t) * 0.45 * (1.0 - t / d))
+	_streams["wave"] = _wav(1.5, func(t, d): return (sin(TAU * 110.0 * t) + sin(TAU * 165.0 * t) * 0.6 + sin(TAU * 220.0 * t) * 0.3) * 0.25 * minf(t * 8.0, 1.0) * (1.0 - t / d))
+	_streams["recruit"] = _wav(0.5, func(t, _d): return sin(TAU * [392.0, 494.0, 587.0][mini(int(t / 0.16), 2)] * t) * 0.28 * exp(-fmod(t, 0.16) * 7.0))
+	_streams["blip"] = _wav(0.12, func(t, _d): return sin(TAU * 700.0 * t) * 0.3 * exp(-t * 25.0))
+	_streams["groan"] = _wav(0.9, func(t, d): return (sin(TAU * (70.0 + 25.0 * sin(t * 6.0)) * t) * 0.5 + _noise() * 0.12 * sin(t * 9.0)) * sin(PI * t / d))

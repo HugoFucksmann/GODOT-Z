@@ -1,0 +1,398 @@
+extends SceneTree
+## Tests del core sin abrir escenas:
+##   godot --headless --path . -s tests/run_tests.gd
+
+var _fails := 0
+var _data: Dictionary
+
+func check(cond: bool, msg: String) -> void:
+	if cond:
+		print("  ok   ", msg)
+	else:
+		_fails += 1
+		print("  FAIL ", msg)
+
+## Mundo vacío (sin mapa ni base inicial) con los personajes lejos, para probar zombies y pathfinding.
+func _bare_world() -> World:
+	var w := World.new(_data, 1, false, false)
+	for c in w.chars:
+		c.pos = Vector2(3, 3)
+		c.weapon = ""
+	return w
+
+func _run(w: World, max_ticks: int, until: Callable) -> int:
+	for t in max_ticks:
+		w.tick()
+		if until.call():
+			return t
+	return max_ticks
+
+func _init() -> void:
+	_data = DataLoader.load_all()
+	test_open_field_cost()
+	test_wall_with_near_gap()
+	test_long_detour_breaks_wall()
+	test_destroy_recomputes()
+	test_trap()
+	test_build_rules()
+	test_central_falls()
+	test_zombies_do_not_overlap()
+	test_map_generated()
+	test_character_pathing()
+	test_combat_and_ammo()
+	test_loot_and_deposit()
+	test_build_cmds()
+	test_wave()
+	test_hunger()
+	test_map_zombie_chase()
+	test_defeat_all_dead()
+	test_operator_tower()
+	test_outpost()
+	test_save_load()
+	test_operator_skill_and_retreat()
+	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
+	quit(1 if _fails > 0 else 0)
+
+func _vwall(w: World, x: int, y0: int, y1: int, skip_y: int = -1, id: String = "muro_madera") -> void:
+	for y in range(y0, y1 + 1):
+		if y != skip_y:
+			assert(w.grid.place(Vector2i(x, y), id) == "")
+
+func test_open_field_cost() -> void:
+	print("campo abierto")
+	var w := _bare_world()
+	var c := w.grid.central
+	check(is_equal_approx(w.field.distance_at(c.x + 10, c.y), 10.0), "10 tiles en línea recta cuestan 10")
+	# 4 pasos diagonales + 2 rectos: no se entra en diagonal a la central.
+	check(absf(w.field.distance_at(c.x + 5, c.y + 5) - (4.0 * 1.4142135 + 2.0)) < 0.01, "diagonales cuestan raíz de 2")
+
+func test_wall_with_near_gap() -> void:
+	print("muro con hueco cercano")
+	var w := _bare_world()
+	var c := w.grid.central
+	_vwall(w, c.x + 4, c.y - 8, c.y + 8, c.y)
+	w.tick()
+	w.swarm.add("caminante", Vector2(c.x + 8.5, c.y + 0.5))
+	var wall_hp := w.grid.hp[w.grid.idx(c.x + 4, c.y + 1)]
+	var ticks := _run(w, 3000, func(): return w.grid.hp[w.grid.central_idx] < 1500.0)
+	check(ticks < 3000, "el zombie llegó a la central por el hueco")
+	check(w.grid.hp[w.grid.idx(c.x + 4, c.y + 1)] == wall_hp, "no tocó el muro")
+
+func test_long_detour_breaks_wall() -> void:
+	print("muro sin hueco: rompe en vez de rodear")
+	var w := _bare_world()
+	var c := w.grid.central
+	_vwall(w, c.x + 4, c.y - 8, c.y + 8)
+	w.tick()
+	w.field.recompute(w.grid, 10.0, 1.0)
+	var direct := w.field.distance_at(c.x + 8, c.y)
+	check(direct > 12.0 and direct < 4000.0, "el costo de cruzar incluye romper (%.1f)" % direct)
+	w.swarm.add("caminante", Vector2(c.x + 8.5, c.y + 0.5))
+	var broke := [false]
+	w.grid.piece_destroyed.connect(func(_cell, _id): broke[0] = true)
+	var ticks := _run(w, 3000, func(): return w.grid.hp[w.grid.central_idx] < 1500.0)
+	check(broke[0], "destruyó una pieza para pasar")
+	check(ticks < 3000, "y alcanzó la central")
+
+func test_destroy_recomputes() -> void:
+	print("destruir recalcula")
+	var w := _bare_world()
+	var c := w.grid.central
+	_vwall(w, c.x + 4, c.y - 8, c.y + 8)
+	w.field.recompute(w.grid, 10.0, 1.0)
+	var before := w.field.distance_at(c.x + 8, c.y)
+	w.grid.remove(Vector2i(c.x + 4, c.y))
+	w.tick()
+	for _k in 10:
+		w.tick()
+	var after := w.field.distance_at(c.x + 8, c.y)
+	check(after < before, "abrir un hueco baja el costo (%.1f -> %.1f)" % [before, after])
+	check(w.field.version == w.grid.version, "el campo está al día")
+
+func test_trap() -> void:
+	print("trampas")
+	var w := _bare_world()
+	var c := w.grid.central
+	var cell := Vector2i(c.x + 6, c.y)
+	var before := w.field.distance_at(cell.x, cell.y)
+	w.grid.place(cell, "trampa_pinchos")
+	w.field.recompute(w.grid, 10.0, 1.0)
+	check(is_equal_approx(w.field.distance_at(cell.x, cell.y), before), "no suma al costo")
+	w.swarm.add("corredor", Vector2(c.x + 9.5, c.y + 0.5))
+	_run(w, 600, func(): return w.swarm.count == 0 or w.swarm.hp[0] < 25.0)
+	check(w.swarm.count == 0 or w.swarm.hp[0] < 25.0, "el zombie que pasa recibe daño")
+
+func test_build_rules() -> void:
+	print("reglas de construcción")
+	var w := _bare_world()
+	var c := w.grid.central
+	check(w.grid.place(c, "muro_madera") == "ocupado", "no se construye sobre la central")
+	check(w.grid.place(Vector2i(c.x + 30, c.y), "muro_madera") == "fuera_de_radio", "no se construye fuera del radio")
+	check(w.grid.place(Vector2i(c.x + 3, c.y), "nada") == "pieza_desconocida", "pieza desconocida")
+	check(w.grid.place(Vector2i(c.x + 3, c.y), "barricada") == "", "construye dentro del radio")
+	check(not w.grid.remove(c), "la central no se demuele")
+
+func test_central_falls() -> void:
+	print("derrota por la central")
+	var w := _bare_world()
+	var c := w.grid.central
+	for k in 30:
+		w.swarm.add("bruto", Vector2(c.x + 2.5, c.y + 0.5))
+	_run(w, 3000, func(): return w.is_over)
+	check(w.is_over and w.over_reason.contains("central"), "30 brutos derriban la central")
+
+func test_zombies_do_not_overlap() -> void:
+	print("colisión entre zombies")
+	var w := _bare_world()
+	var c := w.grid.central
+	for k in 60:
+		w.swarm.add("caminante", Vector2(c.x + 20.5, c.y + 0.5))
+	for t in 90:
+		w.tick()
+	var worst := INF
+	var sw := w.swarm
+	for i in sw.count:
+		for j in range(i + 1, sw.count):
+			worst = minf(worst, sw.pos[i].distance_to(sw.pos[j]))
+	check(worst > ZombieSwarm.MIN_DIST * 0.7, "tras 3 s nadie queda encima de otro (mínima %.2f)" % worst)
+
+func test_map_generated() -> void:
+	print("mapa fijo")
+	var w := World.new(_data, 3)
+	check(w.containers.size() > 20, "hay contenedores (%d)" % w.containers.size())
+	check(w.swarm.count > 50, "hay zombies del mapa (%d)" % w.swarm.count)
+	check(w.recruits.size() == 2, "hay reclutas")
+	check(w.buildings.size() > 10, "hay edificios (%d)" % w.buildings.size())
+	check(w.chars.size() == 2 and w.chars[0].weapon != "", "arrancan 2 personajes armados")
+	check(w.reserve["materiales"] == 60, "reserva inicial")
+
+func test_character_pathing() -> void:
+	print("personajes: caminar rodeando muros")
+	var w := _bare_world()
+	var c := w.grid.central
+	_vwall(w, c.x + 4, c.y - 6, c.y + 6)
+	var ch := w.chars[0]
+	ch.pos = Vector2(c.x + 7.5, c.y + 0.5)
+	var dest := Vector2(c.x + 1.5, c.y + 0.5)
+	w.cmd_move([0], dest)
+	_run(w, 900, func(): return ch.is_idle())
+	check(ch.pos.distance_to(dest) < 0.6, "llegó al otro lado (%.2f)" % ch.pos.distance_to(dest))
+	check(w.grid.hp[w.grid.idx(c.x + 4, c.y)] == 120.0, "sin romper el muro")
+	# Las puertas se atraviesan.
+	var w2 := _bare_world()
+	_vwall(w2, c.x + 4, c.y - 6, c.y + 6, -1, "puerta_madera")
+	var ch2 := w2.chars[0]
+	ch2.pos = Vector2(c.x + 7.5, c.y + 0.5)
+	w2.cmd_move([0], dest)
+	var t2 := _run(w2, 300, func(): return ch2.is_idle())
+	check(ch2.pos.distance_to(dest) < 0.6 and t2 < 300, "atraviesa una puerta directo")
+
+func test_combat_and_ammo() -> void:
+	print("combate y munición")
+	var w := World.new(_data, 5, false, false)
+	var ch := w.chars[0]
+	check(w.weapon_stats(ch)["municion"] == "balas_pistola", "arranca con pistola")
+	check(ch.ammo.get("balas_pistola", 0) > 0, "reabastecido en la base")
+	var before: int = ch.ammo["balas_pistola"]
+	w.swarm.add("caminante", ch.pos + Vector2(4, 0))
+	_run(w, 300, func(): return w.swarm.count == 0)
+	check(w.swarm.count == 0, "mató al zombie que se acercó")
+	check(ch.ammo.get("balas_pistola", 0) < before, "gastó munición")
+	ch.ammo.clear()
+	check(w.weapon_stats(ch)["municion"] == "", "sin munición pasa al ataque básico")
+
+func test_loot_and_deposit() -> void:
+	print("saquear y depositar")
+	var w := World.new(_data, 7, false, false)
+	var cont := LootContainer.new()
+	cont.id = 999
+	cont.pos = Vector2(w.grid.central) + Vector2(14.5, 0.5)
+	cont.lugar = "casa"
+	cont.resources = {"materiales": 7, "comida": 3}
+	cont.items = ["bate"]
+	w.containers[999] = cont
+	var before: int = w.reserve["materiales"]
+	w.cmd_loot([0], 999)
+	_run(w, 400, func(): return w.chars[0].loot.has("materiales"))
+	check(w.chars[0].loot.get("materiales", 0) == 7, "se llevó los materiales en la mochila")
+	check(w.inventory.has("bate"), "el equipo va al inventario común")
+	check(cont.restock_in > 0.0, "el contenedor vacío queda para reponerse")
+	w.cmd_move([0], w.central_pos() + Vector2(0, 3))
+	_run(w, 600, func(): return w.reserve["materiales"] > before)
+	check(w.reserve["materiales"] == before + 7, "al entrar en la base deposita en la reserva")
+	check(w.cmd_equip(1, "bate") == "", "el compañero también domina cuerpo a cuerpo")
+	w.inventory.append("bate")
+	w.inventory.append("rifle")
+	check(w.cmd_equip(0, "rifle") == "no_domina", "equipar valida el dominio")
+	check(w.cmd_equip(0, "bate") == "", "el protagonista domina cuerpo a cuerpo y equipa el bate")
+	check(w.chars[0].weapon == "bate" and w.inventory.has("pistola"), "intercambia con el arma anterior")
+
+func test_build_cmds() -> void:
+	print("construcción con materiales y obra")
+	var w := World.new(_data, 9, false, false)
+	var c := w.grid.central
+	var m0: int = w.reserve["materiales"]
+	check(w.cmd_build([], Vector2i(c.x + 3, c.y), "barricada") == "", "barricada instantánea sin personaje")
+	check(w.reserve["materiales"] == m0 - 1, "paga el costo")
+	check(w.cmd_build([], Vector2i(c.x + 4, c.y), "muro_metal") == "sin_personaje", "una obra con tiempo necesita personaje")
+	check(w.cmd_build([0], Vector2i(c.x + 4, c.y), "muro_metal") == "", "inicia una obra")
+	var i := w.grid.idx(c.x + 4, c.y)
+	check(w.grid.blueprints.has(i) and w.grid.blocks[i] == 0, "la obra no bloquea hasta terminar")
+	_run(w, 900, func(): return w.grid.piece[i] == "muro_metal")
+	check(w.grid.piece[i] == "muro_metal" and w.grid.blocks[i] == 1, "se terminó la obra")
+	w.reserve["materiales"] = 0
+	check(w.cmd_build([0], Vector2i(c.x + 5, c.y), "muro_madera") == "sin_materiales", "sin materiales no construye")
+	# Reparar consume materiales.
+	w.reserve["materiales"] = 10
+	w.grid.hp[i] = 100.0
+	w.cmd_repair([0], Vector2i(c.x + 4, c.y))
+	_run(w, 900, func(): return w.grid.hp[i] >= 400.0)
+	check(w.grid.hp[i] >= 399.0 and w.reserve["materiales"] < 10, "reparar sube la vida y gasta materiales")
+
+func test_wave() -> void:
+	print("oleadas")
+	var w := World.new(_data, 11, false, false)
+	var warned := [false]
+	w.alert.connect(func(t, _l): if t.contains("camino"): warned[0] = true)
+	w.game_time = w.next_wave_t - 10.0
+	w.tick()
+	check(warned[0], "avisa con anticipación")
+	check(w.wave_n == 0, "todavía no llegó")
+	w.game_time = w.next_wave_t
+	w.tick()
+	check(w.wave_n == 1 and w.last_wave_size > 0, "llega la oleada 1 (%d zombies)" % w.last_wave_size)
+	check(w.wave_countdown() > 100.0, "se programa la siguiente")
+	w.game_time = 16.0 * 60.0
+	w._update_fury()
+	check(w.swarm.mult_speed[0] > 1.0 and w.swarm.mult_dmg[0] > 1.0, "modo furia sube la velocidad y el daño")
+
+func test_hunger() -> void:
+	print("hambre y sed")
+	var w := World.new(_data, 13, false, false)
+	w.reserve["comida"] = 0
+	var hp0 := w.chars[0].hp
+	for _t in 60:
+		w.tick()
+	check(w.is_starving() and w.chars[0].hp < hp0, "sin comida pierden vida")
+	w.reserve["comida"] = 10
+	w.reserve["agua"] = 10
+	w.tick()
+	check(not w.is_starving(), "con reserva se recuperan")
+
+func test_map_zombie_chase() -> void:
+	print("zombies del mapa")
+	var w := _bare_world()
+	var ch := w.chars[0]
+	ch.pos = Vector2(40.5, 100.5)
+	var zi := w.swarm.add("caminante", Vector2(46.5, 100.5), ZombieSwarm.Mode.MAP, Vector2(46.5, 100.5), 3.0)
+	var hp0 := ch.hp
+	_run(w, 300, func(): return ch.hp < hp0)
+	check(ch.hp < hp0, "detecta, persigue y ataca al personaje")
+	ch.pos = Vector2(10.5, 10.5)
+	for _t in 60:
+		w.tick()
+	var i := w.swarm.index_of(zi)
+	check(i < 0 or w.swarm.state[i] == 0, "pierde el interés si se alejan")
+
+func test_defeat_all_dead() -> void:
+	print("derrota por muerte")
+	var w := World.new(_data, 15, false, false)
+	for c in w.chars:
+		w._hurt(c, 9999.0)
+	check(w.containers.size() == 2, "cada muerto deja un cuerpo saqueable")
+	w.tick()
+	check(w.is_over and w.over_reason.contains("personajes"), "si mueren todos, derrota")
+
+func test_outpost() -> void:
+	print("puestos avanzados")
+	var w := World.new(_data, 21, false, false)
+	check(w.sites.size() == 3, "hay sitios fundables")
+	var s: Dictionary = w.sites[0]
+	var cell := w.world_cell(s["pos"])
+	check(w.grid.can_build(cell + Vector2i(2, 0), "muro_madera") == "fuera_de_radio", "antes de fundar no se construye ahí")
+	w.chars[0].pos = s["pos"] + Vector2(3, 0)
+	w.swarm.add("caminante", s["pos"] + Vector2(4, 2), ZombieSwarm.Mode.MAP, s["pos"] + Vector2(4, 2), 0.0)
+	var m0: int = w.reserve["materiales"]
+	check(w.cmd_found([0], 0) == "", "se puede ordenar fundar")
+	_run(w, 200, func(): return w.chars[0].is_idle())
+	check(not s["founded"], "con un zombie cerca no se funda")
+	w.swarm.clear()
+	w.cmd_found([0], 0)
+	_run(w, 200, func(): return s["founded"])
+	check(s["founded"] and w.grid.piece[w.grid.idx(cell.x, cell.y)] == "puesto", "se funda sin zombies cerca")
+	check(w.reserve["materiales"] == m0 - 30, "paga el primer costo")
+	check(w.grid.place(cell + Vector2i(2, 0), "muro_madera") == "", "ahora se construye dentro de su radio")
+	check(not w.grid.remove(cell), "el puesto no se demuele")
+	check(w.in_deposit_zone(s["pos"] + Vector2(1, 0)), "tiene zona de depósito")
+	w.grid.damage(w.grid.idx(cell.x, cell.y), 99999.0)
+	check(not s["founded"] and not w.is_over, "si cae no hay derrota y se pierde el sitio")
+
+func test_save_load() -> void:
+	print("guardar y cargar")
+	var w := World.new(_data, 31)
+	var c := w.grid.central
+	w.cmd_build([], Vector2i(c.x + 3, c.y), "barricada")
+	w.cmd_build([0], Vector2i(c.x + 4, c.y + 1), "muro_metal")
+	w.inventory.append("bate")
+	w.reserve["comida"] = 7
+	w.chars[1].pos = Vector2(c) + Vector2(20, 0)
+	w.chars[1].loot = {"materiales": 5}
+	for _t in 90:
+		w.tick()
+	var d := WorldSave.to_dict(w)
+	var json := JSON.stringify(d)
+	var d2: Variant = JSON.parse_string(json)
+	var w2 := WorldSave.from_dict(_data, d2)
+	check(absf(w2.game_time - w.game_time) < 0.001, "tiempo de juego")
+	var same_res := true
+	for k in w.reserve:
+		if absf(float(w.reserve[k]) - float(w2.reserve.get(k, -999))) > 0.001:
+			same_res = false
+	check(same_res, "reserva")
+	check(w2.inventory == w.inventory, "inventario")
+	check(w2.chars.size() == w.chars.size() and w2.chars[1].loot.get("materiales", 0) == 5, "personajes y mochila")
+	check(w2.swarm.count == w.swarm.count, "zombies (%d)" % w2.swarm.count)
+	check(w2.containers.size() == w.containers.size(), "contenedores")
+	check(w2.buildings.size() == w.buildings.size(), "edificios")
+	var same := true
+	for i in w.grid.piece.size():
+		if w.grid.piece[i] != w2.grid.piece[i]:
+			same = false
+	check(same, "piezas de la grilla")
+	check(w2.grid.blueprints.size() == w.grid.blueprints.size(), "obras en curso")
+	check(w2.explored == w.explored, "mapa explorado")
+	for _t in 60:
+		w2.tick()
+	check(not w2.is_over and w2.game_time > w.game_time, "la partida cargada sigue andando")
+
+func test_operator_skill_and_retreat() -> void:
+	print("habilidad de operador y retroceso")
+	var w := World.new(_data, 41, false, false)
+	w.chars[0].manejo_defensas = 0
+	w.chars[1].manejo_defensas = 3
+	check(w.operator_multiplier(w.chars[1]) > w.operator_multiplier(w.chars[0]), "más manejo de defensas, más daño de la torre")
+	# Retroceso: un personaje herido con un zombie encima se aleja.
+	var ch := w.chars[0]
+	ch.weapon = ""
+	ch.pos = Vector2(40.5, 100.5)
+	ch.hp = ch.max_hp * 0.3
+	w.swarm.add("caminante", ch.pos + Vector2(1.0, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(1.0, 0.0), 0.0)
+	var d0 := ch.pos.distance_to(w.swarm.pos[0])
+	for _t in 20:
+		w.tick()
+	check(ch.order["type"] == "move" or ch.pos.distance_to(w.swarm.pos[0]) > d0 - 0.2 or ch.pos.x < 40.5, "se aleja del zombie cuando está herido")
+
+func test_operator_tower() -> void:
+	print("torre con operador")
+	var w := World.new(_data, 17, false, false)
+	var c := w.grid.central
+	w.chars[0].weapon = ""
+	w.chars[1].weapon = ""
+	w.grid.place(Vector2i(c.x + 3, c.y + 3), "torre_vigia")
+	w.swarm.add("caminante", Vector2(c.x + 9.5, c.y + 3.5))
+	for _t in 120:
+		w.tick()
+	check(w.swarm.count == 1 and w.swarm.hp[0] == 50.0, "sin operador no dispara")
+	check(w.cmd_operate(0, Vector2i(c.x + 3, c.y + 3)) == "", "se puede ocupar el puesto")
+	var killed := _run(w, 900, func(): return w.swarm.count == 0)
+	check(w.swarm.count == 0 and killed < 900, "con operador dispara y mata")

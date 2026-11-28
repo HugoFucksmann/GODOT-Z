@@ -1,0 +1,14 @@
+{
+  "_nota": "Valores provisorios. Los 2 iniciales se disenan a mano (decision 45). Los reclutas se generan dentro de rangos. manejo_defensas es un numero; su efecto lo traduce tabla_manejo_defensas en piezas.json (vacia al inicio).",
+  "iniciales": [
+    {"id": "protagonista", "nombre": "Protagonista", "vida": 100, "armas_dominadas": ["cuerpo_a_cuerpo", "pistola"], "manejo_defensas": 1},
+    {"id": "companero",    "nombre": "Companero",    "vida": 120, "armas_dominadas": ["cuerpo_a_cuerpo", "escopeta"], "manejo_defensas": 2}
+  ],
+  "reclutas": {
+    "vida": [70, 130],
+    "manejo_defensas": [0, 3],
+    "cantidad_tipos_arma": [1, 3],
+    "tipos_arma_posibles": ["cuerpo_a_cuerpo", "pistola", "escopeta", "rifle", "arco"],
+    "costo": {"materiales": 25}
+  }
+}
