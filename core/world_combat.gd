@@ -505,6 +505,7 @@ static func update_defenses(w, dt: float) -> void:
 			if d.get("requiere_operador", false):
 				dmg *= w.operator_multiplier(w.chars[op_id])
 			var tkind := "turret" if not d.get("requiere_operador", false) else "rifle"
+			emit_weapon_noise(w, p, tkind)
 			if shoot_npc:
 				var np: Vector2 = hnpc["pos"]
 				w.shot.emit(p, np, true)

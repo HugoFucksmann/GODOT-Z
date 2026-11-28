@@ -18,9 +18,16 @@ static func update_portraits(h) -> void:
 				wname = "mele"
 		elif c.weapon != "" and h.world.items.has(c.weapon):
 			var def: Dictionary = h.world.items[c.weapon]["def"]
-			wname = str(def.get("nombre", c.weapon))
 			if def.has("municion"):
-				ammo_txt = " (%d)" % c.ammo.get(def["municion"], 0)
+				var ammo_cnt := int(c.ammo.get(def["municion"], 0))
+				if ammo_cnt <= 0:
+					wname = "puños"
+					ammo_txt = " [%s: 0]" % str(def.get("nombre", c.weapon))
+				else:
+					wname = str(def.get("nombre", c.weapon))
+					ammo_txt = " (%d)" % ammo_cnt
+			else:
+				wname = str(def.get("nombre", c.weapon))
 		var arm_red := int(round(h.world.armor_reduction(c) * 100.0))
 		var arm_txt := " · -%d%%" % arm_red if arm_red > 0 else ""
 		var order: String = {"idle": "", "hold": "guardia", "follow": "siguiendo", "move": "moviendo", "attack_move": "avanzando", "attack": "atacando", "attack_npc": "combate", "loot": "saqueando", "gather": "recolectando", "build": "obra",
@@ -206,6 +213,8 @@ static func piece_tooltip(h, d: Dictionary) -> String:
 		s += "\nRequiere un personaje en el puesto"
 	if d.has("danio"):
 		s += "\nDaño %d · Alcance %d" % [d["danio"], d["alcance"]]
+		if int(d.get("consumo_municion", 0)) > 0:
+			s += " · Usa %d %s/tiro" % [int(d["consumo_municion"]), str(d.get("tipo_municion", "balas_pistola")).replace("_", " ")]
 	if d.has("danio_por_paso"):
 		s += "\nDaño por zombie: %d (no bloquea)" % d["danio_por_paso"]
 	if d.has("ralentiza"):
@@ -271,6 +280,8 @@ static func refresh_build_catalog(h) -> void:
 			stats += " · Mejora a %s (%s)" % [h.world.grid.defs[d["mejora_a"]]["nombre"], h._format_cost_short(d.get("costo_mejora", {}))]
 		if d.has("danio"):
 			stats += " · Daño %d · Alcance %d" % [d["danio"], d["alcance"]]
+			if int(d.get("consumo_municion", 0)) > 0:
+				stats += " · Usa %d %s/tiro" % [int(d["consumo_municion"]), str(d.get("tipo_municion", "balas_pistola")).replace("_", " ")]
 		if d.has("danio_por_paso"):
 			stats += " · Daño %d" % d["danio_por_paso"]
 		if d.has("ralentiza"):
@@ -349,6 +360,10 @@ static func update_info(h) -> void:
 	for k in c.ammo:
 		loot.append("%d %s" % [c.ammo[k], k])
 	var mode_txt := "Mele" if c.prefer_melee else "Dist."
+	if not c.prefer_melee and c.weapon != "" and h.world.items.has(c.weapon):
+		var wdef: Dictionary = h.world.items[c.weapon]["def"]
+		if wdef.has("municion") and int(c.ammo.get(wdef["municion"], 0)) <= 0:
+			mode_txt = "Sin balas (Puños)"
 	var stam_pct := int(round(100.0 * c.stamina / maxf(c.max_stamina, 1.0)))
 	var fat_pct := int(round(100.0 * c.fatigue / maxf(c.max_stamina, 1.0)))
 	var dodge_txt := ("%.1fs" % c.dodge_cd) if c.dodge_cd > 0.05 else ("Listo" if c.stamina >= World.DODGE_COST else "Sin est.")

@@ -75,6 +75,7 @@ func _init() -> void:
 	test_bugfixes_towers_walls_fog_save_config_ff()
 	test_bugfixes_tower_fog_lights_save()
 	test_transfer_and_turret_ammo_alerts()
+	test_phase1_sim_bugfixes()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1689,4 +1690,165 @@ func test_transfer_and_turret_ammo_alerts() -> void:
 	check(not wa.defense_out_of_ammo(ti), "reponer balas desactiva el aviso 3D de inmediato")
 	_run(wa, 45, func(): return wa.reserve.get("balas_pistola", 0) < 2)
 	check(wa.reserve.get("balas_pistola", 0) < 2, "torreta vuelve a disparar tras reponer munición")
+
+func test_phase1_sim_bugfixes() -> void:
+	print("fase 1: consumo por defecto en defensas, ruido de torretas, cadáveres vacíos, comunidades, reparación y capacidad")
+
+	# 1. Consumo por defecto y emisión de ruido en torreta y torre de vigía
+	var w := _bare_world()
+	check(int(w.grid.defs["torreta"].get("consumo_municion", 0)) == 1 and str(w.grid.defs["torreta"].get("tipo_municion", "")) == "balas_pistola",
+		"torreta consume 1 balas_pistola por defecto")
+	check(int(w.grid.defs["torre_vigia"].get("consumo_municion", 0)) == 1 and str(w.grid.defs["torre_vigia"].get("tipo_municion", "")) == "balas_pistola",
+		"torre_vigia consume 1 balas_pistola por defecto")
+	var c := w.grid.central
+	var tc := Vector2i(c.x + 2, c.y)
+	w.grid.place(tc, "torreta")
+	w.reserve["balas_pistola"] = 5
+	var noises: Array = []
+	w.noise_emitted.connect(func(_o, r): noises.append(r))
+	w.swarm.add("caminante", Vector2(tc.x + 3.0, tc.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(tc.x + 3.0, tc.y + 0.5), 0.0)
+	var z_far := w.swarm.add("caminante", Vector2(tc.x + 15.0, tc.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(tc.x + 15.0, tc.y + 0.5), 0.0)
+	_run(w, 45, func(): return w.reserve["balas_pistola"] < 5)
+	var zfi := w.swarm.index_of(z_far)
+	check(w.reserve["balas_pistola"] < 5 and not noises.is_empty() and float(noises[0]) >= 18.0,
+		"torreta gasta munición por defecto y emite ruido")
+	check(zfi >= 0 and w.swarm.state[zfi] == 1 and w.swarm.alert_t[zfi] > 0.0,
+		"ruido de torreta alerta a zombies del mapa dentro de su radio")
+	var wt := _bare_world()
+	var twc := Vector2i(wt.grid.central.x + 2, wt.grid.central.y)
+	wt.grid.place(twc, "torre_vigia")
+	var twi := wt.grid.idx(twc.x, twc.y)
+	wt.chars[0].pos = Vector2(twc) + Vector2(0.5, 0.5)
+	wt.grid.operators[twi] = 0
+	wt.chars[0].set_order({"type": "operate", "i": twi}, true)
+	wt.reserve["balas_pistola"] = 4
+	var tw_noises: Array = []
+	wt.noise_emitted.connect(func(_o, r): tw_noises.append(r))
+	wt.swarm.add("caminante", Vector2(twc.x + 4.0, twc.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(twc.x + 4.0, twc.y + 0.5), 0.0)
+	_run(wt, 45, func(): return wt.reserve["balas_pistola"] < 4)
+	check(wt.reserve["balas_pistola"] < 4 and not tw_noises.is_empty(),
+		"torre_vigia operada gasta munición por defecto y emite ruido")
+
+	# 2. Limpieza de cadáver vacío al reanimarse (y conservación si tiene botín)
+	var wr := _bare_world()
+	wr.chars[0].armor = ""
+	wr.chars[0].pack = ""
+	wr.chars[0].loot = {}
+	wr.chars[0].ammo = {}
+	wr._hurt(wr.chars[0], 9999.0)
+	var empty_body: LootContainer = null
+	for cid in wr.containers:
+		if wr.containers[cid].is_body and wr.containers[cid].body_name == wr.chars[0].char_name:
+			empty_body = wr.containers[cid]
+			break
+	check(empty_body != null and empty_body.is_empty(), "cadáver sin equipo ni botín inicia vacío")
+	empty_body.reanimate_in = 0.01
+	wr.tick()
+	check(wr.swarm.count == 1 and wr.swarm.type_ids[wr.swarm.kind[0]] == "corredor" and not wr.containers.has(empty_body.id),
+		"cadáver vacío se elimina al reanimarse como corredor")
+
+	var wr2 := _bare_world()
+	wr2.chars[0].loot = {"madera": 3}
+	wr2._hurt(wr2.chars[0], 9999.0)
+	var full_body: LootContainer = null
+	for cid in wr2.containers:
+		if wr2.containers[cid].is_body and wr2.containers[cid].body_name == wr2.chars[0].char_name:
+			full_body = wr2.containers[cid]
+			break
+	full_body.reanimate_in = 0.01
+	wr2.tick()
+	check(wr2.containers.has(full_body.id) and full_body.reanimate_in < 0.0 and not full_body.is_empty(),
+		"cadáver con botín sigue saqueable tras reanimarse")
+
+	# 3. Derrota de comunidades no hostiles (neutral/aliada) y bloqueo de acciones con "destruida"
+	var wc := World.new(_data, 98)
+	var neutral_idx := -1
+	var ally_idx := -1
+	for cm in wc.communities:
+		if cm["faction"] == "neutral" and neutral_idx < 0:
+			neutral_idx = cm["idx"]
+		elif cm["faction"] == "aliada" and ally_idx < 0:
+			ally_idx = cm["idx"]
+	check(neutral_idx >= 0 and ally_idx >= 0, "mundo incluye comunidad neutral y aliada")
+	var ncomm: Dictionary = wc.communities[neutral_idx]
+	wc.chars[0].pos = ncomm["pos"] + Vector2(1.5, 0.0)
+	wc.reserve["madera"] = 120
+	wc.reserve["comida"] = 40
+	for npc in wc.npcs.duplicate():
+		if npc["cid"] == neutral_idx and npc["alive"] and not npc["is_raider"]:
+			wc._damage_npc_by_zombie(npc, 9999.0)
+	check(not ncomm["alive"] and is_equal_approx(float(ncomm["hp"]), 0.0) and ncomm["faction"] == "neutral",
+		"comunidad neutral pasa a alive=false y hp=0 al morir todos sus guardias")
+	check(wc.cmd_gift_community(neutral_idx) == "destruida" and wc.cmd_trade(neutral_idx, 0) == "destruida" and wc.cmd_recruit_community(neutral_idx) == "destruida",
+		"comunidad destruida rechaza regalos, trueques y reclutamiento")
+	var acomm: Dictionary = wc.communities[ally_idx]
+	wc.chars[0].pos = acomm["pos"] + Vector2(1.5, 0.0)
+	for npc in wc.npcs.duplicate():
+		if npc["cid"] == ally_idx and npc["alive"] and not npc["is_raider"]:
+			wc._damage_npc_by_zombie(npc, 9999.0)
+	check(not acomm["alive"] and is_equal_approx(float(acomm["hp"]), 0.0) and wc.cmd_gift_community(ally_idx) == "destruida",
+		"comunidad aliada también marca derrota al perder sus guardias")
+
+	# 4. Reparación con reserva escasa y encadenamiento omitiendo piezas sin material
+	var wp := _bare_world()
+	var mc := Vector2i(wp.grid.central.x + 2, wp.grid.central.y)
+	wp.grid.place(mc, "muro_madera")
+	var mi := wp.grid.idx(mc.x, mc.y)
+	wp.grid.damage(mi, 70.0) # queda con 50/120 HP
+	wp.chars[0].pos = Vector2(mc) + Vector2(1.0, 0.5)
+	wp.reserve["madera"] = 1
+	wp.chars[0].repair_acc = 0.8
+	wp.cmd_repair([0], mc, false)
+	WorldCharOrders.do_repair(wp, wp.chars[0], 10.0)
+	check(wp.reserve["madera"] == 0 and is_equal_approx(wp.chars[0].repair_acc, 0.0) and wp.chars[0].is_idle(),
+		"reparación con último material consume lo disponible, limpia repair_acc y termina la orden")
+	check(wp.grid.hp[mi] > 50.0 and wp.grid.hp[mi] < 65.0,
+		"reparación con saldo limitado aplica solo la fracción pagada (sin HP gratis)")
+
+	var wch := _bare_world()
+	var c_met := Vector2i(wch.grid.central.x + 2, wch.grid.central.y)
+	var c_mad := Vector2i(wch.grid.central.x + 3, wch.grid.central.y)
+	wch.grid.place(c_met, "muro_metal")
+	wch.grid.place(c_mad, "muro_madera")
+	var i_met := wch.grid.idx(c_met.x, c_met.y)
+	var i_mad := wch.grid.idx(c_mad.x, c_mad.y)
+	wch.grid.damage(i_met, 300.0)
+	wch.grid.damage(i_mad, 40.0)
+	wch.reserve["metal"] = 0
+	wch.reserve["madera"] = 10
+	wch.chars[0].pos = Vector2(c_met) + Vector2(0.0, 1.0)
+	check(wch.cmd_repair_damaged([0]) == "", "cmd_repair_damaged inicia reparación en cadena")
+	_run(wch, 180, func(): return wch.grid.hp[i_mad] >= wch.grid.max_hp("muro_madera") - 0.1)
+	check(wch.grid.hp[i_mad] >= wch.grid.max_hp("muro_madera") - 0.1,
+		"reparación en cadena salta pieza sin metal y repara muro de madera con reserva disponible")
+
+	# 5. Validación de capacidad en cmd_equip y cmd_unequip
+	var we := _bare_world()
+	var ce := we.chars[0]
+	ce.weapon = ""
+	ce.armor = ""
+	ce.pack = "mochila_chica"
+	ce.loot = {"madera": 125} # 25.0 > 20.0 base
+	check(we.cmd_unequip(0, "mochila") == "sin_capacidad" and ce.pack == "mochila_chica",
+		"cmd_unequip rechaza quitar mochila si la carga supera capacidad base")
+	we.inventory.append("cartuchera")
+	ce.loot = {"madera": 126} # 25.2 > 25.0 con cartuchera
+	check(we.cmd_equip(0, "cartuchera") == "sin_capacidad" and ce.pack == "mochila_chica" and we.inventory.has("cartuchera"),
+		"cmd_equip rechaza cambiar a mochila más pequeña si no cabe la carga")
+	ce.pack = ""
+	ce.armor = "chaleco_improvisado" # peso 2
+	ce.loot = {"madera": 85} # 17.0 + 2 = 19.0
+	we.inventory.append("armadura_militar") # peso 6 -> sería 23.0 > 20.0
+	check(we.cmd_equip(0, "armadura_militar") == "sin_capacidad" and ce.armor == "chaleco_improvisado",
+		"cmd_equip rechaza equipar armadura más pesada si excede capacidad")
+	ce.armor = ""
+	ce.weapon = "cuchillo" # peso 1
+	ce.loot = {"madera": 90} # 18.0 + 1 = 19.0
+	we.inventory.append("maza") # peso 5 -> sería 23.0 > 20.0
+	check(we.cmd_equip(0, "maza") == "sin_capacidad" and ce.weapon == "cuchillo",
+		"cmd_equip rechaza equipar arma más pesada si excede capacidad")
+	ce.loot = {"madera": 60} # 12.0 + 5 = 17.0 <= 20.0
+	check(we.cmd_equip(0, "maza") == "" and ce.weapon == "maza" and we.inventory.has("cuchillo"),
+		"cmd_equip equipa arma pesada cuando hay capacidad suficiente")
+
 

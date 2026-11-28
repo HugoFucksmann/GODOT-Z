@@ -100,7 +100,9 @@ static func cmd_gift_community(w, comm_idx: int) -> String:
 	if comm_idx < 0 or comm_idx >= w.communities.size():
 		return "invalida"
 	var comm: Dictionary = w.communities[comm_idx]
-	if not comm["alive"] or comm["faction"] == "hostil":
+	if not comm["alive"]:
+		return "destruida"
+	if comm["faction"] == "hostil":
 		return "hostil"
 	if not char_near_community(w, comm):
 		return "muy_lejos"
@@ -362,27 +364,31 @@ static func sync_comm_hp(w, comm: Dictionary) -> void:
 		comm["hp"] = float(comm["max_hp"]) * clampf(total_hp / total_max, 0.0, 1.0)
 
 
+static func _kill_npc(w, npc: Dictionary, comm: Dictionary, force_sfx: bool) -> void:
+	npc["hp"] = 0.0
+	npc["alive"] = false
+	var cont := LootContainer.new()
+	cont.id = w._next_container_id
+	w._next_container_id += 1
+	cont.pos = npc["pos"]
+	cont.lugar = "comisaria"
+	cont.is_body = true
+	cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
+	cont.ammo = {"balas_pistola": w.rng.randi_range(6, 12)}
+	cont.resources = {"metal": w.rng.randi_range(2, 5), "madera": w.rng.randi_range(2, 4), "comida": w.rng.randi_range(1, 3)}
+	w.containers[cont.id] = cont
+	if force_sfx or w.cell_visible(w.cell_of(npc["pos"])):
+		w.sfx.emit("death")
+	check_community_defeated(w, comm)
+
+
 static func damage_npc_by_zombie(w, npc: Dictionary, amount: float) -> void:
 	if not npc["alive"]:
 		return
 	var comm: Dictionary = w.communities[npc["cid"]]
 	npc["hp"] -= amount
 	if npc["hp"] <= 0.0:
-		npc["hp"] = 0.0
-		npc["alive"] = false
-		var cont := LootContainer.new()
-		cont.id = w._next_container_id
-		w._next_container_id += 1
-		cont.pos = npc["pos"]
-		cont.lugar = "comisaria"
-		cont.is_body = true
-		cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
-		cont.ammo = {"balas_pistola": w.rng.randi_range(6, 12)}
-		cont.resources = {"metal": w.rng.randi_range(2, 5), "madera": w.rng.randi_range(2, 4), "comida": w.rng.randi_range(1, 3)}
-		w.containers[cont.id] = cont
-		if w.cell_visible(w.cell_of(npc["pos"])):
-			w.sfx.emit("death")
-		check_community_defeated(w, comm)
+		_kill_npc(w, npc, comm, false)
 	sync_comm_hp(w, comm)
 	w.community_updated.emit(comm["idx"])
 
@@ -403,34 +409,26 @@ static func damage_npc(w, npc_id: int, amount: float, attacker_cid: int = -1) ->
 				w.community_updated.emit(comm["idx"])
 			npc["hp"] -= amount
 			if npc["hp"] <= 0.0:
-				npc["hp"] = 0.0
-				npc["alive"] = false
-				var cont := LootContainer.new()
-				cont.id = w._next_container_id
-				w._next_container_id += 1
-				cont.pos = npc["pos"]
-				cont.lugar = "comisaria"
-				cont.is_body = true
-				cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
-				cont.ammo = {"balas_pistola": w.rng.randi_range(6, 12)}
-				cont.resources = {"metal": w.rng.randi_range(2, 5), "madera": w.rng.randi_range(2, 4), "comida": w.rng.randi_range(1, 3)}
-				w.containers[cont.id] = cont
-				if w.cell_visible(w.cell_of(npc["pos"])) or attacker_cid >= 0:
-					w.sfx.emit("death")
-				check_community_defeated(w, comm)
+				_kill_npc(w, npc, comm, attacker_cid >= 0)
 			sync_comm_hp(w, comm)
 			w.community_updated.emit(comm["idx"])
 			return
 
 
 static func check_community_defeated(w, comm: Dictionary) -> void:
-	if not comm["alive"] or comm["faction"] != "hostil":
+	if not comm["alive"]:
 		return
+	var has_guards := false
 	for npc in w.npcs:
-		if npc["cid"] == comm["idx"] and npc["alive"] and not npc["is_raider"]:
-			return
+		if npc["cid"] == comm["idx"] and not npc["is_raider"]:
+			has_guards = true
+			if npc["alive"]:
+				return
+	if not has_guards:
+		return
 	comm["alive"] = false
 	comm["hp"] = 0.0
+	var was_hostile := str(comm["faction"]) == "hostil"
 	var botin: Dictionary = comm.get("botin", {})
 	if not botin.is_empty():
 		var cont := LootContainer.new()
@@ -443,8 +441,12 @@ static func check_community_defeated(w, comm: Dictionary) -> void:
 				cont.ammo[k] = int(botin[k])
 			else:
 				cont.resources[k] = int(botin[k])
-		cont.items = ["rifle"]
+		if was_hostile:
+			cont.items = ["rifle"]
 		cont.no_restock = true
 		w.containers[cont.id] = cont
-	w.alert.emit("¡Desmantelaste el campamento %s!" % comm["nombre"], 0)
+	if was_hostile:
+		w.alert.emit("¡Desmantelaste el campamento %s!" % comm["nombre"], 0)
+	else:
+		w.alert.emit("¡Cayó el campamento %s!" % comm["nombre"], 2)
 	w.community_updated.emit(comm["idx"])

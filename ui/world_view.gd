@@ -599,6 +599,7 @@ func _report(err: String) -> void:
 		"sin_capacidad": "Mochila sin capacidad suficiente",
 		"vacio": "La ranura está vacía",
 		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
+		"destruida": "Esa comunidad fue destruida",
 	}
 	flash(texts.get(err, err))
 

@@ -811,12 +811,24 @@ func cmd_equip(cid: int, item_id: String) -> String:
 		"arma":
 			if not c.dominated.has(it["def"]["tipo"]):
 				return "no_domina"
+			var old_w := float(items[c.weapon]["def"].get("peso", 0.0)) if (c.weapon != "" and items.has(c.weapon)) else 0.0
+			var new_w := float(it["def"].get("peso", 0.0))
+			if new_w > old_w and carried_weight(c) - old_w + new_w > capacity(c) + 0.001:
+				return "sin_capacidad"
 			old = c.weapon
 			c.weapon = item_id
 		"armadura":
+			var old_w := float(items[c.armor]["def"].get("peso", 0.0)) if (c.armor != "" and items.has(c.armor)) else 0.0
+			var new_w := float(it["def"].get("peso", 0.0))
+			if new_w > old_w and carried_weight(c) - old_w + new_w > capacity(c) + 0.001:
+				return "sin_capacidad"
 			old = c.armor
 			c.armor = item_id
 		"mochila":
+			var base_cap := float(bal["comunidad"]["capacidad_base"])
+			var new_bonus := float(it["def"].get("bonus_capacidad", 0.0))
+			if carried_weight(c) > base_cap + new_bonus + 0.001:
+				return "sin_capacidad"
 			old = c.pack
 			c.pack = item_id
 	inventory.erase(item_id)
@@ -839,6 +851,10 @@ func cmd_unequip(cid: int, slot: String) -> String:
 			old = c.armor
 			c.armor = ""
 		"mochila":
+			if c.pack != "":
+				var base_cap := float(bal["comunidad"]["capacidad_base"])
+				if carried_weight(c) > base_cap + 0.001:
+					return "sin_capacidad"
 			old = c.pack
 			c.pack = ""
 	if old == "":
@@ -1413,6 +1429,8 @@ func _update_containers(dt: float) -> void:
 				c.reanimate_in = -1.0
 				swarm.add("corredor", _walkable_spawn_pos(c.pos), ZombieSwarm.Mode.MAP, c.pos, 6.0)
 				alert.emit("¡El cuerpo de %s se reanimó!" % c.body_name, 2)
+				if c.is_empty():
+					containers.erase(cid)
 			continue
 		if c.restock_in < 0.0:
 			continue

@@ -64,7 +64,7 @@ static func finish_order(w, c: Character) -> void:
 		plan(w, c, next_o["dest"])
 
 
-static func next_damaged_idx(w) -> int:
+static func next_damaged_idx(w, only_affordable: bool = false) -> int:
 	var g: Grid = w.grid
 	var best := -1
 	var best_ratio := 0.999
@@ -72,6 +72,10 @@ static func next_damaged_idx(w) -> int:
 		var pid := g.piece[i]
 		if pid == "":
 			continue
+		if only_affordable:
+			var rinfo := repair_mat_and_units(w, pid)
+			if w.reserve.get(str(rinfo[0]), 0) < 1:
+				continue
 		var r := g.hp[i] / g.max_hp(pid)
 		if r < best_ratio:
 			best_ratio = r
@@ -701,7 +705,7 @@ static func do_repair(w, c: Character, dt: float) -> void:
 	var id := g.piece[i]
 	if id == "" or g.hp[i] >= g.max_hp(id):
 		if c.order.get("chain", false):
-			var next := next_damaged_idx(w)
+			var next := next_damaged_idx(w, true)
 			if next >= 0:
 				c.set_order({"type": "repair", "i": next, "chain": true}, false)
 				return
@@ -712,18 +716,38 @@ static func do_repair(w, c: Character, dt: float) -> void:
 		return
 	var rinfo := repair_mat_and_units(w, id)
 	var mat_key := str(rinfo[0])
-	if w.reserve.get(mat_key, 0) < 1:
+	var avail_mats := int(w.reserve.get(mat_key, 0))
+	if avail_mats < 1:
 		w.alert.emit("Falta %s para reparar" % mat_key, 1)
+		if c.order.get("chain", false):
+			var next := next_damaged_idx(w, true)
+			if next >= 0 and next != i:
+				c.set_order({"type": "repair", "i": next, "chain": true}, false)
+				return
 		finish_order(w, c)
 		return
-	var amount := minf(w.bal["jugador"]["reparar_hp_por_segundo"] * dt, g.max_hp(id) - g.hp[i])
+	var max_hp := g.max_hp(id)
+	var amount := minf(w.bal["jugador"]["reparar_hp_por_segundo"] * dt, max_hp - g.hp[i])
 	var mats := float(rinfo[1])
-	c.repair_acc += amount / g.max_hp(id) * mats
+	var add_acc := amount / max_hp * mats
+	var total_acc := c.repair_acc + add_acc
+	if int(floor(total_acc)) > avail_mats:
+		var allowed_add := maxf(float(avail_mats) - c.repair_acc, 0.0)
+		var paid_amount := (allowed_add / maxf(add_acc, 0.00001)) * amount if add_acc > 0.0 else 0.0
+		w.reserve[mat_key] = 0
+		c.repair_acc = 0.0
+		if paid_amount > 0.0:
+			g.repair(i, paid_amount)
+		w.alert.emit("Falta %s para reparar" % mat_key, 1)
+		if c.order.get("chain", false):
+			var next := next_damaged_idx(w, true)
+			if next >= 0 and next != i:
+				c.set_order({"type": "repair", "i": next, "chain": true}, false)
+				return
+		finish_order(w, c)
+		return
+	c.repair_acc = total_acc
 	while c.repair_acc >= 1.0:
-		if w.reserve.get(mat_key, 0) < 1:
-			w.alert.emit("Falta %s para reparar" % mat_key, 1)
-			finish_order(w, c)
-			return
 		w.reserve[mat_key] -= 1
 		c.repair_acc -= 1.0
 	g.repair(i, amount)

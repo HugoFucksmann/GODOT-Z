@@ -78,10 +78,14 @@ static func _hover_char(v, screen_mp: Vector2) -> Dictionary:
 		lines.append("Arma: %s (modo cuerpo a cuerpo)" % wname)
 	elif c.weapon != "" and w.items.has(c.weapon):
 		var wd: Dictionary = w.items[c.weapon]["def"]
-		var ammo_txt := ""
 		if wd.has("municion"):
-			ammo_txt = " (%d %s)" % [int(c.ammo.get(wd["municion"], 0)), str(wd["municion"]).replace("balas_", "balas ")]
-		lines.append("Arma: %s%s" % [wd["nombre"], ammo_txt])
+			var ammo_cnt := int(c.ammo.get(wd["municion"], 0))
+			if ammo_cnt <= 0:
+				lines.append("Arma: Puños (%s sin balas)" % wd["nombre"])
+			else:
+				lines.append("Arma: %s (%d %s)" % [wd["nombre"], ammo_cnt, str(wd["municion"]).replace("balas_", "balas ")])
+		else:
+			lines.append("Arma: %s" % wd["nombre"])
 	else:
 		lines.append("Arma: Desarmado (puños)")
 	var arm_red := int(round(w.armor_reduction(c) * 100.0))

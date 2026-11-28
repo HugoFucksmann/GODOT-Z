@@ -205,9 +205,7 @@ static func update_equipment(h) -> void:
 		var tc_id: int = target_id
 		b.pressed.connect(func():
 			if tc_id >= 0:
-				var err: String = h.world.cmd_equip(tc_id, item_id)
-				if err != "":
-					h.view.flash("No domina ese tipo de arma" if err == "no_domina" else err))
+				h.view._report(h.world.cmd_equip(tc_id, item_id)))
 		h._equip_box.add_child(b)
 	if h._equip_scroll != null:
 		h._equip_scroll.set_deferred("scroll_vertical", prev_scroll)
