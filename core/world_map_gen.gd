@@ -97,14 +97,14 @@ static func build_map(w) -> void:
 		var radius: float = pt["radio"]
 		for lugar_id in poi["lugares"]:
 			var range_: Array = poi["lugares"][lugar_id]
-			var n := w.rng.randi_range(range_[0], range_[1])
+			var n: int = w.rng.randi_range(range_[0], range_[1])
 			var ldef: Dictionary = lugar_defs[lugar_id]
 			var big_bld: bool = lugar_id in ["hospital", "supermercado", "almacen", "deposito_militar"]
 			for _b in n:
 				for _try in 55:
-					var bw := w.rng.randi_range(5, 7) if big_bld else w.rng.randi_range(4, 5)
-					var bh := w.rng.randi_range(4, 5) if big_bld else w.rng.randi_range(3, 4)
-					var a := w.rng.randf() * TAU
+					var bw: int = w.rng.randi_range(5, 7) if big_bld else w.rng.randi_range(4, 5)
+					var bh: int = w.rng.randi_range(4, 5) if big_bld else w.rng.randi_range(3, 4)
+					var a: float = w.rng.randf() * TAU
 					var rr := sqrt(w.rng.randf()) * radius * 0.88
 					var bc := center + Vector2(cos(a), sin(a)) * rr
 					var rect := Rect2i(int(bc.x) - bw / 2, int(bc.y) - bh / 2, bw, bh)
@@ -157,7 +157,7 @@ static func build_map(w) -> void:
 					occupied.append(rect)
 					w.buildings.append({"rect": rect, "lugar": lugar_id})
 					mark_building_walls(w, rect)
-					var nc := w.rng.randi_range(ldef["contenedores"][0], ldef["contenedores"][1])
+					var nc: int = w.rng.randi_range(ldef["contenedores"][0], ldef["contenedores"][1])
 					var used := {}
 					for _c in nc:
 						var cell := Vector2i(
@@ -177,7 +177,7 @@ static func build_map(w) -> void:
 		# Zombies del mapa: densidad por cada 100 tiles de la zona (decisión 49).
 		var total := int(round(PI * radius * radius / 100.0 * float(poi["densidad_zombies"])))
 		for _z in total:
-			var a2 := w.rng.randf() * TAU
+			var a2: float = w.rng.randf() * TAU
 			var rr2 := sqrt(w.rng.randf()) * radius
 			var zp := center + Vector2(cos(a2), sin(a2)) * rr2
 			zp.x = clampf(zp.x, 1.0, g.width - 1.0)
@@ -194,7 +194,7 @@ static func build_map(w) -> void:
 					break
 			if inside_bld:
 				continue
-			var roll := w.rng.randf()
+			var roll: float = w.rng.randf()
 			var t := "caminante"
 			if pt["tipo"] in ["base_militar", "puesto_control"]:
 				t = "bruto" if roll < 0.16 else ("acechador" if roll < 0.28 else ("corredor" if roll < 0.48 else "caminante"))
@@ -256,8 +256,8 @@ static func spawn_resource_nodes(w, corridors: Array, occupied: Array[Rect2i]) -
 	for _try in 900:
 		if placed >= target_total:
 			break
-		var cx := w.rng.randi_range(4, g.width - 5)
-		var cy := w.rng.randi_range(4, g.height - 5)
+		var cx: int = w.rng.randi_range(4, g.width - 5)
+		var cy: int = w.rng.randi_range(4, g.height - 5)
 		var cell := Vector2i(cx, cy)
 		var i := g.idx(cx, cy)
 		if g.is_terrain_blocked(i) or g.terrain[i] == Grid.TERRAIN_BRIDGE or g.piece[i] != "":
@@ -290,10 +290,10 @@ static func spawn_resource_nodes(w, corridors: Array, occupied: Array[Rect2i]) -
 				break
 		if bad:
 			continue
-		var r := w.rng.randf()
-		var kind := "madera" if r < 0.42 else ("piedra" if r < 0.76 else "metal")
-		var amt := w.rng.randi_range(14, 24) if kind == "madera" else (w.rng.randi_range(12, 20) if kind == "piedra" else w.rng.randi_range(8, 16))
-		var node_id := w._next_node_id
+		var r: float = w.rng.randf()
+		var kind: String = "madera" if r < 0.42 else ("piedra" if r < 0.76 else "metal")
+		var amt: int = w.rng.randi_range(14, 24) if kind == "madera" else (w.rng.randi_range(12, 20) if kind == "piedra" else w.rng.randi_range(8, 16))
+		var node_id: int = w._next_node_id
 		w._next_node_id += 1
 		w.resource_nodes[node_id] = {
 			"id": node_id,

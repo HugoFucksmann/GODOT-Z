@@ -239,7 +239,7 @@ static func refresh_build_catalog(h) -> void:
 	var prev_scroll: int = h._build_scroll.scroll_vertical if h._build_scroll != null else 0
 	for cid in h._build_cat_btns:
 		var cb: Button = h._build_cat_btns[cid]
-		var active := str(cid) == h._build_cat
+		var active: bool = str(cid) == h._build_cat
 		cb.set_pressed_no_signal(active)
 		cb.modulate = Color(0.55, 1.0, 0.72) if active else Color.WHITE
 	for ch in h._build_list.get_children():

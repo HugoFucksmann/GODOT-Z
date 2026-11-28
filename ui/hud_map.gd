@@ -95,7 +95,7 @@ static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) ->
 		var nd: Dictionary = h.world.resource_nodes[nid]
 		if int(nd.get("amount", 0)) <= 0:
 			continue
-		var nc := h.world.cell_of(nd["pos"])
+		var nc: Vector2i = h.world.cell_of(nd["pos"])
 		if h.world.cell_explored(nc):
 			var nkind := str(nd.get("kind", "madera"))
 			var ncol := Color(0.68, 0.48, 0.24) if nkind == "madera" else (Color(0.64, 0.68, 0.72) if nkind == "piedra" else Color(0.45, 0.68, 0.88))
@@ -106,7 +106,7 @@ static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) ->
 		var cont: LootContainer = h.world.containers[cid]
 		if not cont.is_body or cont.is_empty():
 			continue
-		var cc := h.world.cell_of(cont.pos)
+		var cc: Vector2i = h.world.cell_of(cont.pos)
 		if h.world.cell_visible(cc) or h.world.cell_explored(cc):
 			var is_titan := cont.body_name.contains("Titán")
 			var b_rad := (4.8 if is_titan else 3.4) if detailed else (2.8 if is_titan else 2.0)
@@ -182,7 +182,7 @@ static func mini_hover_label(h, tile_p: Vector2) -> String:
 	for cid in h.world.containers:
 		var cont: LootContainer = h.world.containers[cid]
 		if cont.is_body and not cont.is_empty():
-			var cc := h.world.cell_of(cont.pos)
+			var cc: Vector2i = h.world.cell_of(cont.pos)
 			if (h.world.cell_visible(cc) or h.world.cell_explored(cc)) and tile_p.distance_to(cont.pos) < 5.0:
 				return "Botín: %s" % cont.body_name
 	for nid in h.world.resource_nodes:

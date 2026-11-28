@@ -426,7 +426,7 @@ static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool 
 	if pid != "" and i != g.central_idx:
 		if g.defs[pid].get("requiere_operador", false):
 			var cur_op := int(g.operators.get(i, -1))
-			var already_manned := cur_op >= 0 and cur_op < v.world.chars.size() and v.world.chars[cur_op].alive
+			var already_manned: bool = cur_op >= 0 and cur_op < v.world.chars.size() and v.world.chars[cur_op].alive
 			if already_manned:
 				if g.hp[i] < g.max_hp(pid):
 					v.world.cmd_repair(ids, cell, false, queue)
@@ -524,7 +524,7 @@ static func update_camera(v, delta: float) -> void:
 					var yaw_b := Basis(Vector3.UP, v._cam_yaw)
 					var move3 := yaw_b * Vector3(edge.x, 0.0, edge.y)
 					v._cam_pivot.position += move3 * (14.0 + v._cam_dist * 0.7) * GameSettings.cam_speed * delta
-	var max_x := float(v.world.grid.width) * v.TILE
-	var max_z := float(v.world.grid.height) * v.TILE
+	var max_x: float = float(v.world.grid.width) * v.TILE
+	var max_z: float = float(v.world.grid.height) * v.TILE
 	v._cam_pivot.position.x = clampf(v._cam_pivot.position.x, 0.0, max_x)
 	v._cam_pivot.position.z = clampf(v._cam_pivot.position.z, 0.0, max_z)

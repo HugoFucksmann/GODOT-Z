@@ -219,7 +219,7 @@ func _input(e: InputEvent) -> void:
 	if _rebinding == "" or not visible:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
-		var k := e.keycode
+		var k: int = e.keycode
 		if k == KEY_ESCAPE:
 			_rebinding = ""
 			if _status_lbl != null:

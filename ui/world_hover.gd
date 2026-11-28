@@ -58,7 +58,7 @@ static func _hover_char(v, screen_mp: Vector2) -> Dictionary:
 		return {}
 	var c: Character = v.world.chars[cid]
 	var w: World = v.world
-	var is_pilot := cid == v.controlled_id
+	var is_pilot: bool = cid == v.controlled_id
 	var in_tower := w.is_operating(c)
 	var role := "Principal" if is_pilot else ("Escolta" if c.follow_id == v.controlled_id and c.follow_id >= 0 else "Superviviente")
 	var ord_txt: String = ORDER_NAMES.get(str(c.order.get("type", "idle")), "Activo")

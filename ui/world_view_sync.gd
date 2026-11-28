@@ -15,9 +15,31 @@ static func set_hp_bar(v, hp: Dictionary, ratio: float, col: Color) -> void:
 	fmat.albedo_color = col
 
 
+## Segmento a-b contra rect (Liang-Barsky); Godot no trae un helper equivalente.
+static func _segment_hits_rect(a: Vector2, b: Vector2, r: Rect2) -> bool:
+	var t0 := 0.0
+	var t1 := 1.0
+	var d := b - a
+	var p := [-d.x, d.x, -d.y, d.y]
+	var q := [a.x - r.position.x, r.end.x - a.x, a.y - r.position.y, r.end.y - a.y]
+	for i in 4:
+		if is_zero_approx(p[i]):
+			if q[i] < 0.0:
+				return false
+		else:
+			var t: float = q[i] / p[i]
+			if p[i] < 0.0:
+				t0 = maxf(t0, t)
+			else:
+				t1 = minf(t1, t)
+			if t0 > t1:
+				return false
+	return true
+
+
 static func sync_buildings(v) -> void:
 	var tile: float = v.TILE
-	var cam_pos2 := Vector2(v._cam.global_position.x / tile, v._cam.global_position.z / tile) if v._cam != null else v.camera_center()
+	var cam_pos2: Vector2 = Vector2(v._cam.global_position.x / tile, v._cam.global_position.z / tile) if v._cam != null else v.camera_center()
 	var pch: Character = v.active_controlled()
 	var ch_pos2: Vector2 = pch.pos if pch != null else v.camera_center()
 	for binfo in v._building_nodes:
@@ -35,7 +57,7 @@ static func sync_buildings(v) -> void:
 			if ch.alive and r2.has_point(ch.pos):
 				inside = true
 				break
-		var occluding := pch != null and not inside and Geometry2D.segment_intersects_rect(cam_pos2, ch_pos2, b_rect.grow(0.3))
+		var occluding: bool = pch != null and not inside and _segment_hits_rect(cam_pos2, ch_pos2, b_rect.grow(0.3))
 		var rmat: StandardMaterial3D = binfo["roof_mat"]
 		var col: Color = binfo["roof_col"]
 		var vis: bool = v.world.cell_visible(center_cell)
@@ -339,7 +361,7 @@ static func sync_chars(v) -> void:
 				(cn["flashlight"] as SpotLight3D).visible = false
 			continue
 		var last: Vector2 = v._last_pos.get(c.id, c.pos)
-		var d := c.pos - last
+		var d: Vector2 = c.pos - last
 		v._last_pos[c.id] = c.pos
 		var moving := d.length() > 0.004
 		v._moving[c.id] = moving
@@ -441,7 +463,7 @@ static func sync_chars(v) -> void:
 					pm.position = Vector3(0, 0.92, -0.21)
 					pm.material_override = Art.mat(Color(0.28, 0.26, 0.20), 0.85)
 
-		var visual_wid := c.weapon
+		var visual_wid: String = c.weapon
 		if c.prefer_melee and visual_wid != "" and v.world.items.has(visual_wid) and v.world.items[visual_wid]["def"].has("municion"):
 			visual_wid = ""
 		if cn["weapon_id"] != visual_wid and cn.has("weapon_mesh"):
@@ -459,7 +481,7 @@ static func sync_chars(v) -> void:
 		cn["ring"].visible = is_sel or is_hold or is_pilot
 		if cn["ring"].visible:
 			cn["ring"].material_override = v._ring_pilot_mat if is_pilot else (v._ring_hold_mat if is_hold else v._ring_sel_mat)
-		var ratio := c.hp / c.max_hp
+		var ratio: float = c.hp / c.max_hp
 		set_hp_bar(v, cn["hp"], ratio, Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1.0, 0.35, 0.25))
 
 		var work: Dictionary = cn["work"]
@@ -787,7 +809,7 @@ static func update_overlays(v) -> void:
 		var c0: Vector2 = v.world.central_pos()
 		var dir2 := Vector2(cos(v.world.next_wave_angle), sin(v.world.next_wave_angle))
 		var pulse := 1.0 + 0.16 * sin(v._t * 6.0)
-		var pos2 := (c0 + dir2 * (v.world.grid.build_radius + 3.2)) * tile
+		var pos2: Vector2 = (c0 + dir2 * (v.world.grid.build_radius + 3.2)) * tile
 		v._wave_marker.position = Vector3(pos2.x, 0.18 + 0.15 * sin(v._t * 5.0), pos2.y)
 		v._wave_marker.rotation.y = atan2(-dir2.x, -dir2.y)
 		v._wave_marker.scale = Vector3(pulse, 1.0, pulse)

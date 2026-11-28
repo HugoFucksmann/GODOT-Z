@@ -113,7 +113,7 @@ func _unhandled_input(e: InputEvent) -> void:
 		return
 	var hard_modal := menu_open or (hud != null and hud.has_hard_modal())
 	if e is InputEventKey and e.pressed and not e.echo:
-		var k := e.keycode
+		var k: int = e.keycode
 		if k == KEY_ESCAPE:
 			if hud != null and hud.close_top_modal():
 				get_viewport().set_input_as_handled()

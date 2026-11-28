@@ -204,7 +204,7 @@ static func update_char(w, c: Character, dt: float) -> void:
 	if c.dodge_t <= 0.0 and not c.sprinting:
 		var regen_mul := 1.0 if c.order["type"] in ["idle", "hold"] else 0.72
 		c.stamina = minf(c.stamina + STAMINA_REGEN * regen_mul * dt, w.effective_max_stamina(c))
-		var resting := c.order["type"] in ["idle", "hold"] and (c.id != w.manual_control_id or w.manual_move_dir.length_squared() <= 0.001)
+		var resting: bool = c.order["type"] in ["idle", "hold"] and (c.id != w.manual_control_id or w.manual_move_dir.length_squared() <= 0.001)
 		if w.in_deposit_zone(c.pos):
 			var base_rec := FATIGUE_BASE_REC if resting else FATIGUE_BASE_REC * 0.55
 			c.fatigue = maxf(c.fatigue - base_rec * dt, 0.0)
@@ -758,7 +758,7 @@ static func do_found(w, c: Character, dt: float) -> void:
 	if s["founded"]:
 		finish_order(w, c)
 		return
-	if not approach(w, c, s["pos"], 2.2):
+	if not approach(w, c, dt, s["pos"], 2.2):
 		return
 	var cost: Dictionary = w.next_outpost_cost()
 	if w.founded_count() >= w.bal["bases"]["puesto"]["max_puestos"] or not w.can_afford(cost):
@@ -782,7 +782,7 @@ static func do_recruit(w, c: Character, dt: float) -> void:
 	if r["taken"]:
 		finish_order(w, c)
 		return
-	if not approach(w, c, r["pos"], w.bal["reclutamiento"]["alcance"]):
+	if not approach(w, c, dt, r["pos"], w.bal["reclutamiento"]["alcance"]):
 		return
 	var cost: Dictionary = w.data["personajes"]["reclutas"]["costo"]
 	if w.alive_chars().size() >= w.bal["comunidad"]["max_personajes"]:

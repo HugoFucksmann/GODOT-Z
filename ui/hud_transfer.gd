@@ -11,7 +11,7 @@ static func _alive_ids(h) -> Array[int]:
 
 
 static func ensure_pair(h) -> Array[Character]:
-	var alive := h.world.alive_chars()
+	var alive: Array = h.world.alive_chars()
 	if alive.size() < 2:
 		h._transfer_left_id = alive[0].id if alive.size() == 1 else -1
 		h._transfer_right_id = -1
@@ -46,7 +46,7 @@ static func update(h) -> void:
 	if h._transfer_panel == null or not h._transfer_panel.visible:
 		return
 	var pair := ensure_pair(h)
-	var alive := h.world.alive_chars()
+	var alive: Array = h.world.alive_chars()
 	if pair.size() < 2:
 		var empty_sig := "empty:%d" % alive.size()
 		if empty_sig == h._transfer_sig:
@@ -72,8 +72,8 @@ static func update(h) -> void:
 		return
 	h._transfer_sig = sig
 
-	var prev_l := h._transfer_scroll_l.scroll_vertical if h._transfer_scroll_l != null else 0
-	var prev_r := h._transfer_scroll_r.scroll_vertical if h._transfer_scroll_r != null else 0
+	var prev_l: int = h._transfer_scroll_l.scroll_vertical if h._transfer_scroll_l != null else 0
+	var prev_r: int = h._transfer_scroll_r.scroll_vertical if h._transfer_scroll_r != null else 0
 	for ch in h._transfer_box.get_children():
 		ch.queue_free()
 

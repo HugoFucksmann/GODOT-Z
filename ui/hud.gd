@@ -919,7 +919,7 @@ func _process(delta: float) -> void:
 		var lbl: Label = _res_lbls[rk]
 		var val := int(r.get(rk, 0))
 		lbl.text = "%d" % val
-		var is_warn := starving and rk in ["comida", "agua"] and val <= 0
+		var is_warn: bool = starving and rk in ["comida", "agua"] and val <= 0
 		if _res_warn_state.get(rk, null) != is_warn:
 			_res_warn_state[rk] = is_warn
 			lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3) if is_warn else Color(0.95, 0.97, 0.96))

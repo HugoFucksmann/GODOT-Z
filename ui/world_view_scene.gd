@@ -170,8 +170,8 @@ static func setup_camera(v) -> void:
 
 
 static func make_ground(v) -> void:
-	var w := float(v.world.grid.width) * v.TILE
-	var h := float(v.world.grid.height) * v.TILE
+	var w: float = float(v.world.grid.width) * v.TILE
+	var h: float = float(v.world.grid.height) * v.TILE
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(w, h)
 	var mi := MeshInstance3D.new()
