@@ -32,6 +32,12 @@ const DODGE_DUR := 0.24
 const DODGE_CD := 0.85
 const DODGE_SPEED_MUL := 2.65
 const SPRINT_SPEED_MUL := 1.48
+const MAX_FATIGUE := 65.0
+const FATIGUE_SPRINT_GAIN := 1.6
+const FATIGUE_DODGE_GAIN := 1.4
+const FATIGUE_BASE_REC := 4.5
+const FATIGUE_IDLE_REC := 0.65
+const ENCUMBRANCE_THRESHOLD := 0.80
 
 var data: Dictionary
 var bal: Dictionary
@@ -566,6 +572,25 @@ func carried_weight(c: Character) -> float:
 		w += items[c.armor]["def"]["peso"]
 	return w
 
+func load_ratio(c: Character) -> float:
+	return carried_weight(c) / maxf(capacity(c), 1.0)
+
+func is_encumbered(c: Character) -> bool:
+	return load_ratio(c) >= ENCUMBRANCE_THRESHOLD
+
+func encumbrance_speed_mul(c: Character) -> float:
+	var ratio := load_ratio(c)
+	if ratio < ENCUMBRANCE_THRESHOLD:
+		return 1.0
+	var t := clampf((ratio - ENCUMBRANCE_THRESHOLD) / 0.20, 0.0, 1.0)
+	return lerpf(0.72, 0.58, t)
+
+func move_speed_for(c: Character) -> float:
+	return float(bal["jugador"]["velocidad"]) * encumbrance_speed_mul(c)
+
+func effective_max_stamina(c: Character) -> float:
+	return maxf(c.max_stamina - c.fatigue, 20.0)
+
 func armor_reduction(c: Character) -> float:
 	if c.armor == "":
 		return 0.0
@@ -961,6 +986,7 @@ func cmd_heal(cid: int) -> String:
 		return "vida_completa"
 	reserve["medicina"] -= 1
 	c.hp = minf(c.hp + bal["medicina"]["curacion"], c.max_hp)
+	c.fatigue = maxf(c.fatigue - 25.0, 0.0)
 	sfx.emit("heal")
 	return ""
 
@@ -1546,6 +1572,7 @@ func cmd_dodge(cid: int, dir: Vector2) -> String:
 		_assign(c, {"type": "idle"})
 	var d := dir.normalized() if dir.length_squared() > 0.001 else Vector2.DOWN
 	c.stamina = maxf(c.stamina - DODGE_COST, 0.0)
+	c.fatigue = minf(c.fatigue + FATIGUE_DODGE_GAIN, MAX_FATIGUE)
 	c.dodge_t = DODGE_DUR
 	c.dodge_cd = DODGE_CD
 	c.dodge_dir = d
@@ -1561,7 +1588,8 @@ func _update_char(c: Character, dt: float) -> void:
 	c.repath_t -= dt
 	c.sprinting = false
 	if c.dodge_t > 0.0:
-		_step_manual(c, c.dodge_dir * float(bal["jugador"]["velocidad"]) * DODGE_SPEED_MUL * dt)
+		var dodge_enc := 0.82 if is_encumbered(c) else 1.0
+		_step_manual(c, c.dodge_dir * float(bal["jugador"]["velocidad"]) * DODGE_SPEED_MUL * dodge_enc * dt)
 	elif c.id == manual_control_id and manual_move_dir.length_squared() > 0.001:
 		c.follow_id = -1
 		if c.order["type"] == "operate":
@@ -1569,11 +1597,13 @@ func _update_char(c: Character, dt: float) -> void:
 			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		if c.order["type"] != "idle":
 			_assign(c, {"type": "idle"})
-		var spd := float(bal["jugador"]["velocidad"])
+		var spd := move_speed_for(c)
 		if manual_sprint and c.stamina > 1.0:
 			c.sprinting = true
 			spd *= SPRINT_SPEED_MUL
-			c.stamina = maxf(c.stamina - STAMINA_SPRINT_DRAIN * dt, 0.0)
+			var enc_drain := 1.35 if is_encumbered(c) else 1.0
+			c.stamina = maxf(c.stamina - STAMINA_SPRINT_DRAIN * enc_drain * dt, 0.0)
+			c.fatigue = minf(c.fatigue + FATIGUE_SPRINT_GAIN * dt, MAX_FATIGUE)
 			if _tick_n % 8 == 0:
 				swarm.emit_noise(c.pos, 4.5)
 		_step_manual(c, manual_move_dir.normalized() * spd * dt)
@@ -1615,7 +1645,13 @@ func _update_char(c: Character, dt: float) -> void:
 				_do_found(c, dt)
 	if c.dodge_t <= 0.0 and not c.sprinting:
 		var regen_mul := 1.0 if c.order["type"] in ["idle", "hold"] else 0.72
-		c.stamina = minf(c.stamina + STAMINA_REGEN * regen_mul * dt, c.max_stamina)
+		c.stamina = minf(c.stamina + STAMINA_REGEN * regen_mul * dt, effective_max_stamina(c))
+		var resting := c.order["type"] in ["idle", "hold"] and (c.id != manual_control_id or manual_move_dir.length_squared() <= 0.001)
+		if in_deposit_zone(c.pos):
+			var base_rec := FATIGUE_BASE_REC if resting else FATIGUE_BASE_REC * 0.55
+			c.fatigue = maxf(c.fatigue - base_rec * dt, 0.0)
+		elif resting:
+			c.fatigue = maxf(c.fatigue - FATIGUE_IDLE_REC * dt, 0.0)
 	# Depósito y reabastecimiento al estar en la zona de la central o de un puesto (decisiones 39, 53 y 55).
 	if in_deposit_zone(c.pos):
 		_deposit_t[c.id] = _deposit_t.get(c.id, DEPOSIT_EVERY) + dt
@@ -1697,7 +1733,7 @@ func _free_cell_near(cell: Vector2i) -> Vector2i:
 
 ## Avanza por el camino. Devuelve true al terminarlo.
 func _walk(c: Character, dt: float) -> bool:
-	var step: float = bal["jugador"]["velocidad"] * dt
+	var step: float = move_speed_for(c) * dt
 	while c.path_i < c.path.size() and step > 0.0:
 		var target := c.path[c.path_i]
 		var to := target - c.pos
@@ -1790,11 +1826,13 @@ func _do_follow(c: Character, dt: float) -> void:
 		c.path = PackedVector2Array()
 		c.path_i = 0
 		return
-	var spd := float(bal["jugador"]["velocidad"])
+	var spd := move_speed_for(c)
 	if leader.sprinting and c.stamina > 6.0:
 		c.sprinting = true
 		spd *= SPRINT_SPEED_MUL
-		c.stamina = maxf(c.stamina - STAMINA_SPRINT_DRAIN * 0.75 * dt, 0.0)
+		var enc_drain := 1.35 if is_encumbered(c) else 1.0
+		c.stamina = maxf(c.stamina - STAMINA_SPRINT_DRAIN * 0.75 * enc_drain * dt, 0.0)
+		c.fatigue = minf(c.fatigue + FATIGUE_SPRINT_GAIN * 0.75 * dt, MAX_FATIGUE)
 	var step: float = spd * dt
 	if dist <= 6.0 and _has_clear_walk_line(c.pos, move_goal):
 		c.path = PackedVector2Array()

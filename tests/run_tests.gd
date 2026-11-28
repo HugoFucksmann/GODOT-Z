@@ -68,6 +68,7 @@ func _init() -> void:
 	test_stamina_dodge_and_noise()
 	test_loot_tables_and_zone_progression()
 	test_expanded_weapons_and_noise()
+	test_fatigue_and_encumbrance()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1016,6 +1017,96 @@ func test_expanded_weapons_and_noise() -> void:
 			seen_mil[it] = true
 	check(seen_pol.has("pistola_silenciada") or seen_pol.has("revolver") or seen_pol.has("carabina"), "comisaría suelta armas nuevas Tier 2")
 	check(seen_mil.has("rifle_asalto") or seen_mil.has("escopeta_tactica"), "depósito militar Tier 3 suelta armas nuevas Tier 3")
+
+func test_fatigue_and_encumbrance() -> void:
+	print("fatiga al correr y penalización de movimiento al >= 80% de carga")
+	var w := World.new(_data, 129, false, false)
+	for x in range(48, 66):
+		for y in range(49, 54):
+			w.grid.set_terrain(Vector2i(x, y), Grid.TERRAIN_NONE)
+	w._sync_nav_terrain()
+	var ch := w.chars[0]
+	ch.pos = Vector2(50.5, 50.5)
+	ch.weapon = ""
+	ch.armor = ""
+	ch.pack = ""
+	ch.loot = {}
+	ch.ammo = {}
+	ch.fatigue = 0.0
+	ch.stamina = ch.max_stamina
+	# 1. Correr (sprint) gasta estamina, acumula fatiga y reduce el máximo efectivo de estamina
+	w.set_manual_control(0, Vector2.RIGHT, true)
+	for _t in 90:
+		w.tick()
+	var fat_after_sprint := ch.fatigue
+	check(fat_after_sprint > 1.0, "esprintar acumula fatiga en el personaje")
+	check(w.effective_max_stamina(ch) < ch.max_stamina, "la fatiga reduce la estamina máxima recuperable")
+	# Al detenerse, la estamina regenerada queda limitada por la estamina máxima efectiva
+	w.set_manual_control(0, Vector2.ZERO, false)
+	for _t in 180:
+		w.tick()
+	check(ch.stamina <= w.effective_max_stamina(ch) + 0.05, "la estamina no regenera por encima del tope reducido por fatiga")
+	# 2. Descansar en base recupera fatiga mucho más rápido que fuera de base
+	var fat_out_before := ch.fatigue
+	for _t in 60:
+		w.tick()
+	var rec_outside := fat_out_before - ch.fatigue
+	ch.pos = Vector2(w.grid.central) + Vector2(1.5, 2.5)
+	var fat_base_before := ch.fatigue
+	for _t in 60:
+		w.tick()
+	var rec_inside := fat_base_before - ch.fatigue
+	check(rec_inside > rec_outside * 3.0, "descansar en base recupera fatiga mucho más rápido que fuera")
+	# 3. Curar alivia fatiga y WorldSave la persiste
+	ch.fatigue = 40.0
+	ch.hp = ch.max_hp * 0.5
+	w.reserve["medicina"] = 5
+	w.cmd_heal(0)
+	check(ch.fatigue < 25.0, "curar con medicina también alivia fatiga")
+	var w2 := WorldSave.from_dict(_data, WorldSave.to_dict(w))
+	check(is_equal_approx(w2.chars[0].fatigue, ch.fatigue), "WorldSave persiste la fatiga del personaje")
+	# 4. Penalización de movimiento al alcanzar 80% de carga
+	ch.pos = Vector2(50.5, 50.5)
+	ch.fatigue = 0.0
+	ch.stamina = ch.max_stamina
+	ch.loot = {"materiales": 40} # 8.0 / 20.0 = 40%
+	check(not w.is_encumbered(ch) and is_equal_approx(w.encumbrance_speed_mul(ch), 1.0), "por debajo del 80% no hay penalización de movimiento")
+	var x0_light := ch.pos.x
+	w.set_manual_control(0, Vector2.RIGHT, false)
+	for _t in 20:
+		w.tick()
+	var dist_light := ch.pos.x - x0_light
+	w.set_manual_control(0, Vector2.ZERO, false)
+	ch.pos = Vector2(50.5, 50.5)
+	ch.loot = {"materiales": 80} # 16.0 / 20.0 = 80%
+	check(w.is_encumbered(ch) and w.encumbrance_speed_mul(ch) < 0.80, "al llegar al 80% se activa sobrecarga y baja la velocidad")
+	var x0_heavy := ch.pos.x
+	w.set_manual_control(0, Vector2.RIGHT, false)
+	for _t in 20:
+		w.tick()
+	var dist_heavy := ch.pos.x - x0_heavy
+	w.set_manual_control(0, Vector2.ZERO, false)
+	check(dist_heavy < dist_light * 0.80, "control manual se mueve más lento con >= 80% de carga")
+	# 5. Penalización también aplica a órdenes automáticas (_walk)
+	var c1 := w.chars[1]
+	c1.weapon = ""
+	c1.armor = ""
+	c1.pack = ""
+	c1.ammo = {}
+	c1.loot = {}
+	c1.pos = Vector2(50.5, 52.5)
+	w.cmd_move(1, Vector2(62.5, 52.5))
+	for _t in 25:
+		w.tick()
+	var auto_light := c1.pos.x - 50.5
+	c1.pos = Vector2(50.5, 52.5)
+	c1.loot = {"materiales": 90} # 18.0 / 20.0 = 90%
+	w.cmd_move(1, Vector2(62.5, 52.5))
+	for _t in 25:
+		w.tick()
+	var auto_heavy := c1.pos.x - 50.5
+	check(auto_heavy < auto_light * 0.80, "órdenes de movimiento también aplican penalización al >= 80% de carga")
+
 
 
 

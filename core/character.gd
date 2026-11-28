@@ -9,6 +9,7 @@ var max_hp := 100.0
 var hp := 100.0
 var max_stamina := 100.0
 var stamina := 100.0
+var fatigue := 0.0
 var alive := true
 var dominated: Array = []             # tipos de arma que domina
 var manejo_defensas := 0

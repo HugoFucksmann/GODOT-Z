@@ -409,6 +409,24 @@ func _setup_camera() -> void:
 	_cam.far = 360.0
 	_cam.current = true
 	_cam_arm.add_child(_cam)
+	var ash := CPUParticles3D.new()
+	ash.position = Vector3(0, 3.5, 0)
+	ash.amount = 36
+	ash.lifetime = 5.5
+	ash.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	ash.emission_box_extents = Vector3(24.0, 2.5, 24.0)
+	ash.direction = Vector3(0.45, -0.15, 0.25)
+	ash.spread = 35.0
+	ash.gravity = Vector3(0, -0.05, 0)
+	ash.initial_velocity_min = 0.25
+	ash.initial_velocity_max = 0.7
+	ash.scale_amount_min = 0.04
+	ash.scale_amount_max = 0.09
+	var am := BoxMesh.new()
+	am.size = Vector3(0.06, 0.06, 0.06)
+	ash.mesh = am
+	ash.material_override = Art.mat(Color(0.75, 0.74, 0.70, 0.45), 1.0, 0.0, true)
+	_cam_pivot.add_child(ash)
 	_apply_camera_rig()
 
 func _make_ground() -> void:
@@ -536,7 +554,7 @@ func _make_roads() -> void:
 						if not skip:
 							prop_places.append(side_p)
 							var roll_p := rng.randf()
-							var pkind := "lamp" if roll_p < 0.38 else ("car" if roll_p < 0.68 else ("barrier" if roll_p < 0.86 else "drum"))
+							var pkind := "lamp" if roll_p < 0.30 else ("car" if roll_p < 0.56 else ("wreck" if roll_p < 0.72 else ("barrier" if roll_p < 0.84 else ("sign" if roll_p < 0.92 else "drum"))))
 							var tint_pal := [Color(0.52, 0.22, 0.18), Color(0.24, 0.34, 0.44), Color(0.48, 0.44, 0.26), Color(0.32, 0.34, 0.32)]
 							var pnode := Art.create_road_prop(pkind, tint_pal[rng.randi() % tint_pal.size()])
 							pnode.position = Vector3(side_p.x * TILE, 0.0, side_p.y * TILE)
@@ -1636,13 +1654,13 @@ func _sync_buildings() -> void:
 		var rmat: StandardMaterial3D = binfo["roof_mat"]
 		var col: Color = binfo["roof_col"]
 		var vis := world.cell_visible(center_cell)
-		var target_a := 0.22 if (inside or occluding) else 1.0
+		var target_a := 0.08 if inside else (0.18 if occluding else 1.0)
 		var shade := 1.0 if vis else 0.48
 		rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
 		if binfo.has("wall_mat"):
 			var wmat: StandardMaterial3D = binfo["wall_mat"]
 			var wcol: Color = binfo["wall_col"]
-			var target_wall_a := 0.30 if occluding else 1.0
+			var target_wall_a := 0.20 if inside else (0.28 if occluding else 1.0)
 			var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if target_wall_a < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
 			if wmat.transparency != want_mode:
 				wmat.transparency = want_mode
@@ -1917,13 +1935,14 @@ func _sync_chars() -> void:
 		var rig: Node3D = cn["rig"]
 		rig.rotation.y = atan2(f.x, f.y)
 
+		var enc := world.is_encumbered(c)
 		var dodge_fx: float = float(_char_dodge_t.get(c.id, 0.0))
 		if dodge_fx > 0.0:
 			dodge_fx = maxf(dodge_fx - dt, 0.0)
 			_char_dodge_t[c.id] = dodge_fx
 			rig.rotation.x = 0.42 * (dodge_fx / 0.24)
 		else:
-			rig.rotation.x = 0.10 if c.sprinting else 0.0
+			rig.rotation.x = 0.11 if c.sprinting else (0.06 if (enc or c.fatigue >= 45.0) else 0.0)
 
 		if cn.has("flashlight"):
 			var fl: SpotLight3D = cn["flashlight"]
@@ -1931,8 +1950,9 @@ func _sync_chars() -> void:
 			if fl.visible:
 				fl.light_energy = 4.8 if world.is_night() else 2.0
 
-		var phase := _t * (16.0 if c.sprinting else 11.0) + float(c.id)
-		var swing := sin(phase) * (0.75 if c.sprinting else 0.55) if moving else 0.0
+		var cadence := 16.0 if c.sprinting else (7.8 if enc else 11.0)
+		var phase := _t * cadence + float(c.id)
+		var swing := sin(phase) * (0.75 if c.sprinting else (0.42 if enc else 0.55)) if moving else 0.0
 		var rec: float = float(_char_recoil.get(c.id, 0.0))
 		if rec > 0.0:
 			rec = maxf(rec - dt * 4.5, 0.0)
@@ -1951,6 +1971,48 @@ func _sync_chars() -> void:
 		elif c.hp < prev_hp - 3.0 and world.cell_visible(world.cell_of(c.pos)):
 			_spawn_float_text(c.pos, "-%d" % int(round(prev_hp - c.hp)), Color(1.0, 0.35, 0.3))
 		_char_prev_hp[c.id] = c.hp
+
+		if cn.get("armor_id", "") != c.armor and cn.has("vest_mesh"):
+			cn["armor_id"] = c.armor
+			var vm: MeshInstance3D = cn["vest_mesh"]
+			var cloth_c: Color = cn.get("cloth", Color(0.35, 0.38, 0.42))
+			match c.armor:
+				"chaleco_improvisado":
+					(vm.mesh as BoxMesh).size = Vector3(0.49, 0.40, 0.33)
+					vm.material_override = Art.mat(Color(0.44, 0.34, 0.24), 0.85)
+				"chaleco_policial":
+					(vm.mesh as BoxMesh).size = Vector3(0.51, 0.43, 0.35)
+					vm.material_override = Art.mat(Color(0.14, 0.20, 0.34), 0.55, 0.25)
+				"armadura_militar":
+					(vm.mesh as BoxMesh).size = Vector3(0.55, 0.46, 0.38)
+					vm.material_override = Art.mat(Color(0.22, 0.28, 0.20), 0.45, 0.55)
+				_:
+					(vm.mesh as BoxMesh).size = Vector3(0.45, 0.38, 0.31)
+					vm.material_override = Art.mat(Art._shade(cloth_c, 0.68), 0.78)
+		if cn.get("pack_id", "") != c.pack and cn.has("pack_mesh"):
+			cn["pack_id"] = c.pack
+			var pm: MeshInstance3D = cn["pack_mesh"]
+			match c.pack:
+				"mochila_chica":
+					(pm.mesh as BoxMesh).size = Vector3(0.40, 0.48, 0.22)
+					pm.position = Vector3(0, 0.92, -0.23)
+					pm.material_override = Art.mat(Color(0.44, 0.36, 0.24), 0.8)
+				"cartuchera":
+					(pm.mesh as BoxMesh).size = Vector3(0.42, 0.22, 0.16)
+					pm.position = Vector3(0, 0.72, -0.18)
+					pm.material_override = Art.mat(Color(0.32, 0.30, 0.22), 0.7)
+				"chaleco_tactico":
+					(pm.mesh as BoxMesh).size = Vector3(0.44, 0.46, 0.24)
+					pm.position = Vector3(0, 0.94, -0.22)
+					pm.material_override = Art.mat(Color(0.36, 0.34, 0.26), 0.65, 0.2)
+				"mochila_militar":
+					(pm.mesh as BoxMesh).size = Vector3(0.48, 0.58, 0.30)
+					pm.position = Vector3(0, 0.96, -0.26)
+					pm.material_override = Art.mat(Color(0.22, 0.28, 0.20), 0.75, 0.15)
+				_:
+					(pm.mesh as BoxMesh).size = Vector3(0.36, 0.42, 0.18)
+					pm.position = Vector3(0, 0.92, -0.21)
+					pm.material_override = Art.mat(Color(0.28, 0.26, 0.20), 0.85)
 
 		var visual_wid := c.weapon
 		if c.prefer_melee and visual_wid != "" and world.items.has(visual_wid) and world.items[visual_wid]["def"].has("municion"):

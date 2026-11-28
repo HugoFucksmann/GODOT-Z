@@ -50,7 +50,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			q.append(_serialize_order(qo))
 		chars.append({
 			"id": c.id, "name": c.char_name, "pos": _v2(c.pos),
-			"max_hp": c.max_hp, "hp": c.hp, "max_stamina": c.max_stamina, "stamina": c.stamina, "alive": c.alive,
+			"max_hp": c.max_hp, "hp": c.hp, "max_stamina": c.max_stamina, "stamina": c.stamina, "fatigue": c.fatigue, "alive": c.alive,
 			"dom": c.dominated, "manejo": c.manejo_defensas,
 			"weapon": c.weapon, "armor": c.armor, "pack": c.pack,
 			"ammo": c.ammo, "loot": c.loot,
@@ -181,6 +181,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.hp = float(cd["hp"])
 		c.max_stamina = float(cd.get("max_stamina", 100.0))
 		c.stamina = float(cd.get("stamina", c.max_stamina))
+		c.fatigue = float(cd.get("fatigue", 0.0))
 		c.alive = bool(cd["alive"])
 		c.dominated = cd["dom"]
 		c.manejo_defensas = int(cd["manejo"])

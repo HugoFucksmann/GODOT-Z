@@ -922,13 +922,21 @@ func _update_portraits() -> void:
 		var is_follower := c.alive and not is_pilot and sel
 		var tag := " [PRINCIPAL]" if is_pilot else (" [SIGUIENDO]" if is_follower else (" (muerto)" if not c.alive else ""))
 		p["name"].text = "F%d %s%s" % [i + 1, c.char_name, tag]
-		p["info"].text = "%s%s%s · Def %d%s%s" % [wname, ammo_txt, arm_txt, c.manejo_defensas, (" · " + order) if order != "" else "", q_txt]
+		var enc_txt := " · CARGADO" if world.is_encumbered(c) else ""
+		var fat_pct := int(round(100.0 * c.fatigue / maxf(c.max_stamina, 1.0)))
+		var fat_txt := " · Fat %d%%" % fat_pct if fat_pct >= 8 else ""
+		p["info"].text = "%s%s%s · Def %d%s%s%s%s" % [wname, ammo_txt, arm_txt, c.manejo_defensas, (" · " + order) if order != "" else "", q_txt, enc_txt, fat_txt]
 		p["bar"].max_value = c.max_hp
 		p["bar"].value = c.hp
 		p["hp_txt"].text = "%d/%d" % [int(ceil(c.hp)), int(round(c.max_hp))]
 		p["stam"].max_value = c.max_stamina
 		p["stam"].value = c.stamina
 		(p["stam_fill"] as StyleBoxFlat).bg_color = Color(0.28, 0.78, 0.94) if c.stamina >= World.DODGE_COST else Color(0.95, 0.62, 0.22)
+		if p.has("stam_fat"):
+			var sf: ColorRect = p["stam_fat"]
+			var fat_frac := clampf(c.fatigue / maxf(c.max_stamina, 1.0), 0.0, 0.80)
+			sf.visible = fat_frac > 0.02
+			sf.anchor_left = 1.0 - fat_frac
 		var fb: Button = p["follow"]
 		fb.visible = c.alive and not is_pilot
 		fb.text = "Siguiendo" if sel else "Seguir"
@@ -1028,6 +1036,15 @@ func _add_portrait(i: int) -> void:
 	sback.set_corner_radius_all(2)
 	stam.add_theme_stylebox_override("background", sback)
 	stam.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var stam_fat := ColorRect.new()
+	stam_fat.color = Color(0.48, 0.26, 0.14, 0.92)
+	stam_fat.anchor_left = 1.0
+	stam_fat.anchor_right = 1.0
+	stam_fat.anchor_top = 0.0
+	stam_fat.anchor_bottom = 1.0
+	stam_fat.visible = false
+	stam_fat.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stam.add_child(stam_fat)
 	vb.add_child(stam)
 	var info := Label.new()
 	info.add_theme_font_size_override("font_size", 11)
@@ -1035,7 +1052,7 @@ func _add_portrait(i: int) -> void:
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(info)
 	_portraits.add_child(box)
-	_portrait_nodes.append({"box": box, "name": name_l, "follow": follow_b, "combat": combat_b, "heal": heal_b, "bar": bar, "stam": stam, "stam_fill": sfill, "hp_txt": hp_txt, "info": info})
+	_portrait_nodes.append({"box": box, "name": name_l, "follow": follow_b, "combat": combat_b, "heal": heal_b, "bar": bar, "stam": stam, "stam_fill": sfill, "stam_fat": stam_fat, "hp_txt": hp_txt, "info": info})
 
 func _short_piece_name(d: Dictionary) -> String:
 	var n: String = d["nombre"]
@@ -1151,10 +1168,13 @@ func _update_info() -> void:
 		loot.append("%d %s" % [c.ammo[k], k])
 	var mode_txt := "Mele" if c.prefer_melee else "Dist."
 	var stam_pct := int(round(100.0 * c.stamina / maxf(c.max_stamina, 1.0)))
+	var fat_pct := int(round(100.0 * c.fatigue / maxf(c.max_stamina, 1.0)))
 	var dodge_txt := ("%.1fs" % c.dodge_cd) if c.dodge_cd > 0.05 else ("Listo" if c.stamina >= World.DODGE_COST else "Sin est.")
 	var light_txt := "ON" if view.is_flashlight_on() else "OFF"
-	var txt := "%s (%s) · Vida %d/%d · Est %d%% · Mochila %.1f/%d · Esquive [%s]: %s · Linterna [%s]: %s" % [
-		c.char_name, mode_txt, c.hp, c.max_hp, stam_pct, world.carried_weight(c), world.capacity(c),
+	var load_tag := " [CARGADO -%d%% vel]" % int(round((1.0 - world.encumbrance_speed_mul(c)) * 100.0)) if world.is_encumbered(c) else ""
+	var fat_tag := " · Fatiga %d%%" % fat_pct if fat_pct >= 5 else ""
+	var txt := "%s (%s) · Vida %d/%d · Est %d%%%s · Mochila %.1f/%d%s · Esquive [%s]: %s · Linterna [%s]: %s" % [
+		c.char_name, mode_txt, c.hp, c.max_hp, stam_pct, fat_tag, world.carried_weight(c), world.capacity(c), load_tag,
 		GameSettings.key_name("dodge"), dodge_txt, GameSettings.key_name("flashlight"), light_txt]
 	if not c.order_queue.is_empty():
 		txt += " · %d en cola" % c.order_queue.size()

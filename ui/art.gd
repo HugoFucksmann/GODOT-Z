@@ -591,6 +591,29 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 			root.add_child(_box_node(Vector3(w * 0.52, 1.5, 0.14), Color(0.26, 0.28, 0.3), Vector3(0, 0.85, d * 0.5 + 0.04), 0.5, 0.5))
 			root.add_child(_box_node(Vector3(w * 0.6, 0.24, 0.9), Color(0.32, 0.32, 0.34), Vector3(0, 0.12, d * 0.5 + 0.45)))
 
+	# Mobiliario interior visible al entrar (cuando techo/muros se vuelven translúcidos)
+	var iw := maxf(w - 1.2, 1.2)
+	var id := maxf(d - 1.2, 1.2)
+	match lugar:
+		"casa":
+			root.add_child(_box_node(Vector3(1.15, 0.46, 0.72), Color(0.42, 0.28, 0.18), Vector3(-iw * 0.36, 0.23, -id * 0.32)))
+			root.add_child(_box_node(Vector3(0.95, 0.36, 1.45), Color(0.32, 0.44, 0.52), Vector3(iw * 0.36, 0.18, -id * 0.28)))
+		"supermercado":
+			root.add_child(_box_node(Vector3(0.55, 1.05, id * 0.62), Color(0.36, 0.42, 0.38), Vector3(-iw * 0.32, 0.52, 0)))
+			root.add_child(_box_node(Vector3(0.55, 1.05, id * 0.62), Color(0.36, 0.42, 0.38), Vector3(iw * 0.32, 0.52, 0)))
+		"hospital", "farmacia":
+			root.add_child(_box_node(Vector3(0.82, 0.48, 1.55), Color(0.84, 0.86, 0.88), Vector3(-iw * 0.34, 0.24, -id * 0.18)))
+			root.add_child(_box_node(Vector3(1.25, 0.78, 0.55), Color(0.76, 0.78, 0.80), Vector3(iw * 0.28, 0.39, -id * 0.35)))
+		"comisaria":
+			root.add_child(_box_node(Vector3(1.5, 0.78, 0.52), Color(0.24, 0.30, 0.42), Vector3(0, 0.39, -id * 0.36)))
+			root.add_child(_box_node(Vector3(0.55, 1.35, 0.55), Color(0.20, 0.24, 0.30), Vector3(-iw * 0.38, 0.68, -id * 0.28), 0.4, 0.6))
+		"deposito_militar":
+			root.add_child(_box_node(Vector3(0.62, 1.38, 1.4), Color(0.24, 0.30, 0.21), Vector3(-iw * 0.36, 0.69, -id * 0.15), 0.45, 0.5))
+			root.add_child(_box_node(Vector3(0.62, 1.38, 1.4), Color(0.24, 0.30, 0.21), Vector3(iw * 0.36, 0.69, -id * 0.15), 0.45, 0.5))
+		_:
+			root.add_child(_box_node(Vector3(1.35, 0.68, 0.62), Color(0.38, 0.32, 0.24), Vector3(-iw * 0.32, 0.34, -id * 0.34)))
+			root.add_child(_box_node(Vector3(0.75, 0.75, 0.75), Color(0.45, 0.36, 0.22), Vector3(iw * 0.35, 0.38, -id * 0.30)))
+
 	root.add_child(roof_node)
 	return {"root": root, "roof_mat": roof_mat, "roof_col": roof_col, "wall_mat": wall_mat, "wall_col": wall_shaded, "rect": rect_tiles}
 
@@ -662,6 +685,24 @@ static func create_central(tile_size: float) -> Dictionary:
 	light.light_energy = 2.8
 	light.omni_range = 14.0
 	root.add_child(light)
+	var embers := CPUParticles3D.new()
+	embers.position = fire_pos + Vector3(0, 0.45, 0)
+	embers.amount = 18
+	embers.lifetime = 1.6
+	embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	embers.emission_sphere_radius = 0.28
+	embers.direction = Vector3(0, 1, 0)
+	embers.spread = 22.0
+	embers.gravity = Vector3(0, 0.4, 0)
+	embers.initial_velocity_min = 0.7
+	embers.initial_velocity_max = 1.6
+	embers.scale_amount_min = 0.04
+	embers.scale_amount_max = 0.08
+	var em := BoxMesh.new()
+	em.size = Vector3(0.06, 0.06, 0.06)
+	embers.mesh = em
+	embers.material_override = mat(Color(1.0, 0.68, 0.22), 0.4, 0.0, false, Color(1.0, 0.52, 0.12), 2.5)
+	root.add_child(embers)
 
 	var hp := _make_hp_bar(3.4, 3.85)
 	root.add_child(hp["root"])
@@ -1118,9 +1159,11 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 
 	# Torso, chaleco táctico, cinturón y mochila
 	rig.add_child(_box_node(Vector3(0.48, 0.62, 0.28), cloth, Vector3(0, 0.89, 0)))
-	rig.add_child(_box_node(Vector3(0.44, 0.38, 0.31), _shade(cloth, 0.65), Vector3(0, 0.96, 0.01), 0.78))
+	var vest_mesh := _box_node(Vector3(0.45, 0.38, 0.31), _shade(cloth, 0.68), Vector3(0, 0.96, 0.01), 0.78)
+	rig.add_child(vest_mesh)
 	rig.add_child(_box_node(Vector3(0.5, 0.1, 0.31), Color(0.15, 0.1, 0.07), Vector3(0, 0.62, 0)))
-	rig.add_child(_box_node(Vector3(0.38, 0.46, 0.20), Color(0.28, 0.26, 0.2), Vector3(0, 0.92, -0.22)))
+	var pack_mesh := _box_node(Vector3(0.36, 0.42, 0.18), Color(0.28, 0.26, 0.2), Vector3(0, 0.92, -0.21))
+	rig.add_child(pack_mesh)
 
 	# Brazos
 	var arm_l := Node3D.new()
@@ -1172,7 +1215,9 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 
 	return {
 		"root": root, "rig": rig, "leg_l": leg_l, "leg_r": leg_r, "arm_l": arm_l, "arm_r": arm_r,
-		"weapon_mesh": weapon_mesh, "weapon_id": "", "ring": ring, "hp": hp, "lbl": lbl, "work": work
+		"weapon_mesh": weapon_mesh, "weapon_id": "", "vest_mesh": vest_mesh, "armor_id": "__init__",
+		"pack_mesh": pack_mesh, "pack_id": "__init__", "cloth": cloth,
+		"ring": ring, "hp": hp, "lbl": lbl, "work": work
 	}
 
 static func faction_color(faction: String) -> Color:
@@ -1266,11 +1311,33 @@ static func create_road_prop(kind: String, tint: Color = Color(0.45, 0.22, 0.18)
 			root.add_child(_box_node(Vector3(1.55, 0.54, 3.1), tint, Vector3(0, 0.42, 0), 0.65, 0.35))
 			root.add_child(_box_node(Vector3(1.38, 0.46, 1.55), _shade(tint, 0.9), Vector3(0, 0.90, -0.15), 0.6, 0.35))
 			root.add_child(_box_node(Vector3(1.30, 0.34, 1.62), Color(0.12, 0.15, 0.19), Vector3(0, 0.88, -0.15), 0.25, 0.4))
+			root.add_child(_box_node(Vector3(1.60, 0.16, 0.18), Color(0.16, 0.17, 0.18), Vector3(0, 0.24, 1.55), 0.5, 0.5))
+			root.add_child(_box_node(Vector3(1.60, 0.16, 0.18), Color(0.16, 0.17, 0.18), Vector3(0, 0.24, -1.55), 0.5, 0.5))
+			for hx in [-0.52, 0.52]:
+				root.add_child(_box_node(Vector3(0.24, 0.14, 0.06), Color(0.86, 0.84, 0.72), Vector3(hx, 0.46, 1.55), 0.25, 0.2))
+				root.add_child(_box_node(Vector3(0.24, 0.14, 0.06), Color(0.68, 0.14, 0.12), Vector3(hx, 0.46, -1.55), 0.3, 0.1))
 			for wx in [-0.78, 0.78]:
 				for wz in [-0.95, 0.95]:
 					var wh := _cyl_node(0.26, 0.26, 0.18, Color(0.1, 0.1, 0.11), Vector3(wx, 0.26, wz), 8)
 					wh.rotation_degrees = Vector3(0, 0, 90)
 					root.add_child(wh)
+		"wreck":
+			var body := _box_node(Vector3(1.65, 0.56, 3.35), Color(0.32, 0.22, 0.16), Vector3(0, 0.34, 0), 0.95, 0.25)
+			body.rotation.z = 0.08
+			root.add_child(body)
+			var cab := _box_node(Vector3(1.42, 0.48, 1.45), Color(0.24, 0.17, 0.13), Vector3(0, 0.80, -0.25), 0.95, 0.2)
+			cab.rotation.z = 0.08
+			root.add_child(cab)
+			root.add_child(_box_node(Vector3(1.36, 0.34, 0.28), Color(0.14, 0.14, 0.15), Vector3(0, 0.52, 1.15), 0.9))
+			for wx in [-0.80, 0.80]:
+				var wh := _cyl_node(0.24, 0.24, 0.16, Color(0.08, 0.08, 0.09), Vector3(wx, 0.22, -1.0), 8)
+				wh.rotation_degrees = Vector3(0, 0, 90)
+				root.add_child(wh)
+		"sign":
+			root.add_child(_cyl_node(0.05, 0.04, 2.35, Color(0.36, 0.38, 0.4), Vector3(0, 1.17, 0), 6))
+			var plate := _box_node(Vector3(0.68, 0.48, 0.06), Color(0.75, 0.56, 0.14), Vector3(0, 2.15, 0.04), 0.5, 0.3)
+			plate.rotation.z = 0.12
+			root.add_child(plate)
 		"barrier":
 			root.add_child(_box_node(Vector3(1.9, 0.56, 0.46), Color(0.55, 0.54, 0.51), Vector3(0, 0.28, 0), 0.92))
 			root.add_child(_box_node(Vector3(1.88, 0.24, 0.24), Color(0.48, 0.47, 0.45), Vector3(0, 0.66, 0), 0.92))
