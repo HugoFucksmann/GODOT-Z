@@ -320,8 +320,8 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 					if _step_toward(i, p, wander_goal[i], sp * WANDER_SPEED, grid) < 0:
 						continue
 		else:
-			var cx := int(p.x)
-			var cy := int(p.y)
+			var cx := clampi(int(p.x), 0, w - 1)
+			var cy := clampi(int(p.y), 0, grid.height - 1)
 			var b := field.best_neighbor(grid, cx, cy)
 			if b < 0:
 				if not field.in_window(cx, cy):
@@ -342,8 +342,10 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 					continue
 				sp = minf(sp, d - ATTACK_REACH + 0.01)
 			var np := target if sp >= d else p + to * (sp / d)
+			np.x = clampf(np.x, 0.05, w - 0.05)
+			np.y = clampf(np.y, 0.05, grid.height - 0.05)
 			pos[i] = np
-			var ncell_i := int(np.y) * w + int(np.x)
+			var ncell_i := clampi(int(np.y), 0, grid.height - 1) * w + clampi(int(np.x), 0, w - 1)
 			if grid.blueprints.has(ncell_i) and cooldown[i] <= 0.0:
 				grid.damage_blueprint(ncell_i, _dmg_struct[k] * mult_dmg[m])
 				cooldown[i] = _interval[k]
@@ -363,10 +365,13 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 	var step_len := minf(sp, d)
 	var np := p + dir * step_len
 	var w := grid.width
+	var h := grid.height
+	np.x = clampf(np.x, 0.05, w - 0.05)
+	np.y = clampf(np.y, 0.05, h - 0.05)
 	var nx := clampi(int(np.x), 0, w - 1)
-	var ny := clampi(int(np.y), 0, grid.height - 1)
+	var ny := clampi(int(np.y), 0, h - 1)
 	var ni := ny * w + nx
-	var old_idx := clampi(int(p.y), 0, grid.height - 1) * w + clampi(int(p.x), 0, w - 1)
+	var old_idx := clampi(int(p.y), 0, h - 1) * w + clampi(int(p.x), 0, w - 1)
 	if ni != old_idx and grid.is_terrain_blocked(ni):
 		# Deslizar por eje libre o perpendicular para bordear agua o muros de edificio sin trabarse.
 		var moved := false
@@ -388,8 +393,10 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 			if alt.length_squared() < 0.0001:
 				continue
 			var cand: Vector2 = p + alt.normalized() * step_len
+			cand.x = clampf(cand.x, 0.05, w - 0.05)
+			cand.y = clampf(cand.y, 0.05, h - 0.05)
 			var cx := clampi(int(cand.x), 0, w - 1)
-			var cy := clampi(int(cand.y), 0, grid.height - 1)
+			var cy := clampi(int(cand.y), 0, h - 1)
 			var ci := cy * w + cx
 			if not grid.is_terrain_blocked(ci) and grid.blocks[ci] == 0:
 				np = cand
@@ -401,8 +408,10 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 				if alt.length_squared() < 0.0001:
 					continue
 				var cand: Vector2 = p + alt.normalized() * step_len
+				cand.x = clampf(cand.x, 0.05, w - 0.05)
+				cand.y = clampf(cand.y, 0.05, h - 0.05)
 				var cx := clampi(int(cand.x), 0, w - 1)
-				var cy := clampi(int(cand.y), 0, grid.height - 1)
+				var cy := clampi(int(cand.y), 0, h - 1)
 				var ci := cy * w + cx
 				if not grid.is_terrain_blocked(ci) and grid.blocks[ci] == 1:
 					if cooldown[i] <= 0.0:
@@ -428,7 +437,7 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 
 ## Aplica daño y ralentización de trampa si cruzó a un tile con trampa. Devuelve true si el zombie murió.
 func _trap_hit(i: int, _k: int, old_idx: int, np: Vector2, w: int, grid: Grid) -> bool:
-	var ni := int(np.y) * w + int(np.x)
+	var ni := clampi(int(np.y), 0, grid.height - 1) * w + clampi(int(np.x), 0, w - 1)
 	if ni == old_idx:
 		return false
 	var trap := grid.trap_damage(ni)
@@ -465,20 +474,22 @@ func _separate(grid: Grid) -> void:
 		_disp.resize(count * 2)
 	for i in count:
 		var p := pos[i]
-		_cstart[int(p.y) * w + int(p.x) + 1] += 1
+		var cx := clampi(int(p.x), 0, w - 1)
+		var cy := clampi(int(p.y), 0, h - 1)
+		_cstart[cy * w + cx + 1] += 1
 	for c in cells:
 		_cstart[c + 1] += _cstart[c]
 	for c in cells + 1:
 		_cursor[c] = _cstart[c]
 	for i in count:
 		var p := pos[i]
-		var c := int(p.y) * w + int(p.x)
+		var c := clampi(int(p.y), 0, h - 1) * w + clampi(int(p.x), 0, w - 1)
 		_sorted[_cursor[c]] = i
 		_cursor[c] += 1
 	for i in count:
 		var p := pos[i]
-		var cx := int(p.x)
-		var cy := int(p.y)
+		var cx := clampi(int(p.x), 0, w - 1)
+		var cy := clampi(int(p.y), 0, h - 1)
 		var push := Vector2.ZERO
 		for ny in range(maxi(cy - 1, 0), mini(cy + 2, h)):
 			for nx in range(maxi(cx - 1, 0), mini(cx + 2, w)):
@@ -503,8 +514,8 @@ func _separate(grid: Grid) -> void:
 		var np := pos[i] + _disp[i]
 		np.x = clampf(np.x, 0.05, w - 0.05)
 		np.y = clampf(np.y, 0.05, h - 0.05)
-		var ni := int(np.y) * w + int(np.x)
-		var oi := int(pos[i].y) * w + int(pos[i].x)
+		var ni := clampi(int(np.y), 0, h - 1) * w + clampi(int(np.x), 0, w - 1)
+		var oi := clampi(int(pos[i].y), 0, h - 1) * w + clampi(int(pos[i].x), 0, w - 1)
 		# No empujar a nadie adentro de una pieza que bloquea ni de terreno bloqueado.
 		if (blocks[ni] == 0 and not grid.is_terrain_blocked(ni)) or blocks[oi] == 1:
 			pos[i] = np

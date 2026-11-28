@@ -13,6 +13,7 @@ var restock_in := -1.0                 # segundos para reponerse (-1 = no se rep
 var reanimate_in := -1.0               # segundos para reanimarse si es cuerpo (-1 = desactivado)
 var is_body := false
 var body_name := ""
+var no_restock := false                # true para botines únicos (campamentos desmantelados)
 
 func is_empty() -> bool:
 	return resources.is_empty() and ammo.is_empty() and items.is_empty()

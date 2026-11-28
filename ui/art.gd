@@ -1046,7 +1046,7 @@ static func _apply_ghost_mat(node: Node, gmat: StandardMaterial3D) -> void:
 	for ch in node.get_children():
 		if ch is MeshInstance3D:
 			ch.material_override = gmat
-		elif ch is Label3D:
+		elif ch is Label3D or ch is Light3D or ch is CPUParticles3D:
 			ch.visible = false
 		_apply_ghost_mat(ch, gmat)
 

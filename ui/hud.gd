@@ -100,6 +100,11 @@ func setup(w: World, v: WorldView) -> void:
 	_sync_hotbar()
 	_sync_shortcut_labels()
 
+func _release_focus() -> void:
+	var vp := get_viewport()
+	if vp != null:
+		vp.gui_release_focus()
+
 func _close_toggle_panels(except: Control = null) -> void:
 	for p in [_build_panel, _equip_panel, _help_panel, _tact_panel]:
 		if p != null and p != except:
@@ -109,12 +114,15 @@ func close_gameplay_modals() -> void:
 	_close_toggle_panels()
 	if _comm_panel != null:
 		_comm_panel.visible = false
+	_release_focus()
 
 func _toggle_build_panel() -> void:
 	var want := not _build_panel.visible
 	if want:
 		_close_toggle_panels(_build_panel)
 		_refresh_build_catalog()
+	else:
+		_release_focus()
 	_build_panel.visible = want
 
 func _toggle_equip_panel() -> void:
@@ -122,6 +130,8 @@ func _toggle_equip_panel() -> void:
 	if want:
 		_close_toggle_panels(_equip_panel)
 		_equip_sig = ""
+	else:
+		_release_focus()
 	_equip_panel.visible = want
 
 func _toggle_help_panel() -> void:
@@ -129,6 +139,8 @@ func _toggle_help_panel() -> void:
 	if want:
 		_close_toggle_panels(_help_panel)
 		_help_lbl.text = _build_help_text()
+	else:
+		_release_focus()
 	_help_panel.visible = want
 
 func has_hard_modal() -> bool:
@@ -141,26 +153,33 @@ func has_blocking_modal() -> bool:
 func close_top_modal() -> bool:
 	if _options_panel.visible:
 		_options_panel.visible = false
+		_release_focus()
 		return true
 	if _slots_panel.visible:
 		_slots_panel.visible = false
+		_release_focus()
 		return true
 	if paused_menu:
 		return false
 	if _tact_panel.visible:
 		_tact_panel.visible = false
+		_release_focus()
 		return true
 	if _comm_panel.visible:
 		_comm_panel.visible = false
+		_release_focus()
 		return true
 	if _build_panel.visible:
 		_build_panel.visible = false
+		_release_focus()
 		return true
 	if _equip_panel.visible:
 		_equip_panel.visible = false
+		_release_focus()
 		return true
 	if _help_panel.visible:
 		_help_panel.visible = false
+		_release_focus()
 		return true
 	return false
 
@@ -171,6 +190,8 @@ func _toggle_tactical_map() -> void:
 		if world.fog_version != _mini_version:
 			_update_mini_texture()
 		_tact_canvas.queue_redraw()
+	else:
+		_release_focus()
 	_tact_panel.visible = want
 
 # ------------------------------------------------------------ construcción de nodos
@@ -262,6 +283,7 @@ func _build() -> void:
 	hb.add_child(ctrl_row)
 	_pause_btn = Button.new()
 	_pause_btn.text = "||"
+	_pause_btn.focus_mode = Control.FOCUS_NONE
 	_pause_btn.custom_minimum_size = Vector2(24, 22)
 	_pause_btn.add_theme_font_size_override("font_size", 11)
 	_pause_btn.add_theme_stylebox_override("normal", compact_n)
@@ -272,6 +294,7 @@ func _build() -> void:
 		var sv: float = float(spd_val)
 		var sb := Button.new()
 		sb.text = "x0.5" if sv < 1.0 else "x%d" % int(round(sv))
+		sb.focus_mode = Control.FOCUS_NONE
 		sb.custom_minimum_size = Vector2(28, 22)
 		sb.add_theme_font_size_override("font_size", 10)
 		sb.add_theme_stylebox_override("normal", compact_n)
@@ -281,6 +304,7 @@ func _build() -> void:
 		_speed_btns[sv] = sb
 	var menu_b := Button.new()
 	menu_b.text = "Menú"
+	menu_b.focus_mode = Control.FOCUS_NONE
 	menu_b.custom_minimum_size = Vector2(44, 22)
 	menu_b.add_theme_font_size_override("font_size", 10)
 	menu_b.add_theme_stylebox_override("normal", compact_n)
@@ -324,6 +348,7 @@ func _build() -> void:
 	bar.add_child(bb)
 	_cat_btn = Button.new()
 	_cat_btn.toggle_mode = true
+	_cat_btn.focus_mode = Control.FOCUS_NONE
 	_cat_btn.custom_minimum_size = Vector2(46, 36)
 	_cat_btn.add_theme_font_size_override("font_size", 9)
 	_cat_btn.add_theme_stylebox_override("normal", hb_n)
@@ -334,6 +359,7 @@ func _build() -> void:
 	for slot in 9:
 		var b := Button.new()
 		b.toggle_mode = true
+		b.focus_mode = Control.FOCUS_NONE
 		b.custom_minimum_size = Vector2(46, 36)
 		b.add_theme_font_size_override("font_size", 9)
 		b.add_theme_stylebox_override("normal", hb_n)
@@ -344,6 +370,7 @@ func _build() -> void:
 		_hotbar_buttons.append(b)
 	_upgrade_btn = Button.new()
 	_upgrade_btn.toggle_mode = true
+	_upgrade_btn.focus_mode = Control.FOCUS_NONE
 	_upgrade_btn.custom_minimum_size = Vector2(48, 36)
 	_upgrade_btn.add_theme_font_size_override("font_size", 9)
 	_upgrade_btn.add_theme_stylebox_override("normal", hb_n)
@@ -353,6 +380,7 @@ func _build() -> void:
 	bb.add_child(_upgrade_btn)
 	_demolish_btn = Button.new()
 	_demolish_btn.toggle_mode = true
+	_demolish_btn.focus_mode = Control.FOCUS_NONE
 	_demolish_btn.custom_minimum_size = Vector2(48, 36)
 	_demolish_btn.add_theme_font_size_override("font_size", 9)
 	_demolish_btn.add_theme_stylebox_override("normal", hb_n)
@@ -361,6 +389,7 @@ func _build() -> void:
 	_demolish_btn.pressed.connect(func(): view.set_demolish(not view.demolish))
 	bb.add_child(_demolish_btn)
 	_rep_btn = Button.new()
+	_rep_btn.focus_mode = Control.FOCUS_NONE
 	_rep_btn.custom_minimum_size = Vector2(48, 36)
 	_rep_btn.add_theme_font_size_override("font_size", 9)
 	_rep_btn.add_theme_stylebox_override("normal", hb_n)
@@ -368,6 +397,7 @@ func _build() -> void:
 	_rep_btn.pressed.connect(func(): view.repair_damaged_selected())
 	bb.add_child(_rep_btn)
 	_hold_btn = Button.new()
+	_hold_btn.focus_mode = Control.FOCUS_NONE
 	_hold_btn.custom_minimum_size = Vector2(46, 36)
 	_hold_btn.add_theme_font_size_override("font_size", 9)
 	_hold_btn.add_theme_stylebox_override("normal", hb_n)
@@ -375,6 +405,7 @@ func _build() -> void:
 	_hold_btn.pressed.connect(func(): view.hold_selected())
 	bb.add_child(_hold_btn)
 	_base_btn = Button.new()
+	_base_btn.focus_mode = Control.FOCUS_NONE
 	_base_btn.custom_minimum_size = Vector2(40, 36)
 	_base_btn.add_theme_font_size_override("font_size", 9)
 	_base_btn.add_theme_stylebox_override("normal", hb_n)
@@ -383,6 +414,7 @@ func _build() -> void:
 	bb.add_child(_base_btn)
 	_equip_btn = Button.new()
 	_equip_btn.toggle_mode = true
+	_equip_btn.focus_mode = Control.FOCUS_NONE
 	_equip_btn.custom_minimum_size = Vector2(44, 36)
 	_equip_btn.add_theme_font_size_override("font_size", 9)
 	_equip_btn.add_theme_stylebox_override("normal", hb_n)
@@ -392,6 +424,7 @@ func _build() -> void:
 	bb.add_child(_equip_btn)
 	_map_btn = Button.new()
 	_map_btn.toggle_mode = true
+	_map_btn.focus_mode = Control.FOCUS_NONE
 	_map_btn.custom_minimum_size = Vector2(42, 36)
 	_map_btn.add_theme_font_size_override("font_size", 9)
 	_map_btn.add_theme_stylebox_override("normal", hb_n)
@@ -401,6 +434,7 @@ func _build() -> void:
 	bb.add_child(_map_btn)
 	_help_btn = Button.new()
 	_help_btn.toggle_mode = true
+	_help_btn.focus_mode = Control.FOCUS_NONE
 	_help_btn.custom_minimum_size = Vector2(44, 36)
 	_help_btn.add_theme_font_size_override("font_size", 9)
 	_help_btn.add_theme_stylebox_override("normal", hb_n)
@@ -509,7 +543,9 @@ func _build() -> void:
 	bhdr.add_child(btitle)
 	var bclose := Button.new()
 	bclose.text = "Cerrar"
-	bclose.pressed.connect(func(): _build_panel.visible = false)
+	bclose.pressed.connect(func():
+		_build_panel.visible = false
+		_release_focus())
 	bhdr.add_child(bclose)
 	var btabs := HBoxContainer.new()
 	btabs.add_theme_constant_override("separation", 6)
@@ -551,7 +587,7 @@ func _build() -> void:
 	var thdr := HBoxContainer.new()
 	tvb.add_child(thdr)
 	var ttitle := Label.new()
-	ttitle.text = "MAPA TÁCTICO (clic para mover cámara)"
+	ttitle.text = "MAPA TÁCTICO (clic izq.: mover cámara)"
 	ttitle.add_theme_font_size_override("font_size", 15)
 	ttitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	thdr.add_child(ttitle)
@@ -560,7 +596,9 @@ func _build() -> void:
 	thdr.add_child(_tact_tip)
 	var tclose := Button.new()
 	tclose.text = "Cerrar"
-	tclose.pressed.connect(func(): _tact_panel.visible = false)
+	tclose.pressed.connect(func():
+		_tact_panel.visible = false
+		_release_focus())
 	thdr.add_child(tclose)
 	_tact_canvas = Control.new()
 	_tact_canvas.custom_minimum_size = Vector2(TACT_SIZE, TACT_SIZE)
@@ -634,7 +672,9 @@ func _build() -> void:
 	help_hdr.add_child(help_t)
 	var help_cls := Button.new()
 	help_cls.text = "Cerrar"
-	help_cls.pressed.connect(func(): _help_panel.visible = false)
+	help_cls.pressed.connect(func():
+		_help_panel.visible = false
+		_release_focus())
 	help_hdr.add_child(help_cls)
 	var hl := Label.new()
 	hl.text = _build_help_text()
@@ -1070,12 +1110,14 @@ func _add_portrait(i: int) -> void:
 	hdr.add_child(name_l)
 	var follow_b := Button.new()
 	follow_b.text = "Seguir"
+	follow_b.focus_mode = Control.FOCUS_NONE
 	follow_b.custom_minimum_size = Vector2(58, 20)
 	follow_b.add_theme_font_size_override("font_size", 10)
 	follow_b.pressed.connect(func(): view.toggle_follower(i))
 	hdr.add_child(follow_b)
 	var combat_b := Button.new()
 	combat_b.text = "Dist."
+	combat_b.focus_mode = Control.FOCUS_NONE
 	combat_b.custom_minimum_size = Vector2(40, 20)
 	combat_b.add_theme_font_size_override("font_size", 10)
 	combat_b.pressed.connect(func():
@@ -1083,6 +1125,7 @@ func _add_portrait(i: int) -> void:
 	hdr.add_child(combat_b)
 	var heal_b := Button.new()
 	heal_b.text = "+ Med"
+	heal_b.focus_mode = Control.FOCUS_NONE
 	heal_b.custom_minimum_size = Vector2(44, 20)
 	heal_b.add_theme_font_size_override("font_size", 10)
 	heal_b.tooltip_text = "Curar con medicina (+50 HP)"
@@ -1277,7 +1320,8 @@ func _refresh_build_catalog() -> void:
 		pick.custom_minimum_size = Vector2(64, 32)
 		pick.pressed.connect(func():
 			view.pick_catalog_piece(pid)
-			_build_panel.visible = false)
+			_build_panel.visible = false
+			_release_focus())
 		right_col.add_child(pick)
 		var lbl_s := Label.new()
 		lbl_s.text = " Slot:"
@@ -1392,7 +1436,9 @@ func _update_equipment() -> void:
 	hdr.add_child(t)
 	var cls := Button.new()
 	cls.text = "Cerrar"
-	cls.pressed.connect(func(): _equip_panel.visible = false)
+	cls.pressed.connect(func():
+		_equip_panel.visible = false
+		_release_focus())
 	hdr.add_child(cls)
 
 	var al := Label.new()
@@ -1514,6 +1560,10 @@ func _update_equipment() -> void:
 		b.disabled = target_c == null
 		b.pressed.connect(func():
 			var tc: Character = view.active_controlled()
+			if tc == null:
+				var sel_now := view.selected_chars()
+				if not sel_now.is_empty():
+					tc = sel_now[0]
 			if tc != null:
 				var err := world.cmd_equip(tc.id, item_id)
 				if err != "":
@@ -1577,7 +1627,9 @@ func _refresh_community() -> void:
 	hdr.add_child(tl)
 	var cls := Button.new()
 	cls.text = "Cerrar"
-	cls.pressed.connect(func(): _comm_panel.visible = false)
+	cls.pressed.connect(func():
+		_comm_panel.visible = false
+		_release_focus())
 	hdr.add_child(cls)
 
 	var in_range := _comm_in_range(comm)
@@ -1868,12 +1920,20 @@ func _mini_hover_label(tile_p: Vector2) -> String:
 
 func _on_mini_input(e: InputEvent) -> void:
 	var mp := (e.position as Vector2).clamp(Vector2.ZERO, Vector2(MINI, MINI))
+	var tile_p := mp / MINI * world.grid.width
 	if e is InputEventMouseMotion:
-		_mini_tip.text = _mini_hover_label(mp / MINI * world.grid.width)
+		_mini_tip.text = _mini_hover_label(tile_p)
 	var down: bool = (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) \
 		or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
 	if down:
-		view.center_on(mp / MINI * world.grid.width)
+		view.center_on(tile_p)
+	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
+		if view.build_piece != "" or view.demolish or view.upgrade_mode:
+			view.build_piece = ""
+			view.demolish = false
+			view.upgrade_mode = false
+		else:
+			view.order_move_at(tile_p, e.shift_pressed, e.ctrl_pressed)
 
 func _on_tactical_input(e: InputEvent) -> void:
 	var mp := (e.position as Vector2).clamp(Vector2.ZERO, Vector2(TACT_SIZE, TACT_SIZE))

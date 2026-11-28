@@ -71,6 +71,8 @@ func _init() -> void:
 	test_fatigue_and_encumbrance()
 	test_bugfixes_ai_los_blueprints_and_map()
 	test_7d2d_construction_and_resources()
+	test_bugfixes_saves_operators_repair_and_bounds()
+	test_bugfixes_towers_walls_fog_save_config_ff()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1165,14 +1167,21 @@ func test_bugfixes_ai_los_blueprints_and_map() -> void:
 	var bp_ticks := _run(w, 600, func(): return not w.grid.blueprints.has(bp_idx))
 	check(bp_ticks < 600, "zombies destruyen obras en construcción al pasar por encima")
 
-	# 3. Zombies atacan a NPCs de comunidades
+	# 3. Zombies no atacan a NPCs ocultos en niebla; solo cuando son visibles para el jugador
 	var wn := _bare_world()
 	wn.communities.append({"idx": 0, "id": "test_ally", "nombre": "Aliados", "faction": "aliada", "pos": Vector2(60.5, 60.5),
 		"radio": 6.0, "hp": 300.0, "max_hp": 300.0, "alive": true, "rel": 80, "ofertas": [], "botin": {}, "recruited": false, "raid_t": 999.0})
 	var npc_id := wn._spawn_npc(0, Vector2(60.5, 60.5), Vector2(60.5, 60.5), "aliada", false)
+	var comm_hits := [0]
+	wn.community_updated.connect(func(_cidx): comm_hits[0] += 1)
 	wn.swarm.add("caminante", Vector2(61.0, 60.5), ZombieSwarm.Mode.MAP, Vector2(61.0, 60.5), 0.0)
+	for _t in 30:
+		wn.tick()
+	check(is_equal_approx(wn.npcs[0]["hp"], wn.npcs[0]["max_hp"]), "zombies no atacan a NPCs ocultos fuera de visión")
+	wn.chars[0].pos = Vector2(56.5, 60.5)
+	wn._update_fog()
 	_run(wn, 60, func(): return wn.npcs[0]["hp"] < wn.npcs[0]["max_hp"])
-	check(wn.npcs[0]["id"] == npc_id and wn.npcs[0]["hp"] < wn.npcs[0]["max_hp"], "zombies atacan y dañan a NPCs de comunidad")
+	check(wn.npcs[0]["id"] == npc_id and wn.npcs[0]["hp"] < wn.npcs[0]["max_hp"] and comm_hits[0] > 0, "al entrar en visión zombies dañan al NPC y emiten community_updated")
 
 	# 4. TERRAIN_WALL bloquea torretas y disparo automático de personajes, y _do_attack rodea paredes
 	var wl := _bare_world()
@@ -1325,6 +1334,222 @@ func test_7d2d_construction_and_resources() -> void:
 	var wm_save := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(wm))))
 	check(wm_save.resource_nodes.size() == wm.resource_nodes.size() and int(wm_save.resource_nodes[target_nid]["amount"]) == int(wm.resource_nodes[target_nid]["amount"]), "WorldSave persiste nodos de recursos y su cantidad")
 
+func test_bugfixes_saves_operators_repair_and_bounds() -> void:
+	print("regresión: WorldSave UIDs zombies, operadores, reparación sin material, no_restock y bordes")
 
+	# 1. WorldSave preserva UIDs de zombies tras swap-remove y actualiza _next_uid
+	var ws := _bare_world()
+	var u1 := ws.swarm.add("caminante", Vector2(40.5, 40.5))
+	var u2 := ws.swarm.add("caminante", Vector2(41.5, 40.5))
+	var u3 := ws.swarm.add("caminante", Vector2(42.5, 40.5))
+	ws.swarm.damage_uid(u1, 9999.0)
+	var ws2 := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(ws))))
+	check(ws2.swarm.count == 2 and ws2.swarm.index_of(u1) == -1, "WorldSave elimina zombie muerto sin reindexar UIDs")
+	var i2 := ws2.swarm.index_of(u2)
+	var i3 := ws2.swarm.index_of(u3)
+	check(i2 >= 0 and i3 >= 0 and i2 != i3 and ws2.swarm._next_uid > maxi(u2, u3), "WorldSave preserva UIDs desordenados y _next_uid")
 
+	# 2. Operadores: persistencia en slot > 0, anti-duplicado, salida por cola y cmd_demolish
+	var wo := _bare_world()
+	var tc := Vector2i(wo.grid.central.x + 3, wo.grid.central.y)
+	var ti := wo.grid.idx(tc.x, tc.y)
+	wo.grid.place(tc, "torre_vigia")
+	wo.chars[1].pos = Vector2(tc) + Vector2(1.0, 0.5)
+	wo.chars[0].pos = Vector2(tc) + Vector2(2.0, 0.5)
+	check(wo.cmd_operate(1, tc) == "", "asigna operador en slot 1")
+	_run(wo, 60, func(): return wo.grid.operators.get(ti, -1) == 1)
+	check(wo.grid.operators.get(ti, -1) == 1, "operador slot 1 ocupa la torre")
+	var wo_save := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(wo))))
+	check(wo_save.grid.operators.get(ti, -1) == 1, "WorldSave conserva operador en slot >= 1")
+	check(wo.cmd_operate(0, tc) == "ocupado", "impide asignar segundo operador a torre ocupada")
+	var tc2 := Vector2i(tc.x, tc.y + 2)
+	var ti2 := wo.grid.idx(tc2.x, tc2.y)
+	wo.grid.place(tc2, "torre_vigia")
+	wo.chars[0].pos = Vector2(tc2) + Vector2(1.2, 0.5)
+	var c2 := Character.new()
+	c2.id = 2
+	c2.char_name = "Extra"
+	c2.pos = Vector2(tc2) + Vector2(1.4, 0.5)
+	wo.chars.append(c2)
+	wo._deposit_t[2] = World.DEPOSIT_EVERY
+	check(wo.cmd_operate(0, tc2) == "" and wo.cmd_operate(2, tc2) == "", "encola dos aspirantes antes de llegar a torre libre")
+	_run(wo, 60, func(): return wo.grid.operators.has(ti2) and wo.chars[2].is_idle())
+	check(wo.grid.operators.get(ti2, -1) == 0 and wo.chars[2].is_idle(), "solo el primer aspirante ocupa la torre; el segundo aborta sin sobreescribir")
+	wo.cmd_move([1], Vector2(tc.x + 3, tc.y), true)
+	wo.tick()
+	check(not wo.grid.operators.has(ti) and not wo.nav.is_point_solid(wo.cell_of(wo.chars[1].pos)), "cola de movimiento libera torre y saca al operador del tile sólido")
+	wo.chars[0].pos = Vector2(tc) + Vector2(1.0, 0.5)
+	check(wo.cmd_operate(0, tc) == "", "reocupa torre para probar demolición")
+	_run(wo, 60, func(): return wo.grid.operators.get(ti, -1) == 0)
+	check(wo.cmd_demolish(tc), "demuele torre con operador activo")
+	check(not wo.grid.operators.has(ti) and wo.chars[0].is_idle() and wo.cell_of(wo.chars[0].pos) != tc, "cmd_demolish libera al operador inmediatamente")
 
+	# 3. Reparación sin material no regala HP parcial
+	var wr := _bare_world()
+	var rc := Vector2i(wr.grid.central.x + 2, wr.grid.central.y)
+	var ri := wr.grid.idx(rc.x, rc.y)
+	wr.grid.place(rc, "muro_metal")
+	wr.grid.damage(ri, 250.0)
+	var hp_damaged := wr.grid.hp[ri]
+	wr.reserve["metal"] = 0
+	wr.chars[0].pos = Vector2(rc) + Vector2(1.0, 0.5)
+	wr.chars[0].repair_acc = 0.0
+	wr.cmd_repair([0], rc)
+	_run(wr, 90, func(): return wr.chars[0].is_idle())
+	check(is_equal_approx(wr.grid.hp[ri], hp_damaged), "reparar con reserva 0 no suma vida gratuita")
+
+	# 4. Botín de campamento hostil marcado no_restock y borrado al vaciarlo
+	var wc := World.new(_data, 97)
+	var hostile_idx := -1
+	for cm in wc.communities:
+		if cm["faction"] == "hostil":
+			hostile_idx = cm["idx"]
+			break
+	for npc in wc.npcs.duplicate():
+		if npc["cid"] == hostile_idx and npc["alive"]:
+			wc._damage_npc(npc["id"], 9999.0, 0)
+	var camp_cont: LootContainer = null
+	for cont in wc.containers.values():
+		if cont.lugar == "deposito_militar" and cont.no_restock:
+			camp_cont = cont
+			break
+	check(camp_cont != null, "campamento hostil derrotado genera contenedor con no_restock = true")
+	if camp_cont != null:
+		var wc_save := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(wc))))
+		check(wc_save.containers.has(camp_cont.id) and wc_save.containers[camp_cont.id].no_restock, "WorldSave persiste no_restock en contenedores")
+		camp_cont.resources = {"metal": 1}
+		camp_cont.ammo = {}
+		wc.chars[0].loot.clear()
+		wc.chars[0].pos = camp_cont.pos
+		wc.cmd_loot([0], camp_cont.id)
+		_run(wc, 120, func(): return not wc.containers.has(camp_cont.id))
+		check(not wc.containers.has(camp_cont.id), "contenedor no_restock se elimina al vaciarse en lugar de reponerse")
+
+	# 5. Clamping de bordes para zombies y consultas de niebla fuera de rango
+	var wb := _bare_world()
+	wb.swarm.add("caminante", Vector2(0.02, 0.02))
+	wb.swarm.add("caminante", Vector2(0.03, 0.03))
+	wb.swarm.add("caminante", Vector2(float(wb.grid.width) - 0.02, float(wb.grid.height) - 0.02))
+	for _t in 15:
+		wb.tick()
+	var in_bounds_all := true
+	for zi in wb.swarm.count:
+		var zp := wb.swarm.pos[zi]
+		if zp.x < 0.0 or zp.x >= float(wb.grid.width) or zp.y < 0.0 or zp.y >= float(wb.grid.height):
+			in_bounds_all = false
+	check(in_bounds_all, "zombies cerca de los bordes del mapa permanecen dentro de límites")
+	check(not wb.cell_visible(Vector2i(-1, -1)) and not wb.cell_explored(Vector2i(wb.grid.width, wb.grid.height)), "consultas de niebla fuera de rango devuelven false sin error")
+
+func test_bugfixes_towers_walls_fog_save_config_ff() -> void:
+	print("regresión: torres vs saqueadores, muros vs balas, fuego amigo, niebla NPC, guardado y config")
+
+	# 1. Torres y torretas disparan a saqueadores hostiles, pero no atraviesan muros del jugador
+	var wt := _bare_world()
+	var c := wt.grid.central
+	wt.communities.append({"idx": 0, "id": "raiders", "nombre": "Saqueadores", "faction": "hostil", "pos": Vector2(c.x + 12, c.y),
+		"radio": 6.0, "hp": 500.0, "max_hp": 500.0, "alive": true, "rel": -100, "ofertas": [], "botin": {}, "recruited": false, "raid_t": 999.0})
+	var tc := Vector2i(c.x + 2, c.y)
+	wt.grid.place(tc, "torreta")
+	var r_id := wt._spawn_npc(0, Vector2(c.x + 6.5, c.y + 0.5), Vector2(c.x + 12, c.y), "hostil", true)
+	var r_hp0 := float(wt.npcs[0]["hp"])
+	_run(wt, 60, func(): return float(wt.npcs[0]["hp"]) < r_hp0)
+	check(float(wt.npcs[0]["hp"]) < r_hp0, "torreta dispara y daña a saqueador hostil")
+
+	# Muro entre torre vigía ocupada y objetivo bloquea la línea de tiro; barricada baja permite disparar
+	var wt2 := _bare_world()
+	var c2 := wt2.grid.central
+	var vtc := Vector2i(c2.x + 2, c2.y)
+	wt2.grid.place(vtc, "torre_vigia")
+	wt2.chars[0].pos = Vector2(vtc) + Vector2(0.5, 0.5)
+	wt2.cmd_operate(0, vtc)
+	wt2.tick()
+	wt2.grid.place(Vector2i(c2.x + 4, c2.y), "muro_madera")
+	var z_behind := wt2.swarm.add("caminante", Vector2(c2.x + 6.5, c2.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(c2.x + 6.5, c2.y + 0.5), 0.0)
+	var zb_hp0 := wt2.swarm.hp[wt2.swarm.index_of(z_behind)]
+	for _t in 35:
+		wt2.tick()
+	check(is_equal_approx(wt2.swarm.hp[wt2.swarm.index_of(z_behind)], zb_hp0), "torre vigía no dispara atravesando muro_madera")
+	wt2.grid.remove(Vector2i(c2.x + 4, c2.y))
+	wt2.grid.place(Vector2i(c2.x + 4, c2.y), "barricada")
+	_run(wt2, 60, func(): return wt2.swarm.index_of(z_behind) < 0 or wt2.swarm.hp[wt2.swarm.index_of(z_behind)] < zb_hp0)
+	check(wt2.swarm.index_of(z_behind) < 0 or wt2.swarm.hp[wt2.swarm.index_of(z_behind)] < zb_hp0, "torre vigía sí dispara sobre barricada baja")
+
+	# 2. Balas manuales y escopeta no atraviesan muro_madera ni puerta_madera
+	var wm := _bare_world()
+	var mch := wm.chars[0]
+	mch.pos = Vector2(50.5, 50.5)
+	mch.weapon = "escopeta"
+	mch.ammo = {"cartuchos": 10}
+	wm.set_manual_control(0, Vector2.ZERO)
+	wm.grid.add_base(Vector2i(50, 50), 10.0)
+	wm.grid.place(Vector2i(52, 50), "muro_madera")
+	var zm1 := wm.swarm.add("caminante", Vector2(54.5, 50.5), ZombieSwarm.Mode.MAP, Vector2(54.5, 50.5), 0.0)
+	var zm_hp0 := wm.swarm.hp[wm.swarm.index_of(zm1)]
+	wm.cmd_manual_fire(0, Vector2(54.5, 50.5))
+	check(is_equal_approx(wm.swarm.hp[wm.swarm.index_of(zm1)], zm_hp0), "escopeta manual no daña zombies detrás de muro_madera")
+	mch.weapon = "pistola"
+	mch.ammo = {"balas_pistola": 10}
+	mch.cooldown = 0.0
+	wm.cmd_manual_fire(0, Vector2(54.5, 50.5))
+	check(is_equal_approx(wm.swarm.hp[wm.swarm.index_of(zm1)], zm_hp0), "disparo único manual no atraviesa muro_madera")
+
+	# 3. Sin fuego amigo contra NPCs aliados (ni manual ni automático ni cmd_attack_npc)
+	var wf := _bare_world()
+	wf.communities.append({"idx": 0, "id": "allies", "nombre": "Refugio", "faction": "aliada", "pos": Vector2(52.5, 50.5),
+		"radio": 6.0, "hp": 300.0, "max_hp": 300.0, "alive": true, "rel": 80, "ofertas": [], "botin": {}, "recruited": false, "raid_t": 999.0})
+	var ally_id := wf._spawn_npc(0, Vector2(52.5, 50.5), Vector2(52.5, 50.5), "aliada", false)
+	var ach := wf.chars[0]
+	ach.pos = Vector2(50.5, 50.5)
+	ach.weapon = "pistola"
+	ach.ammo = {"balas_pistola": 10}
+	wf.set_manual_control(0, Vector2.ZERO)
+	var ally_hp0 := float(wf.npcs[0]["hp"])
+	wf.cmd_manual_fire(0, Vector2(52.5, 50.5))
+	ach.weapon = "escopeta"
+	ach.ammo = {"cartuchos": 4}
+	ach.cooldown = 0.0
+	wf.cmd_manual_fire(0, Vector2(52.5, 50.5))
+	ach.weapon = ""
+	ach.pos = Vector2(51.7, 50.5)
+	ach.cooldown = 0.0
+	wf.cmd_manual_fire(0, Vector2(52.5, 50.5))
+	wf.cmd_attack_npc([0], ally_id)
+	check(is_equal_approx(float(wf.npcs[0]["hp"]), ally_hp0) and wf.communities[0]["faction"] == "aliada" and ach.is_idle(), "sin fuego amigo sobre NPCs aliados ni ruptura de alianza")
+
+	# 4. Guardado: retroceso reactivo guarda dest y WorldSave normaliza IDs enteros tras JSON
+	var ws := _bare_world()
+	var sc0 := ws.chars[0]
+	sc0.pos = Vector2(40.5, 100.5)
+	sc0.hp = sc0.max_hp * 0.3
+	ws.swarm.add("caminante", sc0.pos + Vector2(1.0, 0.0), ZombieSwarm.Mode.MAP, sc0.pos + Vector2(1.0, 0.0), 0.0)
+	ws.tick()
+	check(sc0.order["type"] == "move" and sc0.order.has("dest"), "retroceso reactivo registra dest en la orden")
+	var sc1 := ws.chars[1]
+	var tc_save := Vector2i(ws.grid.central.x + 2, ws.grid.central.y)
+	ws.grid.place(tc_save, "torre_vigia")
+	sc1.pos = Vector2(tc_save) + Vector2(0.5, 0.5)
+	ws.cmd_operate(1, tc_save)
+	ws.tick()
+	var ws_loaded := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(ws))))
+	check(ws_loaded.chars[0].order.has("dest") and typeof(ws_loaded.chars[1].order.get("i", null)) == TYPE_INT, "WorldSave restaura dest de retroceso e índices enteros tras JSON")
+	var x_before_retreat := ws_loaded.chars[0].pos.x
+	for _t in 10:
+		ws_loaded.tick()
+	check(ws_loaded.chars[0].pos.x < x_before_retreat, "personaje en retroceso continúa alejándose al cargar partida")
+
+	# 5. Configuracion balance.json respetada: reposicion_botin_pausa_si_hay_personajes_cerca y personajes_iniciales
+	var cfg_off := _data.duplicate(true)
+	cfg_off["balance"]["exploracion"]["reposicion_botin_pausa_si_hay_personajes_cerca"] = false
+	cfg_off["balance"]["comunidad"]["personajes_iniciales"] = 1
+	var wcfg := World.new(cfg_off, 55, false, false)
+	check(wcfg.chars.size() == 1, "balance.comunidad.personajes_iniciales limita personajes iniciales")
+	var cont := LootContainer.new()
+	cont.id = 99
+	cont.pos = wcfg.chars[0].pos + Vector2(2.0, 0.0)
+	cont.lugar = "casa"
+	cont.restock_in = 0.05
+	wcfg.containers[99] = cont
+	for _t in 5:
+		wcfg.tick()
+	check(cont.restock_in < 0.0, "reposicion_botin_pausa_si_hay_personajes_cerca = false repone botín incluso con personaje cerca")
+	check(r_id > 0, "saqueador de prueba asignado correctamente")

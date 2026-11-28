@@ -192,8 +192,8 @@ func _on_cell_changed(i: int) -> void:
 func _on_piece_destroyed(cell: Vector2i, id: String) -> void:
 	var idx := grid.idx(cell.x, cell.y)
 	for c in chars:
-		if c.alive and c.order["type"] == "operate" and c.order.get("i", -1) == idx:
-			c.set_order({"type": "idle"})
+		if c.alive and c.order["type"] == "operate" and int(c.order.get("i", -1)) == idx:
+			_finish_order(c)
 	if id == "puesto":
 		grid.remove_base(cell)
 		for s in sites:
@@ -229,8 +229,12 @@ func site_cleared(site: Dictionary) -> bool:
 
 func _spawn_initial_chars() -> void:
 	var c0 := Vector2(grid.central) + Vector2(0.5, 0.5)
+	var init_list: Array = data["personajes"]["iniciales"]
+	var max_init := clampi(int(bal.get("comunidad", {}).get("personajes_iniciales", init_list.size())), 1, init_list.size())
 	var k := 0
-	for d in data["personajes"]["iniciales"]:
+	for d in init_list:
+		if k >= max_init:
+			break
 		var c := Character.new()
 		c.id = chars.size()
 		c.char_name = d["nombre"]
@@ -617,9 +621,13 @@ func alive_chars() -> Array[Character]:
 	return out
 
 func cell_visible(cell: Vector2i) -> bool:
+	if not grid.in_bounds(cell.x, cell.y):
+		return false
 	return visible[cell.y * grid.width + cell.x] == 1
 
 func cell_explored(cell: Vector2i) -> bool:
+	if not grid.in_bounds(cell.x, cell.y):
+		return false
 	return explored[cell.y * grid.width + cell.x] == 1
 
 func explored_percent() -> float:
@@ -812,6 +820,14 @@ func _assign(c: Character, order: Dictionary, queue: bool = false) -> void:
 		c.enqueue_order(order)
 
 func _finish_order(c: Character) -> void:
+	if c.order["type"] == "operate":
+		var prev_i := int(c.order.get("i", -1))
+		if grid.operators.get(prev_i, -1) == c.id or nav.is_point_solid(cell_of(c.pos)):
+			var free_c := _free_cell_near(cell_of(c.pos))
+			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
+		for k in grid.operators.keys():
+			if grid.operators[k] == c.id:
+				grid.operators.erase(k)
 	if c.order_queue.is_empty():
 		if c.follow_id >= 0 and c.follow_id != c.id and c.follow_id < chars.size() and chars[c.follow_id].alive:
 			c.set_order({"type": "follow", "leader": c.follow_id}, true)
@@ -829,7 +845,10 @@ func _finish_order(c: Character) -> void:
 func cmd_move(cids: Array, dest: Vector2, queue: bool = false) -> void:
 	var n := cids.size()
 	for k in n:
-		var c := chars[cids[k]]
+		var id := int(cids[k])
+		if id < 0 or id >= chars.size():
+			continue
+		var c := chars[id]
 		if not c.alive:
 			continue
 		var off := Vector2.ZERO
@@ -844,7 +863,10 @@ func cmd_move(cids: Array, dest: Vector2, queue: bool = false) -> void:
 func cmd_attack_move(cids: Array, dest: Vector2, queue: bool = false) -> void:
 	var n := cids.size()
 	for k in n:
-		var c := chars[cids[k]]
+		var id := int(cids[k])
+		if id < 0 or id >= chars.size():
+			continue
+		var c := chars[id]
 		if not c.alive:
 			continue
 		var off := Vector2.ZERO
@@ -857,17 +879,25 @@ func cmd_attack_move(cids: Array, dest: Vector2, queue: bool = false) -> void:
 			_plan(c, goal)
 
 func cmd_attack(cids: Array, zombie_uid: int, queue: bool = false) -> void:
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "attack", "uid": zombie_uid}, queue)
 
 func cmd_attack_npc(cids: Array, npc_id: int, queue: bool = false) -> void:
-	for id in cids:
-		if chars[id].alive:
+	for npc in npcs:
+		if int(npc["id"]) == npc_id and npc["faction"] == "aliada":
+			return
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "attack_npc", "nid": npc_id}, queue)
 
 func cmd_hold(cids: Array) -> void:
-	for id in cids:
+	for id_v in cids:
+		var id := int(id_v)
+		if id < 0 or id >= chars.size():
+			continue
 		var c := chars[id]
 		if not c.alive:
 			continue
@@ -899,8 +929,9 @@ func cmd_set_prefer_melee(cid: int, prefer_melee: bool) -> void:
 func cmd_loot(cids: Array, container_id: int, queue: bool = false) -> void:
 	if not containers.has(container_id):
 		return
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "loot", "cid": container_id}, queue)
 
 func cmd_recruit(cids: Array, recruit_id: int) -> String:
@@ -923,8 +954,9 @@ func cmd_gather(cids: Array, node_id: int, queue: bool = false) -> void:
 	var node: Dictionary = resource_nodes[node_id]
 	if int(node.get("amount", 0)) <= 0:
 		return
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "gather", "nid": node_id}, queue)
 
 ## Devuelve "" si salió bien o el motivo.
@@ -946,8 +978,9 @@ func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = fals
 		sfx.emit("build")
 		return ""
 	var builders: Array[Character] = []
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			builders.append(chars[id])
 	if builders.is_empty():
 		return "sin_personaje"
@@ -958,11 +991,14 @@ func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = fals
 	return ""
 
 func cmd_help_build(cids: Array, cell: Vector2i, queue: bool = false) -> void:
+	if not grid.in_bounds(cell.x, cell.y):
+		return
 	var i := grid.idx(cell.x, cell.y)
 	if not grid.blueprints.has(i):
 		return
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "build", "i": i}, queue)
 
 func cmd_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> String:
@@ -975,8 +1011,9 @@ func cmd_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> String:
 	if not can_afford(cost):
 		return "sin_materiales"
 	var builders: Array[Character] = []
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			builders.append(chars[id])
 	if builders.is_empty():
 		return "sin_personaje"
@@ -987,11 +1024,14 @@ func cmd_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> String:
 	return ""
 
 func cmd_help_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> void:
+	if not grid.in_bounds(cell.x, cell.y):
+		return
 	var i := grid.idx(cell.x, cell.y)
 	if not grid.upgrades.has(i):
 		return
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "upgrade", "i": i}, queue)
 
 func cmd_repair(cids: Array, cell: Vector2i, chain: bool = false, queue: bool = false) -> void:
@@ -1000,14 +1040,16 @@ func cmd_repair(cids: Array, cell: Vector2i, chain: bool = false, queue: bool = 
 	var i := grid.idx(cell.x, cell.y)
 	if grid.piece[i] == "":
 		return
-	for id in cids:
+	for id_v in cids:
+		var id := int(id_v)
 		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "repair", "i": i, "chain": chain}, queue)
 
 func cmd_repair_damaged(cids: Array) -> String:
 	var any_alive := false
-	for id in cids:
-		if chars[id].alive:
+	for id_v in cids:
+		var id := int(id_v)
+		if id >= 0 and id < chars.size() and chars[id].alive:
 			any_alive = true
 			break
 	if not any_alive:
@@ -1093,12 +1135,17 @@ func cmd_demolish(cell: Vector2i) -> bool:
 				refund[k] = refund.get(k, 0) + int(ucost[k])
 	if not grid.remove(cell):
 		return false
+	for c in chars:
+		if c.alive and c.order["type"] == "operate" and int(c.order.get("i", -1)) == i:
+			_finish_order(c)
 	for k in refund:
 		reserve[k] = reserve.get(k, 0) + refund[k]
 	sfx.emit("build")
 	return true
 
 func cmd_heal(cid: int) -> String:
+	if cid < 0 or cid >= chars.size():
+		return "sin_personaje"
 	var c := chars[cid]
 	if not c.alive:
 		return "muerto"
@@ -1113,8 +1160,10 @@ func cmd_heal(cid: int) -> String:
 	return ""
 
 func cmd_equip(cid: int, item_id: String) -> String:
+	if cid < 0 or cid >= chars.size():
+		return "no_disponible"
 	var c := chars[cid]
-	if not c.alive or not inventory.has(item_id):
+	if not c.alive or not inventory.has(item_id) or not items.has(item_id):
 		return "no_disponible"
 	var it: Dictionary = items[item_id]
 	var old := ""
@@ -1136,6 +1185,8 @@ func cmd_equip(cid: int, item_id: String) -> String:
 	return ""
 
 func cmd_unequip(cid: int, slot: String) -> String:
+	if cid < 0 or cid >= chars.size():
+		return "muerto"
 	var c := chars[cid]
 	if not c.alive:
 		return "muerto"
@@ -1156,6 +1207,8 @@ func cmd_unequip(cid: int, slot: String) -> String:
 	return ""
 
 func cmd_drop_loot(cid: int, res_key: String, amount: int = 1) -> bool:
+	if cid < 0 or cid >= chars.size():
+		return false
 	var c := chars[cid]
 	if not c.alive or amount <= 0:
 		return false
@@ -1325,13 +1378,14 @@ func tick() -> void:
 	var calive := PackedByteArray()
 	for c in chars:
 		cpos.append(c.pos)
-		var in_tower: bool = c.alive and c.order["type"] == "operate" and grid.operators.get(c.order.get("i", -1), -1) == c.id
+		var in_tower: bool = c.alive and c.order["type"] == "operate" and grid.operators.get(int(c.order.get("i", -1)), -1) == c.id
 		calive.append(1 if (c.alive and not in_tower) else 0)
 	var npos := PackedVector2Array()
 	var nalive := PackedByteArray()
 	for npc in npcs:
 		npos.append(npc["pos"])
-		nalive.append(1 if npc["alive"] else 0)
+		var npc_vis := bool(npc["alive"]) and cell_visible(cell_of(npc["pos"]))
+		nalive.append(1 if npc_vis else 0)
 	swarm.step(tick_dt, grid, field, central_pos(), cpos, calive, npos, nalive)
 	if not swarm.trap_log.is_empty():
 		for tp in swarm.trap_log:
@@ -1501,8 +1555,10 @@ func spawn_ring(type_id: String, n: int) -> void:
 	spawn_sector(type_id, n, 0.0, PI)
 
 func _hurt(c: Character, amount: float) -> void:
+	if not c.alive:
+		return
 	c.hp -= amount
-	if game_time - c.last_hit_t > 6.0 and c.alive:
+	if game_time - c.last_hit_t > 6.0:
 		alert.emit("%s está siendo atacado" % c.char_name, 1)
 	c.last_hit_t = game_time
 	if c.hp <= 0.0:
@@ -1568,9 +1624,12 @@ func _update_communities(dt: float) -> void:
 				if d2 < best_cd:
 					best_cd = d2
 					tgt_char = ch
-		var z_uid := _nearest_visible_zombie(np, float(npc["range"]) + 2.5)
-		if z_uid < 0:
-			z_uid = swarm.nearest_uid(np, float(npc["range"]) + 2.5)
+		var npc_vis := cell_visible(cell_of(np))
+		var z_uid := -1
+		if npc_vis:
+			z_uid = _nearest_visible_zombie(np, float(npc["range"]) + 2.5)
+			if z_uid < 0:
+				z_uid = swarm.nearest_uid(np, float(npc["range"]) + 2.5)
 		if tgt_char != null:
 			var d := np.distance_to(tgt_char.pos)
 			if d <= float(npc["range"]) and _has_los(np, tgt_char.pos, fac == "hostil"):
@@ -1609,7 +1668,7 @@ func _update_communities(dt: float) -> void:
 		elif npc["is_raider"]:
 			var cpos := central_pos()
 			if np.distance_to(cpos) <= float(npc["range"]):
-				if _has_los(np, cpos, true):
+				if _has_los(np, cpos, true, true):
 					if npc["cd"] <= 0.0:
 						npc["cd"] = 0.9
 						shot.emit(np, cpos, true)
@@ -1731,14 +1790,18 @@ func _damage_npc_by_zombie(npc: Dictionary, amount: float) -> void:
 		cont.ammo = {"balas_pistola": rng.randi_range(6, 12)}
 		cont.resources = {"metal": rng.randi_range(2, 5), "madera": rng.randi_range(2, 4), "comida": rng.randi_range(1, 3)}
 		containers[cont.id] = cont
-		sfx.emit("death")
+		if cell_visible(cell_of(npc["pos"])):
+			sfx.emit("death")
 		_check_community_defeated(comm)
 	_sync_comm_hp(comm)
+	community_updated.emit(comm["idx"])
 
 func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
 	for npc in npcs:
 		if npc["id"] == npc_id and npc["alive"]:
 			var comm: Dictionary = communities[npc["cid"]]
+			if comm["faction"] == "aliada":
+				return
 			if comm["faction"] == "neutral":
 				comm["faction"] = "hostil"
 				comm["rel"] = -100
@@ -1746,14 +1809,6 @@ func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
 					if n2["cid"] == comm["idx"]:
 						n2["faction"] = "hostil"
 				alert.emit("¡%s ahora es hostil por tu ataque!" % comm["nombre"], 2)
-				community_updated.emit(comm["idx"])
-			elif comm["faction"] == "aliada" and attacker_cid >= 0:
-				comm["faction"] = "hostil"
-				comm["rel"] = -100
-				for n2 in npcs:
-					if n2["cid"] == comm["idx"]:
-						n2["faction"] = "hostil"
-				alert.emit("¡Rompiste la alianza con %s!" % comm["nombre"], 2)
 				community_updated.emit(comm["idx"])
 			npc["hp"] -= amount
 			if npc["hp"] <= 0.0:
@@ -1769,7 +1824,8 @@ func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
 				cont.ammo = {"balas_pistola": rng.randi_range(6, 12)}
 				cont.resources = {"metal": rng.randi_range(2, 5), "madera": rng.randi_range(2, 4), "comida": rng.randi_range(1, 3)}
 				containers[cont.id] = cont
-				sfx.emit("death")
+				if cell_visible(cell_of(npc["pos"])) or attacker_cid >= 0:
+					sfx.emit("death")
 				_check_community_defeated(comm)
 			_sync_comm_hp(comm)
 			community_updated.emit(comm["idx"])
@@ -1796,6 +1852,7 @@ func _check_community_defeated(comm: Dictionary) -> void:
 			else:
 				cont.resources[k] = int(botin[k])
 		cont.items = ["rifle"]
+		cont.no_restock = true
 		containers[cont.id] = cont
 	alert.emit("¡Desmantelaste el campamento %s!" % comm["nombre"], 0)
 	community_updated.emit(comm["idx"])
@@ -2095,20 +2152,32 @@ func _do_follow(c: Character, dt: float) -> void:
 	else:
 		_approach(c, dt, move_goal, reach)
 
-func _has_los(a: Vector2, b: Vector2, block_pieces: bool = false) -> bool:
+func _tile_blocks_bullets(gi: int) -> bool:
+	if grid.terrain[gi] == Grid.TERRAIN_WALL:
+		return true
+	var id := grid.piece[gi]
+	if id == "":
+		return false
+	if id == Grid.CENTRAL_ID or id == "puesto":
+		return true
+	return id.begins_with("muro_") or id.begins_with("puerta_")
+
+func _has_los(a: Vector2, b: Vector2, block_pieces: bool = false, allow_end_cell: bool = false) -> bool:
 	var dist := a.distance_to(b)
 	if dist < 0.15:
 		return true
 	var ca := cell_of(a)
 	var cb := cell_of(b)
-	var steps := maxi(int(ceil(dist / 0.25)), 2)
+	var steps := maxi(int(ceil(dist / 0.14)), 2)
 	for s in range(1, steps):
 		var p := a.lerp(b, float(s) / float(steps))
 		var cc := cell_of(p)
 		if cc == ca:
 			continue
+		if allow_end_cell and cc == cb:
+			continue
 		var gi := grid.idx(cc.x, cc.y)
-		if grid.terrain[gi] == Grid.TERRAIN_WALL:
+		if _tile_blocks_bullets(gi):
 			return false
 		if block_pieces and cc != cb and gi != grid.central_idx and grid.blocks[gi] == 1:
 			return false
@@ -2120,7 +2189,7 @@ func _first_blocking_piece(a: Vector2, b: Vector2) -> int:
 		return -1
 	var ca := cell_of(a)
 	var cb := cell_of(b)
-	var steps := maxi(int(ceil(dist / 0.25)), 2)
+	var steps := maxi(int(ceil(dist / 0.14)), 2)
 	for s in range(1, steps):
 		var p := a.lerp(b, float(s) / float(steps))
 		var cc := cell_of(p)
@@ -2183,8 +2252,11 @@ func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
 				if away == Vector2.ZERO:
 					away = Vector2.RIGHT
 				c.retreat_t = 2.0
-				_assign(c, {"type": "move"})
-				_plan(c, c.pos + away * jp["retroceso_distancia"])
+				var retreat_dest := c.pos + away * float(jp["retroceso_distancia"])
+				retreat_dest.x = clampf(retreat_dest.x, 0.5, grid.width - 0.5)
+				retreat_dest.y = clampf(retreat_dest.y, 0.5, grid.height - 0.5)
+				_assign(c, {"type": "move", "dest": retreat_dest})
+				_plan(c, retreat_dest)
 				return
 	if c.cooldown > 0.0:
 		return
@@ -2197,14 +2269,15 @@ func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
 		_fire_npc(c, hnpc, st)
 
 func _ray_wall_dist(origin: Vector2, dir_norm: Vector2, max_dist: float) -> float:
-	var step := 0.22
-	var d := 0.35
+	var ca := cell_of(origin)
+	var step := 0.14
+	var d := 0.15
 	while d < max_dist:
 		var pt := origin + dir_norm * d
 		if pt.x < 0.0 or pt.y < 0.0 or pt.x >= grid.width or pt.y >= grid.height:
 			return d
 		var cc := Vector2i(int(pt.x), int(pt.y))
-		if grid.terrain[grid.idx(cc.x, cc.y)] == Grid.TERRAIN_WALL:
+		if cc != ca and _tile_blocks_bullets(grid.idx(cc.x, cc.y)):
 			return d
 		d += step
 	return max_dist
@@ -2236,28 +2309,34 @@ func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
 	var occ_range := _ray_wall_dist(c.pos, d_norm, max_range + (0.5 if pellets > 1 else 0.0))
 
 	if max_range <= 1.6:
-		var reach := minf(max_range + 0.35, occ_range + 0.2)
-		var swing_pt := c.pos + d_norm * minf(max_range, 1.1)
+		var reach := minf(max_range + 0.35, occ_range)
+		var swing_pt := c.pos + d_norm * minf(max_range, occ_range)
 		shot.emit(c.pos, swing_pt, false)
 		shot_kind.emit(c.pos, swing_pt, "melee")
-		var hits := swarm.uids_in_cone(c.pos, d_norm, reach, 1.22, 2)
+		var hits := swarm.uids_in_cone(c.pos, d_norm, reach, 1.22, 4)
+		var applied := 0
 		for hid in hits:
+			if applied >= 2:
+				break
 			var hzi := swarm.index_of(hid)
 			if hzi >= 0:
 				var hp2 := swarm.pos[hzi]
+				if not _has_los(c.pos, hp2, false):
+					continue
+				applied += 1
 				zombie_hit.emit(hp2, dmg)
 				swarm.damage_uid(hid, dmg)
 				if kb > 0.0:
 					swarm.knockback_uid(hid, hp2 - c.pos, kb, grid)
 		for npc in npcs.duplicate():
-			if not npc["alive"]:
+			if not npc["alive"] or npc["faction"] == "aliada":
 				continue
 			var np: Vector2 = npc["pos"]
 			var v := np - c.pos
 			var dist := v.length()
-			if dist > reach:
+			if dist > reach or not _has_los(c.pos, np, false):
 				continue
-			var ok_fac: bool = npc["faction"] == "hostil" or aim_pos.distance_to(np) < 0.85
+			var ok_fac: bool = npc["faction"] == "hostil" or (npc["faction"] == "neutral" and aim_pos.distance_to(np) < 0.85)
 			if ok_fac and (dist < 0.05 or v.normalized().dot(d_norm) >= cos(1.22)):
 				zombie_hit.emit(np, dmg)
 				_damage_npc(npc["id"], dmg, c.id)
@@ -2265,21 +2344,30 @@ func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
 
 	if pellets > 1:
 		var spread: float = float(st.get("dispersion", 0.55))
-		var hits := swarm.uids_in_cone(c.pos, d_norm, occ_range, spread, pellets)
+		var raw_hits := swarm.uids_in_cone(c.pos, d_norm, max_range + 0.5, spread, pellets * 2)
+		var hits: Array[int] = []
+		for hid in raw_hits:
+			if hits.size() >= pellets:
+				break
+			var hzi := swarm.index_of(hid)
+			if hzi >= 0 and _has_los(c.pos, swarm.pos[hzi], false):
+				hits.append(hid)
 		var npc_hits: Array = []
 		var min_dot := cos(spread)
 		for npc in npcs:
-			if not npc["alive"]:
+			if not npc["alive"] or npc["faction"] == "aliada":
 				continue
 			var np: Vector2 = npc["pos"]
 			var v := np - c.pos
 			var dist := v.length()
-			if dist > 0.05 and dist <= occ_range and v.normalized().dot(d_norm) >= min_dot:
-				if npc["faction"] == "hostil" or aim_pos.distance_to(np) < 0.85:
+			if dist > 0.05 and dist <= max_range + 0.5 and v.normalized().dot(d_norm) >= min_dot and _has_los(c.pos, np, false):
+				if npc["faction"] == "hostil" or (npc["faction"] == "neutral" and aim_pos.distance_to(np) < 0.85):
 					npc_hits.append(npc)
 		if hits.is_empty() and npc_hits.is_empty():
 			for ang in [-spread * 0.65, 0.0, spread * 0.65]:
-				var miss_pt := c.pos + d_norm.rotated(ang) * occ_range
+				var ray_dir := d_norm.rotated(ang)
+				var rlen := _ray_wall_dist(c.pos, ray_dir, max_range + 0.5)
+				var miss_pt := c.pos + ray_dir * rlen
 				shot.emit(c.pos, miss_pt, true)
 				shot_kind.emit(c.pos, miss_pt, "shotgun")
 			return ""
@@ -2311,28 +2399,28 @@ func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
 		var zp := swarm.pos[i]
 		var v := zp - c.pos
 		var proj := v.dot(d_norm)
-		if proj <= 0.05 or proj > occ_range + 0.35:
+		if proj <= 0.05 or proj > occ_range:
 			continue
 		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
 		var hit_r := 0.56 * swarm.scale_of(i)
-		var cursor_lock := zp.distance_to(aim_pos) <= hit_r and proj <= occ_range + 0.4
-		if (perp <= hit_r and proj <= occ_range) or cursor_lock:
+		var cursor_lock := zp.distance_to(aim_pos) <= hit_r and proj <= occ_range
+		if ((perp <= hit_r and proj <= occ_range) or cursor_lock) and _has_los(c.pos, zp, false):
 			if proj < best_proj:
 				best_proj = proj
 				hit_z_uid = swarm.uid[i]
 				hit_z_pos = zp
 	for npc in npcs:
-		if not npc["alive"]:
+		if not npc["alive"] or npc["faction"] == "aliada":
 			continue
 		var np: Vector2 = npc["pos"]
 		var v := np - c.pos
 		var proj := v.dot(d_norm)
-		if proj <= 0.05 or proj > occ_range + 0.35:
+		if proj <= 0.05 or proj > occ_range:
 			continue
 		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
-		var cursor_lock := np.distance_to(aim_pos) <= 0.65
-		var ok_fac: bool = npc["faction"] == "hostil" or cursor_lock
-		if ok_fac and ((perp <= 0.55 and proj <= occ_range) or cursor_lock):
+		var cursor_lock := np.distance_to(aim_pos) <= 0.65 and proj <= occ_range
+		var ok_fac: bool = npc["faction"] == "hostil" or (npc["faction"] == "neutral" and cursor_lock)
+		if ok_fac and ((perp <= 0.55 and proj <= occ_range) or cursor_lock) and _has_los(c.pos, np, false):
 			if proj < best_proj:
 				best_proj = proj
 				hit_z_uid = -1
@@ -2399,6 +2487,8 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	if zi < 0:
 		return
 	var zp := swarm.pos[zi]
+	if not _has_los(c.pos, zp, false):
+		return
 	c.cooldown = 1.0 / st["cadencia"]
 	if st["municion"] != "":
 		c.ammo[st["municion"]] -= 1
@@ -2411,7 +2501,14 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var skind := _shot_fx_kind(st)
 	_emit_weapon_noise(c.pos, skind, float(st.get("ruido", -1.0)))
 	if pellets > 1:
-		var hits := swarm.uids_in_cone(c.pos, dir, st["alcance"] + 0.5, st.get("dispersion", 0.55), pellets)
+		var raw_hits := swarm.uids_in_cone(c.pos, dir, st["alcance"] + 0.5, st.get("dispersion", 0.55), pellets * 2)
+		var hits: Array[int] = []
+		for hid in raw_hits:
+			if hits.size() >= pellets:
+				break
+			var hzi := swarm.index_of(hid)
+			if hzi >= 0 and _has_los(c.pos, swarm.pos[hzi], false):
+				hits.append(hid)
 		if hits.is_empty():
 			hits = [zombie_uid]
 		for hid in hits:
@@ -2433,7 +2530,11 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 			swarm.knockback_uid(zombie_uid, dir, kb, grid)
 
 func _fire_npc(c: Character, npc: Dictionary, st: Dictionary) -> void:
+	if npc["faction"] == "aliada":
+		return
 	var np: Vector2 = npc["pos"]
+	if not _has_los(c.pos, np, false):
+		return
 	c.cooldown = 1.0 / st["cadencia"]
 	if st["municion"] != "":
 		c.ammo[st["municion"]] -= 1
@@ -2490,7 +2591,7 @@ func _do_attack_npc(c: Character, dt: float) -> void:
 	var nid: int = c.order["nid"]
 	var tgt := {}
 	for n in npcs:
-		if n["id"] == nid and n["alive"]:
+		if n["id"] == nid and n["alive"] and n["faction"] != "aliada":
 			tgt = n
 			break
 	if tgt.is_empty():
@@ -2553,7 +2654,7 @@ func _take_from(c: Character, cont: LootContainer) -> void:
 	if left_over:
 		alert.emit("%s tiene la mochila llena" % c.char_name, 1)
 	if cont.is_empty():
-		if cont.is_body:
+		if cont.is_body or cont.no_restock:
 			containers.erase(cont.id)
 		else:
 			for l in data["lugares"]["lugares"]:
@@ -2726,9 +2827,13 @@ func _do_repair(c: Character, dt: float) -> void:
 	var cell := grid.cell_of(i)
 	if not _approach(c, dt, Vector2(cell) + Vector2(0.5, 0.5), bal["construccion"]["alcance_personaje"] - 0.2):
 		return
-	var amount := minf(bal["jugador"]["reparar_hp_por_segundo"] * dt, grid.max_hp(id) - grid.hp[i])
 	var rinfo := _repair_mat_and_units(id)
 	var mat_key := str(rinfo[0])
+	if reserve.get(mat_key, 0) < 1:
+		alert.emit("Falta %s para reparar" % mat_key, 1)
+		_finish_order(c)
+		return
+	var amount := minf(bal["jugador"]["reparar_hp_por_segundo"] * dt, grid.max_hp(id) - grid.hp[i])
 	var mats := float(rinfo[1])
 	c.repair_acc += amount / grid.max_hp(id) * mats
 	while c.repair_acc >= 1.0:
@@ -2741,13 +2846,20 @@ func _do_repair(c: Character, dt: float) -> void:
 	grid.repair(i, amount)
 
 func _do_operate(c: Character, dt: float) -> void:
-	var i: int = c.order["i"]
-	if i < 0 or i >= grid.piece.size() or grid.piece[i] == "":
+	var i: int = int(c.order.get("i", -1))
+	if i < 0 or i >= grid.piece.size() or grid.piece[i] == "" or not grid.defs.get(grid.piece[i], {}).get("requiere_operador", false):
+		_finish_order(c)
+		return
+	var cur_op := int(grid.operators.get(i, -1))
+	if cur_op >= 0 and cur_op != c.id and cur_op < chars.size() and chars[cur_op].alive:
 		_finish_order(c)
 		return
 	var cell := grid.cell_of(i)
 	var tower_center := Vector2(cell) + Vector2(0.5, 0.5)
-	if grid.operators.get(i, -1) == c.id:
+	if cur_op == c.id:
+		if not c.order_queue.is_empty():
+			_finish_order(c)
+			return
 		c.pos = tower_center
 		return
 	if _approach(c, dt, tower_center, 1.5):
@@ -2815,33 +2927,53 @@ func _update_defenses(dt: float) -> void:
 		_turrets[i] = cd
 		if cd > 0.0:
 			continue
+		var op_id := -1
 		if d.get("requiere_operador", false):
-			if not grid.operators.has(i) or not chars[grid.operators[i]].alive:
+			op_id = int(grid.operators.get(i, -1))
+			if op_id < 0 or op_id >= chars.size() or not chars[op_id].alive:
 				continue
 		var ammo_cost := int(d.get("consumo_municion", 0))
-		if ammo_cost > 0:
-			var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
-			if reserve.get(ammo_key, 0) < ammo_cost:
-				continue
+		var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
+		if ammo_cost > 0 and reserve.get(ammo_key, 0) < ammo_cost:
+			continue
 		var cell := grid.cell_of(i)
 		var p := Vector2(cell) + Vector2(0.5, 0.5)
-		var u := _nearest_visible_zombie(p, d["alcance"])
+		var reach := float(d["alcance"])
+		var u := _nearest_visible_zombie(p, reach)
+		var best_d2 := INF
 		if u >= 0:
+			var zi0 := swarm.index_of(u)
+			if zi0 >= 0:
+				best_d2 = p.distance_squared_to(swarm.pos[zi0])
+		var hnpc := _nearest_visible_hostile_npc(p, reach)
+		var shoot_npc := false
+		if not hnpc.is_empty():
+			var nd2 := p.distance_squared_to(hnpc["pos"])
+			if nd2 < best_d2:
+				shoot_npc = true
+				best_d2 = nd2
+		if u >= 0 or shoot_npc:
 			if ammo_cost > 0:
-				var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
 				reserve[ammo_key] -= ammo_cost
-			var zi := swarm.index_of(u)
-			var dmg: float = d["danio"]
+			var dmg := float(d["danio"])
 			if d.get("requiere_operador", false):
-				dmg *= operator_multiplier(chars[grid.operators[i]])
-			if zi >= 0:
-				var zp := swarm.pos[zi]
-				var tkind := "turret" if not d.get("requiere_operador", false) else "rifle"
-				shot.emit(p, zp, true)
-				shot_kind.emit(p, zp, tkind)
-				zombie_hit.emit(zp, dmg)
-			swarm.damage_uid(u, dmg)
-			_turrets[i] = 1.0 / d["cadencia"]
+				dmg *= operator_multiplier(chars[op_id])
+			var tkind := "turret" if not d.get("requiere_operador", false) else "rifle"
+			if shoot_npc:
+				var np: Vector2 = hnpc["pos"]
+				shot.emit(p, np, true)
+				shot_kind.emit(p, np, tkind)
+				zombie_hit.emit(np, dmg)
+				_damage_npc(int(hnpc["id"]), dmg, -1)
+			else:
+				var zi := swarm.index_of(u)
+				if zi >= 0:
+					var zp := swarm.pos[zi]
+					shot.emit(p, zp, true)
+					shot_kind.emit(p, zp, tkind)
+					zombie_hit.emit(zp, dmg)
+				swarm.damage_uid(u, dmg)
+			_turrets[i] = 1.0 / float(d["cadencia"])
 	for i in _producers.keys():
 		var d: Dictionary = grid.defs[grid.piece[i]]
 		_producers[i] += dt
@@ -2878,6 +3010,7 @@ func is_starving() -> bool:
 	return _starving
 
 func _update_containers(dt: float) -> void:
+	var pause_near := bool(bal.get("exploracion", {}).get("reposicion_botin_pausa_si_hay_personajes_cerca", true))
 	for cid in containers.keys():
 		var c: LootContainer = containers[cid]
 		if c.is_body and c.reanimate_in > 0.0:
@@ -2889,13 +3022,14 @@ func _update_containers(dt: float) -> void:
 			continue
 		if c.restock_in < 0.0:
 			continue
-		var near := false
-		for ch in chars:
-			if ch.alive and ch.pos.distance_to(c.pos) < 15.0:
-				near = true
-				break
-		if near:
-			continue
+		if pause_near:
+			var near := false
+			for ch in chars:
+				if ch.alive and ch.pos.distance_to(c.pos) < 15.0:
+					near = true
+					break
+			if near:
+				continue
 		c.restock_in -= dt
 		if c.restock_in <= 0.0:
 			c.restock_in = -1.0
@@ -2905,17 +3039,19 @@ func _update_containers(dt: float) -> void:
 					Loot.roll(c, l, lug, data["equipo"], rng, c.zone_tier)
 
 func _update_resource_nodes(dt: float) -> void:
+	var pause_near := bool(bal.get("exploracion", {}).get("reposicion_botin_pausa_si_hay_personajes_cerca", true))
 	for nid in resource_nodes:
 		var node: Dictionary = resource_nodes[nid]
 		if float(node.get("respawn_in", -1.0)) <= 0.0:
 			continue
-		var near := false
-		for ch in chars:
-			if ch.alive and ch.pos.distance_to(node["pos"]) < 15.0:
-				near = true
-				break
-		if near:
-			continue
+		if pause_near:
+			var near := false
+			for ch in chars:
+				if ch.alive and ch.pos.distance_to(node["pos"]) < 15.0:
+					near = true
+					break
+			if near:
+				continue
 		node["respawn_in"] = float(node["respawn_in"]) - dt
 		if float(node["respawn_in"]) <= 0.0:
 			node["respawn_in"] = -1.0

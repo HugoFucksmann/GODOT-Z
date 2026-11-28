@@ -110,6 +110,8 @@ func _process(delta: float) -> void:
 	if _world == null or _world.is_over:
 		return
 	_update_ambient(false)
+	if _view != null and _view.sim_paused:
+		return
 	_groan_t -= delta
 	if _groan_t > 0.0:
 		return

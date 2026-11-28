@@ -26,6 +26,19 @@ static func _deserialize_order(o: Dictionary) -> Dictionary:
 	var out := o.duplicate()
 	if out.has("dest") and out["dest"] is Array:
 		out["dest"] = _fv(out["dest"])
+	for k in ["i", "cid", "nid", "rid", "site", "uid", "leader"]:
+		if out.has(k):
+			out[k] = int(out[k])
+	return out
+
+static func _norm_offers(raw_offers: Array) -> Array:
+	var out := []
+	for ro in raw_offers:
+		if ro is Dictionary:
+			out.append({
+				"dar": _ints(ro.get("dar", {})),
+				"recibir": _ints(ro.get("recibir", {})),
+			})
 	return out
 
 static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
@@ -56,6 +69,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"weapon": c.weapon, "armor": c.armor, "pack": c.pack,
 			"ammo": c.ammo, "loot": c.loot,
 			"follow_id": c.follow_id, "prefer_melee": c.prefer_melee,
+			"work": c.work, "repair_acc": c.repair_acc, "cooldown": c.cooldown, "retreat_t": c.retreat_t,
 			"order": _serialize_order(c.order), "queue": q,
 		})
 	var conts := []
@@ -65,7 +79,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"id": c.id, "pos": _v2(c.pos), "lugar": c.lugar, "ztier": c.zone_tier,
 			"res": c.resources, "ammo": c.ammo, "items": c.items,
 			"restock": c.restock_in, "reanim": c.reanimate_in,
-			"body": c.is_body, "bname": c.body_name,
+			"body": c.is_body, "bname": c.body_name, "no_restock": c.no_restock,
 		})
 	var rec := []
 	for r in w.recruits:
@@ -103,12 +117,19 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"id": int(nd["id"]), "kind": str(nd["kind"]), "pos": _v2(nd["pos"]),
 			"amount": int(nd["amount"]), "max": int(nd["max_amount"]), "respawn": float(nd["respawn_in"]),
 		})
+	var turrets_d := {}
+	for ti in w._turrets:
+		turrets_d[str(ti)] = float(w._turrets[ti])
+	var producers_d := {}
+	for pi in w._producers:
+		producers_d[str(pi)] = float(w._producers[pi])
 	var out := {
 		"v": VERSION, "seed": w.seed_value, "time": w.game_time, "day_time": w.day_time, "was_night": w._was_night,
 		"wave_n": w.wave_n, "next_wave_t": w.next_wave_t, "wave_angle": w.next_wave_angle,
 		"wave_warned": w.wave_warned, "last_wave_size": w.last_wave_size,
 		"reserve": w.reserve, "inventory": w.inventory, "explored": Marshalls.raw_to_base64(w.explored),
 		"pieces": pieces, "blueprints": bps, "upgrades": ups, "operators": ops,
+		"turrets": turrets_d, "producers": producers_d,
 		"chars": chars, "containers": conts, "next_container": w._next_container_id,
 		"nodes": nodes_arr, "next_node": w._next_node_id,
 		"recruits": rec, "buildings": blds,
@@ -168,6 +189,14 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		var oi := int(o[0])
 		if oi >= 0 and oi < g.piece.size():
 			g.operators[oi] = int(o[1])
+	for tk in d.get("turrets", {}):
+		var ti := int(tk)
+		if w._turrets.has(ti):
+			w._turrets[ti] = float(d["turrets"][tk])
+	for pk in d.get("producers", {}):
+		var pi := int(pk)
+		if w._producers.has(pi):
+			w._producers[pi] = float(d["producers"][pk])
 	g.version += 1
 	g.cell_changed.emit(0)
 	var saved_sites: Array = d.get("sites", [])
@@ -206,12 +235,21 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.prefer_melee = bool(cd.get("prefer_melee", false))
 		var ord: Dictionary = _deserialize_order(cd.get("order", {"type": "idle"}))
 		c.set_order(ord, true)
+		c.work = float(cd.get("work", 0.0))
+		c.repair_acc = float(cd.get("repair_acc", 0.0))
+		c.cooldown = float(cd.get("cooldown", 0.0))
+		c.retreat_t = float(cd.get("retreat_t", 0.0))
 		for qo in cd.get("queue", []):
 			c.order_queue.append(_deserialize_order(qo))
 		if c.alive and ord.get("type", "") in ["move", "attack_move"] and ord.has("dest"):
 			w._plan(c, ord["dest"])
 		w.chars.append(c)
 		w._deposit_t[c.id] = World.DEPOSIT_EVERY
+	for oi in g.operators.keys():
+		var op_cid := int(g.operators[oi])
+		var op_piece := g.piece[oi] if (oi >= 0 and oi < g.piece.size()) else ""
+		if op_piece == "" or not g.defs.get(op_piece, {}).get("requiere_operador", false) or op_cid < 0 or op_cid >= w.chars.size() or not w.chars[op_cid].alive:
+			g.operators.erase(oi)
 	w.containers.clear()
 	for cd in d.get("containers", []):
 		var c := LootContainer.new()
@@ -226,6 +264,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.reanimate_in = float(cd.get("reanim", -1.0))
 		c.is_body = bool(cd["body"])
 		c.body_name = cd["bname"]
+		c.no_restock = bool(cd.get("no_restock", false))
 		w.containers[c.id] = c
 	w._next_container_id = int(d.get("next_container", 1))
 	w.resource_nodes.clear()
@@ -250,7 +289,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 			w.communities.append({
 				"idx": int(cm["idx"]), "id": str(cm["id"]), "nombre": str(cm["nombre"]), "faction": str(cm["faction"]),
 				"pos": _fv(cm["pos"]), "radio": float(cm["radio"]), "hp": float(cm["hp"]), "max_hp": float(cm["max_hp"]),
-				"alive": bool(cm["alive"]), "rel": int(cm["rel"]), "ofertas": cm.get("ofertas", []),
+				"alive": bool(cm["alive"]), "rel": int(cm["rel"]), "ofertas": _norm_offers(cm.get("ofertas", [])),
 				"botin": _ints(cm.get("botin", {})), "recruited": bool(cm.get("recruited", false)),
 				"raid_t": float(cm.get("raid_t", 200.0)),
 			})
@@ -265,13 +304,22 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	else:
 		w._build_communities()
 	w.swarm.clear()
+	var max_uid := 0
 	for z in d.get("zombies", []):
-		var u := w.swarm.add(z[1], Vector2(float(z[4]), float(z[5])), int(z[2]), Vector2(float(z[7]), float(z[8])), float(z[9]))
-		var i := w.swarm.index_of(u)
-		w.swarm.uid[i] = int(z[0])
+		if not (z is Array) or z.size() < 10:
+			continue
+		var ztype := str(z[1])
+		if not w.swarm.type_ids.has(ztype):
+			continue
+		w.swarm.add(ztype, Vector2(float(z[4]), float(z[5])), int(z[2]), Vector2(float(z[7]), float(z[8])), float(z[9]))
+		var i := w.swarm.count - 1
+		var zuid := int(z[0])
+		w.swarm.uid[i] = zuid
 		w.swarm.state[i] = int(z[3])
 		w.swarm.hp[i] = float(z[6])
-	w.swarm._next_uid = int(d.get("next_uid", 1))
+		if zuid > max_uid:
+			max_uid = zuid
+	w.swarm._next_uid = maxi(int(d.get("next_uid", 1)), max_uid + 1)
 	w.swarm.kills = int(d.get("kills", 0))
 	w.swarm.trap_kills = int(d.get("trap_kills", 0))
 	w.reserve = _ints(d.get("reserve", {}))

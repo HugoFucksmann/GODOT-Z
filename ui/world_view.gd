@@ -191,6 +191,7 @@ var _wave_marker: Node3D
 var _wave_lbl: Label3D
 var _base_focus_idx := 0
 var _box_double_click := false
+var _box_additive := false
 var _turret_aim: Dictionary = {}     # cell_idx -> float yaw
 
 var _ring_sel_mat: StandardMaterial3D
@@ -206,8 +207,6 @@ var _aim_line: MeshInstance3D
 var _aim_line_mat: StandardMaterial3D
 var _firing_held := false
 var _follow_cam := true
-var _last_f_key := -1
-var _last_f_t := -10.0
 
 var _groups := {}
 var _last_pos := {}
@@ -304,7 +303,11 @@ func apply_ui_state(st: Dictionary) -> void:
 	if gr is Dictionary:
 		_groups.clear()
 		for k in gr:
-			_groups[int(k)] = gr[k]
+			var arr: Array = []
+			if gr[k] is Array:
+				for vid in gr[k]:
+					arr.append(int(vid))
+			_groups[int(k)] = arr
 	if st.has("controlled_id"):
 		var cid := int(st["controlled_id"])
 		if cid >= 0 and cid < world.chars.size() and world.chars[cid].alive:
@@ -892,6 +895,8 @@ func focus_character(id: int, enable_follow: bool = true) -> void:
 func clear_manual_input() -> void:
 	_firing_held = false
 	_boxing = false
+	_box_double_click = false
+	_box_additive = false
 	_panning = false
 	_rotating = false
 	_drag_building = false
@@ -899,6 +904,36 @@ func clear_manual_input() -> void:
 	_last_drag_cell = Vector2i(-999, -999)
 	if world != null:
 		world.manual_move_dir = Vector2.ZERO
+
+## Orden directa desde el minimapa (clic derecho): mover o avanzar atacando sin capturar entidades bajo el cursor 3D.
+func order_move_at(t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
+	if world == null or input_blocked:
+		return
+	var ids: Array = []
+	for c in selected_chars():
+		ids.append(c.id)
+	if ids.is_empty():
+		var ch := active_controlled()
+		if ch != null:
+			selected = [ch.id]
+			ids.append(ch.id)
+		else:
+			flash("No hay personajes vivos")
+			return
+	var move_ids: Array = []
+	for cid in ids:
+		if int(cid) == controlled_id or world.chars[int(cid)].follow_id != controlled_id:
+			move_ids.append(int(cid))
+	if move_ids.is_empty():
+		move_ids = ids
+	if attack_move:
+		world.cmd_attack_move(move_ids, t, queue)
+		if queue:
+			flash("Orden encolada")
+	else:
+		world.cmd_move(move_ids, t, queue)
+		if queue:
+			flash("Punto de ruta encolado")
 
 func active_controlled() -> Character:
 	if world == null:
@@ -1118,6 +1153,7 @@ func _on_key(e: InputEventKey) -> void:
 		if e.ctrl_pressed:
 			_groups[i] = selected.duplicate()
 			flash("Grupo %d guardado (Alt+%d para llamarlo)" % [i + 1, i + 1])
+			get_viewport().set_input_as_handled()
 		elif e.alt_pressed:
 			if _groups.has(i):
 				selected.clear()
@@ -1129,8 +1165,10 @@ func _on_key(e: InputEventKey) -> void:
 				_sync_followers_to_principal()
 				if active_controlled() != null:
 					focus_character(controlled_id, true)
+			get_viewport().set_input_as_handled()
 		elif i < hotbar.size():
 			set_build_piece(hotbar[i])
+			get_viewport().set_input_as_handled()
 	elif k >= KEY_F1 and k <= KEY_F6:
 		var i := k - KEY_F1
 		if i < world.chars.size() and world.chars[i].alive:
@@ -1138,6 +1176,7 @@ func _on_key(e: InputEventKey) -> void:
 				toggle_follower(i)
 			else:
 				focus_principal(i)
+			get_viewport().set_input_as_handled()
 	elif k == KEY_Y and not e.ctrl_pressed and not e.alt_pressed:
 		var ch := active_controlled()
 		if ch != null:
@@ -1146,12 +1185,16 @@ func _on_key(e: InputEventKey) -> void:
 				flash("Seguir a %s: %s" % [ch.char_name, "Sí" if _follow_cam else "No"])
 			else:
 				focus_character(ch.id, true)
+			get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("demolish"):
 		set_demolish(not demolish)
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("upgrade"):
 		set_upgrade_mode(not upgrade_mode)
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("build_menu") or k == KEY_TAB:
 		build_menu_toggled.emit()
+		get_viewport().set_input_as_handled()
 	elif k == KEY_ESCAPE:
 		if build_piece != "" or demolish or upgrade_mode:
 			build_piece = ""
@@ -1162,14 +1205,24 @@ func _on_key(e: InputEventKey) -> void:
 			get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("heal"):
 		var healed := false
-		for c in selected_chars():
-			_report(world.cmd_heal(c.id))
+		var primary := active_controlled()
+		if primary != null and primary.hp < primary.max_hp - 0.01:
+			_report(world.cmd_heal(primary.id))
 			healed = true
-			break
 		if not healed:
-			var ch := active_controlled()
-			if ch != null:
-				_report(world.cmd_heal(ch.id))
+			for c in selected_chars():
+				if c.hp < c.max_hp - 0.01:
+					_report(world.cmd_heal(c.id))
+					healed = true
+					break
+		if not healed:
+			if primary != null:
+				_report(world.cmd_heal(primary.id))
+			else:
+				var sel := selected_chars()
+				if not sel.is_empty():
+					_report(world.cmd_heal(sel[0].id))
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("dodge"):
 		if not input_blocked and not sim_paused:
 			var ch := active_controlled()
@@ -1181,14 +1234,18 @@ func _on_key(e: InputEventKey) -> void:
 				var err := world.cmd_dodge(ch.id, d)
 				if err == "sin_estamina":
 					flash("Sin estamina para esquivar")
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("flashlight"):
 		_flashlight_on = not _flashlight_on
 		world.sfx.emit("click")
 		flash("Linterna encendida" if _flashlight_on else "Linterna apagada")
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("repair"):
 		repair_damaged_selected()
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("hold"):
 		hold_selected()
+		get_viewport().set_input_as_handled()
 	elif k == KEY_0:
 		_cam_yaw = 0.0
 		if e.shift_pressed:
@@ -1200,12 +1257,16 @@ func _on_key(e: InputEventKey) -> void:
 			_cam_dist_target = CAM_DEFAULT_DIST
 			flash("Cámara RPG")
 		_cam_pivot.rotation.y = _cam_yaw
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("equip"):
 		equipment_toggled.emit()
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("tactical_map"):
 		tactical_map_toggled.emit()
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("help"):
 		help_toggled.emit()
+		get_viewport().set_input_as_handled()
 	elif k == KEY_A and e.ctrl_pressed:
 		selected.clear()
 		for c in world.alive_chars():
@@ -1216,11 +1277,14 @@ func _on_key(e: InputEventKey) -> void:
 		_sync_followers_to_principal()
 		if active_controlled() != null:
 			focus_character(controlled_id, true)
+		get_viewport().set_input_as_handled()
 	elif k == KEY_HOME:
 		_base_focus_idx = 0
 		center_on(world.central_pos())
+		get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("cycle_base"):
 		cycle_base_focus()
+		get_viewport().set_input_as_handled()
 
 func _pick_char_at_screen(screen_mp: Vector2, max_px: float = 24.0) -> int:
 	var best := -1
@@ -1242,9 +1306,11 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_WHEEL_UP:
 			if e.pressed:
 				_cam_dist_target = clampf(_cam_dist_target / 1.12, CAM_MIN_DIST, CAM_MAX_DIST)
+				get_viewport().set_input_as_handled()
 		MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
 				_cam_dist_target = clampf(_cam_dist_target * 1.12, CAM_MIN_DIST, CAM_MAX_DIST)
+				get_viewport().set_input_as_handled()
 		MOUSE_BUTTON_MIDDLE:
 			if e.pressed:
 				_rotating = e.shift_pressed
@@ -1254,6 +1320,7 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 			else:
 				_rotating = false
 				_panning = false
+			get_viewport().set_input_as_handled()
 		MOUSE_BUTTON_LEFT:
 			if e.pressed:
 				if build_piece != "" or demolish or upgrade_mode:
@@ -1265,6 +1332,7 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 				elif e.shift_pressed:
 					_boxing = true
 					_box_double_click = e.double_click
+					_box_additive = true
 					_box_screen_start = get_viewport().get_mouse_position()
 				else:
 					var mp := get_viewport().get_mouse_position()
@@ -1283,12 +1351,12 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 					if picked_c >= 0 and (picked_c != controlled_id or not _follow_cam or camera_center().distance_to(world.chars[picked_c].pos) >= 1.5):
 						_firing_held = false
 						focus_principal(picked_c)
-					else:
+					elif not sim_paused:
 						_firing_held = true
-						if not input_blocked and not sim_paused:
-							var ch := active_controlled()
-							if ch != null:
-								world.cmd_manual_fire(ch.id, _mouse_tile())
+						var ch := active_controlled()
+						if ch != null:
+							world.cmd_manual_fire(ch.id, _mouse_tile())
+				get_viewport().set_input_as_handled()
 			else:
 				_drag_building = false
 				_drag_upgrading = false
@@ -1296,10 +1364,17 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 				_firing_held = false
 				if _boxing:
 					_boxing = false
-					_finish_selection(e.shift_pressed, _box_double_click)
+					var add := _box_additive or e.shift_pressed
+					_finish_selection(add, _box_double_click)
 					_box_double_click = false
+					_box_additive = false
 		MOUSE_BUTTON_RIGHT:
 			if e.pressed:
+				_firing_held = false
+				if _boxing:
+					_boxing = false
+					_box_double_click = false
+					_box_additive = false
 				if build_piece != "" or demolish or upgrade_mode:
 					build_piece = ""
 					demolish = false
@@ -1309,6 +1384,7 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 					_last_drag_cell = Vector2i(-999, -999)
 				else:
 					_context_order(_mouse_tile(), e.shift_pressed, e.ctrl_pressed)
+				get_viewport().set_input_as_handled()
 
 func _report(err: String) -> void:
 	if err == "":
@@ -1403,11 +1479,6 @@ func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> v
 ## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift = atacar en movimiento, Ctrl = encolar orden).
 func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
 	var mp := get_viewport().get_mouse_position()
-	for comm in world.communities:
-		if comm["alive"] and comm["faction"] != "hostil" and world.cell_explored(world.cell_of(comm["pos"])):
-			if _screen_pos(comm["pos"], 1.0).distance_to(mp) < 42.0 or comm["pos"].distance_to(t) < 2.8:
-				community_clicked.emit(comm["idx"])
-				return
 	var ids: Array = []
 	for c in selected_chars():
 		ids.append(c.id)
@@ -1417,6 +1488,12 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 			selected = [ch.id]
 			ids.append(ch.id)
 		else:
+			if not attack_move:
+				for comm in world.communities:
+					if comm["alive"] and comm["faction"] != "hostil" and world.cell_explored(world.cell_of(comm["pos"])):
+						if _screen_pos(comm["pos"], 1.0).distance_to(mp) < 34.0 or comm["pos"].distance_to(t) < 1.8:
+							community_clicked.emit(comm["idx"])
+							return
 			flash("No hay personajes vivos")
 			return
 	var actor_ids: Array = ids.duplicate()
@@ -1455,12 +1532,9 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 		world.cmd_attack(ids, best_z, queue)
 		return
 	for npc in world.npcs:
-		if npc["alive"] and world.cell_visible(world.cell_of(npc["pos"])):
+		if npc["alive"] and npc["faction"] == "hostil" and world.cell_visible(world.cell_of(npc["pos"])):
 			if _screen_pos(npc["pos"], 0.85).distance_to(mp) < 32.0 or npc["pos"].distance_to(t) < 1.1:
-				if npc["faction"] == "hostil" or attack_move:
-					world.cmd_attack_npc(ids, npc["id"], queue)
-				else:
-					community_clicked.emit(npc["cid"])
+				world.cmd_attack_npc(ids, npc["id"], queue)
 				return
 	for cid in world.containers:
 		var c: LootContainer = world.containers[cid]
@@ -1472,6 +1546,19 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 		if not r["taken"] and world.cell_visible(world.cell_of(r["pos"])) and (_screen_pos(r["pos"], 0.85).distance_to(mp) < 32.0 or r["pos"].distance_to(t) < 1.0):
 			_report(world.cmd_recruit(actor_ids, r["id"]))
 			return
+	for npc in world.npcs:
+		if npc["alive"] and world.cell_visible(world.cell_of(npc["pos"])):
+			if _screen_pos(npc["pos"], 0.85).distance_to(mp) < 32.0 or npc["pos"].distance_to(t) < 1.1:
+				if npc["faction"] == "hostil" or attack_move:
+					world.cmd_attack_npc(ids, npc["id"], queue)
+				else:
+					community_clicked.emit(npc["cid"])
+				return
+	for comm in world.communities:
+		if comm["alive"] and comm["faction"] != "hostil" and world.cell_explored(world.cell_of(comm["pos"])):
+			if _screen_pos(comm["pos"], 1.0).distance_to(mp) < 34.0 or comm["pos"].distance_to(t) < 1.8:
+				community_clicked.emit(comm["idx"])
+				return
 	for st in world.sites:
 		if not st["founded"] and world.cell_explored(world.world_cell(st["pos"])) and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
 			_report(world.cmd_found(actor_ids, st["id"], queue))
@@ -1493,7 +1580,20 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 	var pid := g.piece[i]
 	if pid != "" and i != g.central_idx:
 		if g.defs[pid].get("requiere_operador", false):
+			var cur_op := int(g.operators.get(i, -1))
+			var already_manned := cur_op >= 0 and cur_op < world.chars.size() and world.chars[cur_op].alive
+			if already_manned:
+				if g.hp[i] < g.max_hp(pid):
+					world.cmd_repair(ids, cell, false, queue)
+				else:
+					flash("Puesto ocupado por %s" % world.chars[cur_op].char_name)
+				return
 			var op_id := int(actor_ids[0])
+			if actor_ids.size() > 1:
+				for cid in actor_ids:
+					if int(cid) != controlled_id:
+						op_id = int(cid)
+						break
 			var err_op := world.cmd_operate(op_id, cell)
 			if err_op == "" and op_id != controlled_id:
 				selected.erase(op_id)
@@ -1515,11 +1615,23 @@ func _process(delta: float) -> void:
 	if world == null:
 		return
 	_t += delta
+	if (_drag_building or _drag_upgrading) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_drag_building = false
+		_drag_upgrading = false
+		_last_drag_cell = Vector2i(-999, -999)
+	if _boxing and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_boxing = false
+		_finish_selection(_box_additive, _box_double_click)
+		_box_double_click = false
+		_box_additive = false
+	if (_rotating or _panning) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
+		_rotating = false
+		_panning = false
 	_update_manual_input()
 	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
-	if not input_blocked and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _hover != _last_drag_cell:
+	if not input_blocked and (_drag_building or _drag_upgrading) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _hover != _last_drag_cell and get_viewport() != null and get_viewport().gui_get_hovered_control() == null:
 		if _drag_building and build_piece != "" and world.grid.defs.has(build_piece):
 			_last_drag_cell = _hover
 			if world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
@@ -1854,12 +1966,25 @@ func _sync_pieces() -> void:
 				var target_yaw: float = _turret_aim.get(i, INF)
 				if target_yaw == INF:
 					var pos2 := Vector2(cell) + Vector2(0.5, 0.5)
-					var u := world.swarm.nearest_uid(pos2, g.defs[pid]["alcance"])
+					var reach_t := float(g.defs[pid]["alcance"])
+					var best_tpos := Vector2.ZERO
+					var best_td2 := INF
+					var u := world._nearest_visible_zombie(pos2, reach_t)
 					if u >= 0:
 						var zi := world.swarm.index_of(u)
 						if zi >= 0:
-							var dir := world.swarm.pos[zi] - pos2
-							target_yaw = atan2(dir.x, dir.y)
+							best_tpos = world.swarm.pos[zi]
+							best_td2 = pos2.distance_squared_to(best_tpos)
+					var hnpc := world._nearest_visible_hostile_npc(pos2, reach_t)
+					if not hnpc.is_empty():
+						var hp2: Vector2 = hnpc["pos"]
+						var nd2 := pos2.distance_squared_to(hp2)
+						if nd2 < best_td2:
+							best_tpos = hp2
+							best_td2 = nd2
+					if best_td2 < INF:
+						var dir := best_tpos - pos2
+						target_yaw = atan2(dir.x, dir.y)
 				if target_yaw != INF:
 					pn["head"].rotation.y = lerp_angle(pn["head"].rotation.y, target_yaw, 0.3)
 			elif pid == "huerto" and pn.has("crops"):
@@ -2136,7 +2261,7 @@ func _sync_chars() -> void:
 		if cn["weapon_id"] != visual_wid and cn.has("weapon_mesh"):
 			cn["weapon_id"] = visual_wid
 			var wm: MeshInstance3D = cn["weapon_mesh"]
-			if visual_wid == "":
+			if visual_wid == "" or not world.items.has(visual_wid):
 				wm.visible = false
 			else:
 				wm.visible = true
@@ -2654,7 +2779,7 @@ func _sync_ghost(pid: String) -> void:
 
 func _update_overlays() -> void:
 	var g := world.grid
-	var show_radius := build_piece != "" or demolish or upgrade_mode
+	var show_radius := not input_blocked and (build_piece != "" or demolish or upgrade_mode)
 	if _radius_version != g.version:
 		_radius_version = g.version
 		for ch in _radius_root.get_children():
@@ -2726,7 +2851,7 @@ func _update_overlays() -> void:
 	else:
 		_sync_ghost("")
 		_hover_box.visible = false
-		if g.in_bounds(_hover.x, _hover.y):
+		if not input_blocked and g.in_bounds(_hover.x, _hover.y):
 			var hi := g.idx(_hover.x, _hover.y)
 			var hpid := g.piece[hi]
 			if hpid != "" and g.defs[hpid].has("alcance"):
@@ -2816,17 +2941,19 @@ func _aim_has_target(origin: Vector2, aim: Vector2, d_norm: Vector2, occ_range: 
 	var sw := world.swarm
 	if max_r <= 1.6 or pellets > 1:
 		var ang_cos := cos(1.22 if max_r <= 1.6 else float(st.get("dispersion", 0.55)))
-		var reach := minf(max_r + 0.4, occ_range + 0.2)
+		var reach := minf(max_r + 0.35, occ_range) if max_r <= 1.6 else (max_r + 0.5)
 		for i in sw.count:
-			var v := sw.pos[i] - origin
+			var zp := sw.pos[i]
+			var v := zp - origin
 			var l := v.length()
-			if l <= reach and (l < 0.05 or v.normalized().dot(d_norm) >= ang_cos) and world.cell_visible(world.cell_of(sw.pos[i])):
+			if l <= reach and (l < 0.05 or v.normalized().dot(d_norm) >= ang_cos) and world.cell_visible(world.cell_of(zp)) and world._has_los(origin, zp, false):
 				return true
 		for npc in world.npcs:
 			if npc["alive"] and npc["faction"] == "hostil":
-				var v: Vector2 = npc["pos"] - origin
+				var np: Vector2 = npc["pos"]
+				var v := np - origin
 				var l := v.length()
-				if l <= reach and (l < 0.05 or v.normalized().dot(d_norm) >= ang_cos):
+				if l <= reach and (l < 0.05 or v.normalized().dot(d_norm) >= ang_cos) and world.cell_visible(world.cell_of(np)) and world._has_los(origin, np, false):
 					return true
 		return false
 	for i in sw.count:
@@ -2835,21 +2962,24 @@ func _aim_has_target(origin: Vector2, aim: Vector2, d_norm: Vector2, occ_range: 
 			continue
 		var v := zp - origin
 		var proj := v.dot(d_norm)
-		if proj <= 0.05 or proj > occ_range + 0.35:
+		if proj <= 0.05 or proj > occ_range:
 			continue
 		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
 		var hit_r := 0.56 * sw.scale_of(i)
-		if (perp <= hit_r and proj <= occ_range) or (zp.distance_to(aim) <= hit_r and proj <= occ_range + 0.4):
+		if (perp <= hit_r or zp.distance_to(aim) <= hit_r) and world._has_los(origin, zp, false):
 			return true
 	for npc in world.npcs:
 		if not npc["alive"] or npc["faction"] != "hostil":
 			continue
-		var v: Vector2 = npc["pos"] - origin
+		var np: Vector2 = npc["pos"]
+		if not world.cell_visible(world.cell_of(np)):
+			continue
+		var v := np - origin
 		var proj := v.dot(d_norm)
-		if proj <= 0.05 or proj > occ_range + 0.35:
+		if proj <= 0.05 or proj > occ_range:
 			continue
 		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
-		if (perp <= 0.55 and proj <= occ_range) or (npc["pos"].distance_to(aim) <= 0.65 and proj <= occ_range + 0.4):
+		if (perp <= 0.55 or np.distance_to(aim) <= 0.65) and world._has_los(origin, np, false):
 			return true
 	return false
 
@@ -2867,7 +2997,7 @@ func _update_aim_overlay(show_radius: bool) -> void:
 	var max_r := float(st["alcance"])
 	var occ_r := world._ray_wall_dist(ch.pos, d_norm, max_r)
 	var has_target := _aim_has_target(ch.pos, aim, d_norm, occ_r, st)
-	var in_range := dist <= occ_r + 0.35
+	var in_range := dist <= occ_r + (0.35 if max_r <= 1.6 else 0.0)
 	var col := Color(1.0, 0.32, 0.24, 0.94) if has_target else (Color(0.45, 0.96, 0.72, 0.88) if in_range else Color(1.0, 0.72, 0.28, 0.78))
 	_aim_reticle_mat.albedo_color = col
 	_aim_reticle.visible = true

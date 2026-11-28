@@ -96,6 +96,10 @@ func _set_menu(open: bool) -> void:
 			hud.close_gameplay_modals()
 		if view != null:
 			view.clear_manual_input()
+	else:
+		var vp := get_viewport()
+		if vp != null:
+			vp.gui_release_focus()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -115,20 +119,25 @@ func _unhandled_input(e: InputEvent) -> void:
 				paused = not paused
 			else:
 				view.flash("La pausa activa está desactivada en Opciones")
+			get_viewport().set_input_as_handled()
 		elif e.keycode == KEY_S and e.ctrl_pressed:
 			_save("Partida guardada")
+			get_viewport().set_input_as_handled()
 		elif e.keycode == GameSettings.key_of("mute"):
 			sfx.muted = not sfx.muted
 			GameSettings.muted = sfx.muted
 			GameSettings.save_cfg()
 			sfx.apply_settings()
 			view.flash("Sonido " + ("apagado" if sfx.muted else "encendido"))
+			get_viewport().set_input_as_handled()
 		elif e.keycode == KEY_EQUAL or e.keycode == KEY_KP_ADD:
 			speed = minf(speed * 2.0, 4.0)
-			view.flash("Velocidad x%s" % str(speed))
+			view.flash("Velocidad x%s" % ("%.1f" % speed if speed < 1.0 else "%d" % int(round(speed))))
+			get_viewport().set_input_as_handled()
 		elif e.keycode == KEY_MINUS or e.keycode == KEY_KP_SUBTRACT:
 			speed = maxf(speed / 2.0, 0.5)
-			view.flash("Velocidad x%s" % str(speed))
+			view.flash("Velocidad x%s" % ("%.1f" % speed if speed < 1.0 else "%d" % int(round(speed))))
+			get_viewport().set_input_as_handled()
 
 func _process(delta: float) -> void:
 	if not world.active_pause_allowed():
