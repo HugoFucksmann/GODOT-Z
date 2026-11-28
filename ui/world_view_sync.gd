@@ -42,12 +42,19 @@ static func sync_buildings(v) -> void:
 	var cam_pos2: Vector2 = Vector2(v._cam.global_position.x / tile, v._cam.global_position.z / tile) if v._cam != null else v.camera_center()
 	var pch: Character = v.active_controlled()
 	var ch_pos2: Vector2 = pch.pos if pch != null else v.camera_center()
+	var exp_arr: PackedByteArray = v.world.explored
+	var vis_arr: PackedByteArray = v.world.visible
+	var gw: int = v.world.grid.width
+	var gh: int = v.world.grid.height
 	for binfo in v._building_nodes:
 		var br: Rect2i = binfo["rect"]
-		var center_cell := Vector2i(br.position.x + br.size.x / 2, br.position.y + br.size.y / 2)
+		var cx := clampi(br.position.x + br.size.x / 2, 0, gw - 1)
+		var cy := clampi(br.position.y + br.size.y / 2, 0, gh - 1)
+		var ci := cy * gw + cx
 		var root: Node3D = binfo["root"]
-		var exp_ok: bool = v.world.cell_explored(center_cell)
-		root.visible = exp_ok
+		var exp_ok: bool = exp_arr[ci] == 1
+		if root.visible != exp_ok:
+			root.visible = exp_ok
 		if not exp_ok:
 			continue
 		var inside := false
@@ -58,20 +65,23 @@ static func sync_buildings(v) -> void:
 				inside = true
 				break
 		var occluding: bool = pch != null and not inside and _segment_hits_rect(cam_pos2, ch_pos2, b_rect.grow(0.3))
-		var rmat: StandardMaterial3D = binfo["roof_mat"]
-		var col: Color = binfo["roof_col"]
-		var vis: bool = v.world.cell_visible(center_cell)
+		var vis: bool = vis_arr[ci] == 1
 		var target_a := 0.08 if inside else (0.18 if occluding else 1.0)
 		var shade := 1.0 if vis else 0.48
-		rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
-		if binfo.has("wall_mat"):
-			var wmat: StandardMaterial3D = binfo["wall_mat"]
-			var wcol: Color = binfo["wall_col"]
-			var target_wall_a := 0.20 if inside else (0.28 if occluding else 1.0)
-			var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if target_wall_a < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
-			if wmat.transparency != want_mode:
-				wmat.transparency = want_mode
-			wmat.albedo_color = Color(wcol.r * shade, wcol.g * shade, wcol.b * shade, target_wall_a)
+		if binfo.get("_last_shade", -1.0) != shade or binfo.get("_last_a", -1.0) != target_a:
+			binfo["_last_shade"] = shade
+			binfo["_last_a"] = target_a
+			var rmat: StandardMaterial3D = binfo["roof_mat"]
+			var col: Color = binfo["roof_col"]
+			rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
+			if binfo.has("wall_mat"):
+				var wmat: StandardMaterial3D = binfo["wall_mat"]
+				var wcol: Color = binfo["wall_col"]
+				var target_wall_a := 0.20 if inside else (0.28 if occluding else 1.0)
+				var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if target_wall_a < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
+				if wmat.transparency != want_mode:
+					wmat.transparency = want_mode
+				wmat.albedo_color = Color(wcol.r * shade, wcol.g * shade, wcol.b * shade, target_wall_a)
 
 
 static func sync_pieces(v, delta: float = 0.016) -> void:
@@ -111,13 +121,17 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 
 	# Actualizar animaciones, barras de vida y progreso
 	var cam_c: Vector2 = v.camera_center()
+	var exp_arr: PackedByteArray = v.world.explored
+	var gw := g.width
 	for i in v._piece_nodes:
 		var pn: Dictionary = v._piece_nodes[i]
 		var pid: String = pn["type_id"]
-		var cell := g.cell_of(i)
+		var cell := Vector2i(i % gw, int(i / gw))
 		var root: Node3D = pn["root"]
-		root.visible = pid == Grid.CENTRAL_ID or pid == "puesto" or v.world.cell_explored(cell)
-		if not root.visible:
+		var piece_vis := pid == Grid.CENTRAL_ID or pid == "puesto" or exp_arr[i] == 1
+		if root.visible != piece_vis:
+			root.visible = piece_vis
+		if not piece_vis:
 			continue
 		var near_cam := pid == Grid.CENTRAL_ID or Vector2(cell).distance_squared_to(cam_c) < 5600.0
 		var ratio := g.hp[i] / g.max_hp(pid)
@@ -234,16 +248,22 @@ static func sync_containers(v) -> void:
 				v.add_child(cr["root"])
 				v._container_nodes[cid] = cr
 		var cn: Dictionary = v._container_nodes[cid]
-		var cell: Vector2i = v.world.cell_of(c.pos)
-		var vis: bool = v.world.cell_visible(cell) or (c.is_body and v.world.cell_explored(cell))
-		cn["root"].visible = vis
+		var gw: int = v.world.grid.width
+		var gh: int = v.world.grid.height
+		var ci := clampi(int(c.pos.y), 0, gh - 1) * gw + clampi(int(c.pos.x), 0, gw - 1)
+		var vis: bool = v.world.visible[ci] == 1 or (c.is_body and v.world.explored[ci] == 1)
+		if cn["root"].visible != vis:
+			cn["root"].visible = vis
 		if vis and not c.is_body:
 			var full := not c.is_empty()
 			cn["ring"].visible = full
 			if full:
 				cn["rmat"].albedo_color.a = 0.35 + 0.25 * sin(v._t * 3.0)
 			if cn.has("box"):
-				cn["box"].material_override = cn.get("full_mat", v._crate_full_mat) if full else v._crate_empty_mat
+				var full_i := 1 if full else 0
+				if int(cn.get("_last_full", -1)) != full_i:
+					cn["_last_full"] = full_i
+					cn["box"].material_override = cn.get("full_mat", v._crate_full_mat) if full else v._crate_empty_mat
 
 
 static func sync_resource_nodes(v) -> void:
@@ -610,24 +630,52 @@ static func apply_weapon_visual(wm: MeshInstance3D, wid: String, wd: Dictionary)
 static func sync_zombies(v) -> void:
 	var sw: ZombieSwarm = v.world.swarm
 	var n_kinds: int = v._zombie_mm.size()
-	var counts: Array[int] = []
+	var mms: Array[MultiMesh] = []
+	mms.resize(n_kinds)
+	var min_cap := 0x7fffffff
+	for k in n_kinds:
+		var mm := v._zombie_mm[k].multimesh
+		mms[k] = mm
+		min_cap = mini(min_cap, mm.instance_count)
+	var vis_arr: PackedByteArray = v.world.visible
+	var gw: int = v.world.grid.width
+	var gh: int = v.world.grid.height
+	if sw.count > min_cap:
+		var need_counts := PackedInt32Array()
+		need_counts.resize(n_kinds)
+		need_counts.fill(0)
+		for i in sw.count:
+			var p0 := sw.pos[i]
+			var cx0 := clampi(int(p0.x), 0, gw - 1)
+			var cy0 := clampi(int(p0.y), 0, gh - 1)
+			if vis_arr[cy0 * gw + cx0] == 1:
+				var kk := sw.kind[i]
+				if kk >= 0 and kk < n_kinds:
+					need_counts[kk] += 1
+		var hard_cap: int = v.MAX_ZOMBIES_HARD_CAP
+		for k in n_kinds:
+			if need_counts[k] > mms[k].instance_count and mms[k].instance_count < hard_cap:
+				mms[k].instance_count = mini(maxi(need_counts[k], mms[k].instance_count * 2), hard_cap)
+	var counts := PackedInt32Array()
 	counts.resize(n_kinds)
 	counts.fill(0)
 	var c0: Vector2 = v.world.central_pos()
 	var bar_i := 0
 	var cam_c: Vector2 = v.camera_center()
 	var tile: float = v.TILE
-	var max_z: int = v.MAX_ZOMBIES_PER_KIND
 	v._next_zpos.clear()
 	for i in sw.count:
 		var p := sw.pos[i]
-		if not v.world.cell_visible(v.world.cell_of(p)):
+		var cx := clampi(int(p.x), 0, gw - 1)
+		var cy := clampi(int(p.y), 0, gh - 1)
+		if vis_arr[cy * gw + cx] == 0:
 			continue
 		var k := sw.kind[i]
 		if k < 0 or k >= n_kinds:
 			continue
+		var mm := mms[k]
 		var slot: int = counts[k]
-		if slot >= max_z:
+		if slot >= mm.instance_count:
 			continue
 		counts[k] = slot + 1
 		var uid := sw.uid[i]
@@ -642,9 +690,9 @@ static func sync_zombies(v) -> void:
 		var bob := absf(sin(phase)) * 0.06
 		var s: float = sw.scale_of(i)
 		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, lurch).scaled(Vector3(s, s, s))
-		v._zombie_mm[k].multimesh.set_instance_transform(slot, Transform3D(basis, Vector3(p.x * tile, bob, p.y * tile)))
+		mm.set_instance_transform(slot, Transform3D(basis, Vector3(p.x * tile, bob, p.y * tile)))
 		var zcol := Color(2.4, 0.65, 0.5) if hit_t > 0.0 else Color.WHITE
-		v._zombie_mm[k].multimesh.set_instance_color(slot, zcol)
+		mm.set_instance_color(slot, zcol)
 		var max_z_hp := sw.max_hp_of(i)
 		var boss := sw.is_boss(i)
 		if bar_i < v._zombie_bars.size() and (boss or (sw.hp[i] < max_z_hp and p.distance_squared_to(cam_c) < 400.0)):
@@ -657,7 +705,7 @@ static func sync_zombies(v) -> void:
 	v._last_zpos = v._next_zpos
 	v._next_zpos = tmp
 	for k in n_kinds:
-		v._zombie_mm[k].multimesh.visible_instance_count = counts[k]
+		mms[k].visible_instance_count = counts[k]
 	for b in range(bar_i, v._zombie_bars.size()):
 		v._zombie_bars[b]["root"].visible = false
 
@@ -681,7 +729,9 @@ static func sync_ghost(v, pid: String) -> void:
 static func update_overlays(v) -> void:
 	var g: Grid = v.world.grid
 	var tile: float = v.TILE
+	var over_ui: bool = v.get_viewport() != null and v.get_viewport().gui_get_hovered_control() != null
 	var show_radius: bool = not v.input_blocked and (v.build_piece != "" or v.demolish or v.upgrade_mode)
+	var show_cursor_overlays: bool = show_radius and not over_ui
 	if v._radius_version != g.version:
 		v._radius_version = g.version
 		for ch in v._radius_root.get_children():
@@ -700,7 +750,7 @@ static func update_overlays(v) -> void:
 	var show_range := false
 	var range_pos := Vector2.ZERO
 	var range_r := 0.0
-	if show_radius:
+	if show_cursor_overlays:
 		v._hover_box.visible = true
 		v._hover_box.position = Vector3((v._hover.x + 0.5) * tile, 0.09, (v._hover.y + 0.5) * tile)
 		if v.demolish:
@@ -725,7 +775,8 @@ static func update_overlays(v) -> void:
 				var ok: bool = v.world.can_afford(ucost)
 				v._hover_mat.albedo_color = Color(0.35, 0.85, 1.0, 0.52) if ok else Color(1.0, 0.3, 0.3, 0.5)
 				var nd: Dictionary = g.defs[next_id]
-				v._hover_lbl.text = "Mejorar -> %s (%s · %.1fs)" % [nd["nombre"], v._fmt_cost(ucost), float(g.defs[cur_pid].get("tiempo_mejora", 1.5))]
+				var reason := "" if ok else ("\n" + WorldView.error_text("sin_materiales"))
+				v._hover_lbl.text = "Mejorar -> %s (%s · %.1fs)%s" % [nd["nombre"], v._fmt_cost(ucost), float(g.defs[cur_pid].get("tiempo_mejora", 1.5)), reason]
 			else:
 				v._hover_mat.albedo_color = Color(1.0, 0.3, 0.3, 0.4)
 				if err == "requiere_reparar":
@@ -738,14 +789,17 @@ static func update_overlays(v) -> void:
 					v._hover_lbl.text = "Nivel máximo"
 		else:
 			var err := g.can_build(v._hover, v.build_piece)
-			var ok: bool = err == "" and v.world.can_afford(v.world.cost_of(v.build_piece))
+			var can_pay: bool = v.world.can_afford(v.world.cost_of(v.build_piece))
+			var ok: bool = err == "" and can_pay
 			v._hover_mat.albedo_color = Color(0.3, 1.0, 0.4, 0.48) if ok else Color(1.0, 0.3, 0.3, 0.48)
 			sync_ghost(v, v.build_piece)
 			v._ghost_node.position = Vector3((v._hover.x + 0.5) * tile, 0.0, (v._hover.y + 0.5) * tile)
 			v._ghost_mat.albedo_color = Color(0.3, 1.0, 0.45, 0.42) if ok else Color(1.0, 0.25, 0.25, 0.42)
 			v._ghost_mat.emission = Color(0.2, 0.9, 0.4) if ok else Color(0.9, 0.2, 0.2)
 			var d: Dictionary = g.defs[v.build_piece]
-			v._hover_lbl.text = "%s · %s · %ds" % [d["nombre"], v._fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0))]
+			var fail_code := err if err != "" else ("" if can_pay else "sin_materiales")
+			var fail_msg := ("\n" + WorldView.error_text(fail_code)) if fail_code != "" else ""
+			v._hover_lbl.text = "%s · %s · %ds%s" % [d["nombre"], v._fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0)), fail_msg]
 			if d.has("alcance"):
 				show_range = true
 				range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
@@ -753,7 +807,7 @@ static func update_overlays(v) -> void:
 	else:
 		sync_ghost(v, "")
 		v._hover_box.visible = false
-		if not v.input_blocked and g.in_bounds(v._hover.x, v._hover.y):
+		if not v.input_blocked and not over_ui and g.in_bounds(v._hover.x, v._hover.y):
 			var hi := g.idx(v._hover.x, v._hover.y)
 			var hpid := g.piece[hi]
 			if hpid != "" and g.defs[hpid].has("alcance"):
@@ -764,9 +818,9 @@ static func update_overlays(v) -> void:
 	if show_range:
 		v._range_ring.position = Vector3(range_pos.x, 0.06, range_pos.y)
 		v._range_ring.scale = Vector3(range_r, 1.0, range_r)
-	update_aim_overlay(v, show_radius)
+	update_aim_overlay(v, show_radius or over_ui)
 
-	# Anillos de órdenes de destino/ataque y trazado de camino 3D para seleccionados
+	# Anillos de órdenes de destino/ataque, cola de órdenes y trazado de camino 3D para seleccionados
 	var ring_idx := 0
 	v._path_imm.clear_surfaces()
 	var has_paths := false
@@ -776,26 +830,62 @@ static func update_overlays(v) -> void:
 		var c: Character = v.world.chars[id]
 		if not c.alive:
 			continue
-		if c.order["type"] == "attack":
-			var zi: int = v.world.swarm.index_of(c.order["uid"])
+		var anchor2 := c.pos
+		var has_active := false
+		var otype := str(c.order.get("type", "idle"))
+		if otype == "attack":
+			var zi: int = v.world.swarm.index_of(int(c.order.get("uid", -1)))
 			if zi >= 0:
-				set_target_ring(v, ring_idx, v.world.swarm.pos[zi] * tile, 0.72, Color(1.0, 0.3, 0.3, 0.9))
+				var zp: Vector2 = v.world.swarm.pos[zi]
+				set_target_ring(v, ring_idx, zp * tile, 0.72, Color(1.0, 0.3, 0.3, 0.9))
 				ring_idx += 1
-		elif (c.order["type"] == "move" or c.order["type"] == "attack_move") and c.path_i < c.path.size():
-			var dest: Vector2 = c.path[c.path.size() - 1] * tile
-			var col := Color(1.0, 0.45, 0.3, 0.85) if c.order["type"] == "attack_move" else Color(0.4, 1.0, 0.5, 0.85)
-			set_target_ring(v, ring_idx, dest, 0.48, col)
-			ring_idx += 1
-			var prev3 := Vector3(c.pos.x * tile, 0.08, c.pos.y * tile)
-			for pk in range(c.path_i, c.path.size()):
-				var pt2: Vector2 = c.path[pk] * tile
-				var next3 := Vector3(pt2.x, 0.08, pt2.y)
+				anchor2 = zp
+				has_active = true
+		elif otype != "idle" and otype != "follow" and otype != "hold":
+			var tpos_v := order_target_pos(v.world, c.order)
+			var has_path_pts := c.path_i < c.path.size()
+			var col := Color(1.0, 0.45, 0.3, 0.85) if otype in ["attack_move", "attack_npc"] else (Color(1.0, 0.82, 0.3, 0.85) if otype in ["build", "upgrade", "repair", "loot", "gather", "found", "operate"] else Color(0.4, 1.0, 0.5, 0.85))
+			if has_path_pts:
+				var dest: Vector2 = c.path[c.path.size() - 1]
+				set_target_ring(v, ring_idx, dest * tile, 0.48, col)
+				ring_idx += 1
+				var prev3 := Vector3(c.pos.x * tile, 0.08, c.pos.y * tile)
+				for pk in range(c.path_i, c.path.size()):
+					var pt2: Vector2 = c.path[pk] * tile
+					var next3 := Vector3(pt2.x, 0.08, pt2.y)
+					if not has_paths:
+						v._path_imm.surface_begin(Mesh.PRIMITIVE_LINES)
+						has_paths = true
+					v._path_imm.surface_add_vertex(prev3)
+					v._path_imm.surface_add_vertex(next3)
+					prev3 = next3
+				anchor2 = dest
+				has_active = true
+			elif tpos_v != null:
+				var tpos: Vector2 = tpos_v
+				set_target_ring(v, ring_idx, tpos * tile, 0.54, col)
+				ring_idx += 1
+				anchor2 = tpos
+				has_active = true
+		if not c.order_queue.is_empty():
+			var prev_q := anchor2
+			if not has_active:
+				prev_q = c.pos
+			for qord in c.order_queue:
+				var qpos_v := order_target_pos(v.world, qord)
+				if qpos_v == null:
+					continue
+				var qpos: Vector2 = qpos_v
+				var qt := str(qord.get("type", "move"))
+				var qcol := Color(1.0, 0.55, 0.32, 0.82) if qt in ["attack_move", "attack", "attack_npc"] else Color(0.35, 0.88, 1.0, 0.82)
+				set_target_ring(v, ring_idx, qpos * tile, 0.42, qcol)
+				ring_idx += 1
 				if not has_paths:
 					v._path_imm.surface_begin(Mesh.PRIMITIVE_LINES)
 					has_paths = true
-				v._path_imm.surface_add_vertex(prev3)
-				v._path_imm.surface_add_vertex(next3)
-				prev3 = next3
+				v._path_imm.surface_add_vertex(Vector3(prev_q.x * tile, 0.09, prev_q.y * tile))
+				v._path_imm.surface_add_vertex(Vector3(qpos.x * tile, 0.09, qpos.y * tile))
+				prev_q = qpos
 	if has_paths:
 		v._path_imm.surface_end()
 	v._path_mesh.visible = has_paths
@@ -814,6 +904,40 @@ static func update_overlays(v) -> void:
 		v._wave_marker.rotation.y = atan2(-dir2.x, -dir2.y)
 		v._wave_marker.scale = Vector3(pulse, 1.0, pulse)
 		v._wave_lbl.text = "OLEADA %d (%s)" % [v.world.wave_n + 1, v.world.wave_direction_name().to_upper()]
+
+
+static func order_target_pos(w: World, ord: Dictionary) -> Variant:
+	var ot := str(ord.get("type", "idle"))
+	match ot:
+		"move", "attack_move":
+			return ord.get("dest", null)
+		"attack":
+			var zi := w.swarm.index_of(int(ord.get("uid", -1)))
+			return w.swarm.pos[zi] if zi >= 0 else null
+		"attack_npc":
+			var nid := int(ord.get("nid", -1))
+			for npc in w.npcs:
+				if int(npc["id"]) == nid and npc["alive"]:
+					return npc["pos"]
+			return null
+		"loot":
+			var cid := int(ord.get("cid", -1))
+			return w.containers[cid].pos if w.containers.has(cid) else null
+		"gather":
+			var rnid := int(ord.get("nid", -1))
+			return w.resource_nodes[rnid]["pos"] if w.resource_nodes.has(rnid) else null
+		"build", "upgrade", "repair", "operate":
+			var i := int(ord.get("i", -1))
+			if i >= 0 and i < w.grid.width * w.grid.height:
+				return Vector2(w.grid.cell_of(i)) + Vector2(0.5, 0.5)
+			return null
+		"found":
+			var si := int(ord.get("site", -1))
+			return w.sites[si]["pos"] if (si >= 0 and si < w.sites.size()) else null
+		"recruit":
+			var ri := int(ord.get("rid", -1))
+			return w.recruits[ri]["pos"] if (ri >= 0 and ri < w.recruits.size()) else null
+	return null
 
 
 static func set_target_ring(v, idx: int, pos2: Vector2, radius: float, col: Color) -> void:
@@ -847,15 +971,35 @@ static func aim_has_target(v, origin: Vector2, aim: Vector2, d_norm: Vector2, oc
 	var pellets := int(st.get("perdigones", 1))
 	var max_r := float(st["alcance"])
 	var sw: ZombieSwarm = v.world.swarm
+	var vis_arr: PackedByteArray = v.world.visible
+	var gw: int = v.world.grid.width
+	var gh: int = v.world.grid.height
 	if max_r <= 1.6 or pellets > 1:
 		var ang_cos := cos(1.22 if max_r <= 1.6 else float(st.get("dispersion", 0.55)))
 		var reach := minf(max_r + 0.35, occ_range) if max_r <= 1.6 else (max_r + 0.5)
-		for i in sw.count:
-			var zp := sw.pos[i]
-			var vec := zp - origin
-			var l := vec.length()
-			if l <= reach and (l < 0.05 or vec.normalized().dot(d_norm) >= ang_cos) and v.world.cell_visible(v.world.cell_of(zp)) and v.world._has_los(origin, zp, false):
-				return true
+		if sw._sp_w > 0 and sw._sp_h > 0:
+			var x0 := clampi(int(floor(origin.x - reach)), 0, sw._sp_w - 1)
+			var x1 := clampi(int(floor(origin.x + reach)), 0, sw._sp_w - 1)
+			var y0 := clampi(int(floor(origin.y - reach)), 0, sw._sp_h - 1)
+			var y1 := clampi(int(floor(origin.y + reach)), 0, sw._sp_h - 1)
+			for cy in range(y0, y1 + 1):
+				var row := cy * sw._sp_w
+				for cx in range(x0, x1 + 1):
+					var i := sw._cell_head[row + cx]
+					while i >= 0:
+						var zp := sw.pos[i]
+						var vec := zp - origin
+						var l := vec.length()
+						if l <= reach and (l < 0.05 or (vec / l).dot(d_norm) >= ang_cos) and vis_arr[cy * gw + cx] == 1 and v.world._has_los(origin, zp, false):
+							return true
+						i = sw._znext[i]
+		else:
+			for i in sw.count:
+				var zp := sw.pos[i]
+				var vec := zp - origin
+				var l := vec.length()
+				if l <= reach and (l < 0.05 or (vec / l).dot(d_norm) >= ang_cos) and v.world.cell_visible(v.world.cell_of(zp)) and v.world._has_los(origin, zp, false):
+					return true
 		for npc in v.world.npcs:
 			if npc["alive"] and npc["faction"] == "hostil":
 				var np: Vector2 = npc["pos"]
@@ -864,18 +1008,47 @@ static func aim_has_target(v, origin: Vector2, aim: Vector2, d_norm: Vector2, oc
 				if l <= reach and (l < 0.05 or vec.normalized().dot(d_norm) >= ang_cos) and v.world.cell_visible(v.world.cell_of(np)) and v.world._has_los(origin, np, false):
 					return true
 		return false
-	for i in sw.count:
-		var zp := sw.pos[i]
-		if not v.world.cell_visible(v.world.cell_of(zp)):
-			continue
-		var vec := zp - origin
-		var proj := vec.dot(d_norm)
-		if proj <= 0.05 or proj > occ_range:
-			continue
-		var perp := absf(vec.x * d_norm.y - vec.y * d_norm.x)
-		var hit_r := 0.56 * sw.scale_of(i)
-		if (perp <= hit_r or zp.distance_to(aim) <= hit_r) and v.world._has_los(origin, zp, false):
-			return true
+	if sw._sp_w > 0 and sw._sp_h > 0:
+		var end_shot := origin + d_norm * occ_range
+		var min_x := minf(origin.x, minf(end_shot.x, aim.x)) - 1.5
+		var max_x := maxf(origin.x, maxf(end_shot.x, aim.x)) + 1.5
+		var min_y := minf(origin.y, minf(end_shot.y, aim.y)) - 1.5
+		var max_y := maxf(origin.y, maxf(end_shot.y, aim.y)) + 1.5
+		var x0 := clampi(int(floor(min_x)), 0, sw._sp_w - 1)
+		var x1 := clampi(int(floor(max_x)), 0, sw._sp_w - 1)
+		var y0 := clampi(int(floor(min_y)), 0, sw._sp_h - 1)
+		var y1 := clampi(int(floor(max_y)), 0, sw._sp_h - 1)
+		for cy in range(y0, y1 + 1):
+			var row := cy * sw._sp_w
+			for cx in range(x0, x1 + 1):
+				if vis_arr[cy * gw + cx] == 0:
+					continue
+				var i := sw._cell_head[row + cx]
+				while i >= 0:
+					var zp := sw.pos[i]
+					var vec := zp - origin
+					var proj := vec.dot(d_norm)
+					if proj > 0.05 and proj <= occ_range:
+						var perp := absf(vec.x * d_norm.y - vec.y * d_norm.x)
+						var hit_r := 0.56 * sw.scale_of(i)
+						if (perp <= hit_r or zp.distance_to(aim) <= hit_r) and v.world._has_los(origin, zp, false):
+							return true
+					i = sw._znext[i]
+	else:
+		for i in sw.count:
+			var zp := sw.pos[i]
+			var cx := clampi(int(zp.x), 0, gw - 1)
+			var cy := clampi(int(zp.y), 0, gh - 1)
+			if vis_arr[cy * gw + cx] == 0:
+				continue
+			var vec := zp - origin
+			var proj := vec.dot(d_norm)
+			if proj <= 0.05 or proj > occ_range:
+				continue
+			var perp := absf(vec.x * d_norm.y - vec.y * d_norm.x)
+			var hit_r := 0.56 * sw.scale_of(i)
+			if (perp <= hit_r or zp.distance_to(aim) <= hit_r) and v.world._has_los(origin, zp, false):
+				return true
 	for npc in v.world.npcs:
 		if not npc["alive"] or npc["faction"] != "hostil":
 			continue

@@ -4,22 +4,57 @@ extends RefCounted
 
 
 static func update_mini_texture(h) -> void:
-	h._mini_version = h.world.fog_version
-	var n: int = h.world.grid.width * h.world.grid.height
-	var data := PackedByteArray()
-	data.resize(n * 4)
-	for i in n:
-		var col := Color(0.02, 0.02, 0.03)
-		if h.world.visible[i] == 1:
-			col = Color(0.2, 0.3, 0.2)
-		elif h.world.explored[i] == 1:
-			col = Color(0.1, 0.16, 0.12)
-		data[i * 4] = int(col.r * 255)
-		data[i * 4 + 1] = int(col.g * 255)
-		data[i * 4 + 2] = int(col.b * 255)
-		data[i * 4 + 3] = 255
-	h._mini_img.set_data(h.world.grid.width, h.world.grid.height, false, Image.FORMAT_RGBA8, data)
+	var w: World = h.world
+	var gw: int = w.grid.width
+	var gh: int = w.grid.height
+	var n: int = gw * gh
+	h._mini_version = w.fog_version
+	var can_inc: bool = h._mini_bytes.size() == n * 4 and h._mini_sync_ver >= 0 and w._fog_incremental_ver == w.fog_version
+	if not can_inc:
+		h._mini_bytes.resize(n * 4)
+		var exp_arr: PackedByteArray = w.explored
+		var vis_arr: PackedByteArray = w.visible
+		for i in n:
+			var o := i * 4
+			if vis_arr[i] == 1:
+				h._mini_bytes[o] = 51
+				h._mini_bytes[o + 1] = 76
+				h._mini_bytes[o + 2] = 51
+			elif exp_arr[i] == 1:
+				h._mini_bytes[o] = 25
+				h._mini_bytes[o + 1] = 41
+				h._mini_bytes[o + 2] = 31
+			else:
+				h._mini_bytes[o] = 5
+				h._mini_bytes[o + 1] = 5
+				h._mini_bytes[o + 2] = 8
+			h._mini_bytes[o + 3] = 255
+		h._mini_img.set_data(gw, gh, false, Image.FORMAT_RGBA8, h._mini_bytes)
+		h._mini_tex.update(h._mini_img)
+		if w._fog_incremental_ver == w.fog_version:
+			h._mini_prev_vis = w._visible_cells.duplicate()
+			h._mini_sync_ver = w.fog_version
+		else:
+			h._mini_prev_vis = PackedInt32Array()
+			h._mini_sync_ver = -1
+		return
+
+	var prev_vis: PackedInt32Array = h._mini_prev_vis
+	var cur_vis: PackedInt32Array = w._visible_cells
+	for vi in prev_vis:
+		var o := vi * 4
+		h._mini_bytes[o] = 25
+		h._mini_bytes[o + 1] = 41
+		h._mini_bytes[o + 2] = 31
+	for vi in cur_vis:
+		var o := vi * 4
+		h._mini_bytes[o] = 51
+		h._mini_bytes[o + 1] = 76
+		h._mini_bytes[o + 2] = 51
+	h._mini_img.set_data(gw, gh, false, Image.FORMAT_RGBA8, h._mini_bytes)
 	h._mini_tex.update(h._mini_img)
+	h._mini_prev_vis = cur_vis.duplicate()
+	h._mini_sync_ver = w.fog_version
 
 
 static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) -> void:
@@ -123,12 +158,22 @@ static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) ->
 			ctrl.draw_rect(Rect2(npc["pos"] * s - Vector2(rsz * 0.5, rsz * 0.5), Vector2(rsz, rsz)), Color(1.0, 0.18, 0.58))
 
 	var sw: ZombieSwarm = h.world.swarm
+	var vis_arr: PackedByteArray = h.world.visible
+	var gw: int = h.world.grid.width
+	var gh: int = h.world.grid.height
+	var zsz_norm := 3.0 if detailed else 2.0
+	var zsz_boss := 6.0 if detailed else 3.5
+	var zcol_norm := Color(1, 0.3, 0.3)
+	var zcol_boss := Color(1.0, 0.75, 0.15)
 	for i in sw.count:
-		if h.world.cell_visible(h.world.cell_of(sw.pos[i])):
+		var zp := sw.pos[i]
+		var cx := clampi(int(zp.x), 0, gw - 1)
+		var cy := clampi(int(zp.y), 0, gh - 1)
+		if vis_arr[cy * gw + cx] == 1:
 			var boss := sw.is_boss(i)
-			var zsz := (6.0 if boss else 3.0) if detailed else (3.5 if boss else 2.0)
-			var zcol := Color(1.0, 0.75, 0.15) if boss else Color(1, 0.3, 0.3)
-			ctrl.draw_rect(Rect2(sw.pos[i] * s - Vector2(zsz * 0.5, zsz * 0.5), Vector2(zsz, zsz)), zcol)
+			var zsz := zsz_boss if boss else zsz_norm
+			var zcol := zcol_boss if boss else zcol_norm
+			ctrl.draw_rect(Rect2(zp * s - Vector2(zsz * 0.5, zsz * 0.5), Vector2(zsz, zsz)), zcol)
 
 	var bsz := 10.0 if detailed else 6.0
 	ctrl.draw_rect(Rect2(h.world.central_pos() * s - Vector2(bsz * 0.5, bsz * 0.5), Vector2(bsz, bsz)), Color(1, 0.85, 0.2))
@@ -141,6 +186,27 @@ static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) ->
 
 	for c in h.world.alive_chars():
 		var col: Color = WorldView.CHAR_COLORS[c.id % 6]
+		if detailed and h.view.selected.has(c.id):
+			var prev_p: Vector2 = c.pos
+			if c.path_i < c.path.size():
+				var dest_p: Vector2 = c.path[c.path.size() - 1]
+				ctrl.draw_line(prev_p * s, dest_p * s, Color(col.r, col.g, col.b, 0.72), 1.4)
+				ctrl.draw_circle(dest_p * s, 2.8, Color(col.r, col.g, col.b, 0.85))
+				prev_p = dest_p
+			else:
+				var o_tp := WorldViewSync.order_target_pos(h.world, c.order)
+				if o_tp != null:
+					var dp: Vector2 = o_tp
+					ctrl.draw_line(prev_p * s, dp * s, Color(col.r, col.g, col.b, 0.72), 1.4)
+					ctrl.draw_circle(dp * s, 2.8, Color(col.r, col.g, col.b, 0.85))
+					prev_p = dp
+			for qord in c.order_queue:
+				var q_tp := WorldViewSync.order_target_pos(h.world, qord)
+				if q_tp != null:
+					var qp: Vector2 = q_tp
+					ctrl.draw_line(prev_p * s, qp * s, Color(0.35, 0.88, 1.0, 0.72), 1.2)
+					ctrl.draw_circle(qp * s, 2.4, Color(0.35, 0.88, 1.0, 0.88))
+					prev_p = qp
 		ctrl.draw_circle(c.pos * s, 4.5 if detailed else 2.5, col)
 		if detailed:
 			ctrl.draw_string(ThemeDB.fallback_font, c.pos * s + Vector2(6, 4), "F%d" % (c.id + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
@@ -185,6 +251,45 @@ static func mini_hover_label(h, tile_p: Vector2) -> String:
 			var cc: Vector2i = h.world.cell_of(cont.pos)
 			if (h.world.cell_visible(cc) or h.world.cell_explored(cc)) and tile_p.distance_to(cont.pos) < 5.0:
 				return "Botín: %s" % cont.body_name
+	for c in h.world.alive_chars():
+		if tile_p.distance_to(c.pos) < 5.5:
+			return "F%d %s" % [c.id + 1, c.char_name]
+	var vis_z := 0
+	var has_boss := false
+	var sw: ZombieSwarm = h.world.swarm
+	var vis_arr: PackedByteArray = h.world.visible
+	var gw: int = h.world.grid.width
+	var gh: int = h.world.grid.height
+	if sw._sp_w > 0 and sw._sp_h > 0:
+		var rad := 7.0
+		var x0 := clampi(int(floor(tile_p.x - rad)), 0, sw._sp_w - 1)
+		var x1 := clampi(int(floor(tile_p.x + rad)), 0, sw._sp_w - 1)
+		var y0 := clampi(int(floor(tile_p.y - rad)), 0, sw._sp_h - 1)
+		var y1 := clampi(int(floor(tile_p.y + rad)), 0, sw._sp_h - 1)
+		for cy in range(y0, y1 + 1):
+			var row := cy * sw._sp_w
+			for cx in range(x0, x1 + 1):
+				if vis_arr[cy * gw + cx] == 0:
+					continue
+				var zi := sw._cell_head[row + cx]
+				while zi >= 0:
+					if tile_p.distance_squared_to(sw.pos[zi]) < 49.0:
+						vis_z += 1
+						if sw.is_boss(zi):
+							has_boss = true
+					zi = sw._znext[zi]
+	else:
+		for zi in sw.count:
+			var zp: Vector2 = sw.pos[zi]
+			if h.world.cell_visible(h.world.cell_of(zp)) and tile_p.distance_squared_to(zp) < 49.0:
+				vis_z += 1
+				if sw.is_boss(zi):
+					has_boss = true
+	if vis_z > 0:
+		return "Jefe Titán (+%d)" % (vis_z - 1) if has_boss and vis_z > 1 else ("Jefe Titán" if has_boss else "%d infectado(s)" % vis_z)
+	for npc in h.world.npcs:
+		if npc["alive"] and npc["faction"] == "hostil" and h.world.cell_visible(h.world.cell_of(npc["pos"])) and tile_p.distance_to(npc["pos"]) < 6.0:
+			return "Saqueador hostil"
 	for nid in h.world.resource_nodes:
 		var nd: Dictionary = h.world.resource_nodes[nid]
 		if int(nd.get("amount", 0)) > 0 and h.world.cell_explored(h.world.cell_of(nd["pos"])) and tile_p.distance_to(nd["pos"]) < 5.0:

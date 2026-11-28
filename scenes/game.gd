@@ -163,6 +163,10 @@ func _unhandled_input(e: InputEvent) -> void:
 				hud.toggle_equip_panel()
 				get_viewport().set_input_as_handled()
 				return
+			if k == GameSettings.key_of("transfer"):
+				hud.toggle_transfer_panel()
+				get_viewport().set_input_as_handled()
+				return
 			if k == GameSettings.key_of("tactical_map"):
 				hud.toggle_tactical_map()
 				get_viewport().set_input_as_handled()

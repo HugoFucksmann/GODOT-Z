@@ -101,6 +101,9 @@ var _progress_version := -1
 var _progress_cache := 0.0
 var _explored_count := 0
 var _explored_count_ver := -1
+var _visible_cells := PackedInt32Array()
+var _fog_sig := ""
+var _fog_incremental_ver := -1
 var _deposit_t: Dictionary = {}               # id personaje -> segundos desde el último depósito
 
 func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with_start_base: bool = true, for_load: bool = false) -> void:
@@ -124,6 +127,7 @@ func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with
 		sites.append({"id": si, "nombre": s["nombre"], "pos": Vector2(s["pos"][0], s["pos"][1]) + Vector2(0.5, 0.5), "founded": false})
 		si += 1
 	swarm = ZombieSwarm.new(data["zombies"], seed_value)
+	swarm.init_spatial(map_w, map_h)
 	swarm.engage_radius_wave = bal["oleadas"]["radio_ataque_personajes_cercanos"]
 	tick_dt = 1.0 / float(mundo["ticks_por_segundo"])
 	grid.obra_vida_rel = float(bal["construccion"].get("obra_vida_relativa", 0.25))
@@ -227,11 +231,7 @@ func next_outpost_cost() -> Dictionary:
 	return costs[mini(founded_count(), costs.size() - 1)]
 
 func site_cleared(site: Dictionary) -> bool:
-	var sw := swarm
-	for i in sw.count:
-		if sw.pos[i].distance_to(site["pos"]) < SITE_CLEAR_RADIUS:
-			return false
-	return true
+	return not swarm.any_in_radius(site["pos"], SITE_CLEAR_RADIUS)
 
 func _spawn_initial_chars() -> void:
 	var c0 := Vector2(grid.central) + Vector2(0.5, 0.5)
@@ -324,15 +324,18 @@ func cell_explored(cell: Vector2i) -> bool:
 		return false
 	return explored[cell.y * grid.width + cell.x] == 1
 
+func recount_explored() -> void:
+	var n := 0
+	for v in explored:
+		n += v
+	_explored_count = n
+	_explored_count_ver = fog_version
+
 func explored_percent() -> float:
 	if explored.is_empty():
 		return 0.0
 	if _explored_count_ver != fog_version:
-		var n := 0
-		for v in explored:
-			n += v
-		_explored_count = n
-		_explored_count_ver = fog_version
+		recount_explored()
 	return 100.0 * _explored_count / float(explored.size())
 
 func day_fraction() -> float:
@@ -1034,7 +1037,7 @@ func tick() -> void:
 	var night_now := is_night()
 	if night_now != _was_night:
 		_was_night = night_now
-		_update_fog()
+		_update_fog(true)
 		day_changed.emit(night_now, day_number())
 		if night_now:
 			alert.emit("Cae la noche (Día %d): baja la visibilidad y los zombies se aceleran" % day_number(), 1)
@@ -1183,16 +1186,35 @@ func _spawn_wave() -> void:
 		spawn_sector("titan", 1, next_wave_angle, 0.35)
 		budget = maxf(budget - float(costs["titan"]) * 0.5, 1.0)
 		n += 1
+	var avail_keys: Array[String] = []
+	var avail_costs: Array[float] = []
+	var avail_weights: Array[float] = []
+	for k in weights:
+		var wt := float(weights[k])
+		if wt > 0.0 and costs.has(k):
+			avail_keys.append(str(k))
+			avail_costs.append(float(costs[k]))
+			avail_weights.append(wt)
+	var avail_n := avail_keys.size()
 	while n < 400:
-		var allowed := {}
-		for k in weights:
-			if weights[k] > 0 and costs.has(k) and costs[k] <= budget:
-				allowed[k] = weights[k]
-		if allowed.is_empty():
+		var tot_w := 0.0
+		var last_valid := -1
+		for ak in avail_n:
+			if avail_costs[ak] <= budget:
+				tot_w += avail_weights[ak]
+				last_valid = ak
+		if tot_w <= 0.0 or last_valid < 0:
 			break
-		var t := Loot.pick_weighted(allowed, rng)
-		budget -= costs[t]
-		spawn_sector(t, 1, next_wave_angle, 0.72)
+		var r := rng.randf() * tot_w
+		var chosen := last_valid
+		for ak in avail_n:
+			if avail_costs[ak] <= budget:
+				r -= avail_weights[ak]
+				if r <= 0.0:
+					chosen = ak
+					break
+		budget -= avail_costs[chosen]
+		spawn_sector(avail_keys[chosen], 1, next_wave_angle, 0.72)
 		n += 1
 	wave_n = next_num
 	last_wave_size = n
@@ -1471,20 +1493,37 @@ func _update_resource_nodes(dt: float) -> void:
 
 func _mark_circle(cx: int, cy: int, r: float) -> void:
 	var ri := int(ceil(r))
+	var r2 := r * r
 	var w := grid.width
-	for y in range(maxi(cy - ri, 0), mini(cy + ri + 1, grid.height)):
-		for x in range(maxi(cx - ri, 0), mini(cx + ri + 1, w)):
+	var h := grid.height
+	var y0 := maxi(cy - ri, 0)
+	var y1 := mini(cy + ri + 1, h)
+	var x0 := maxi(cx - ri, 0)
+	var x1 := mini(cx + ri + 1, w)
+	for y in range(y0, y1):
+		var dy := y - cy
+		var row_off := y * w
+		var dy2 := dy * dy
+		for x in range(x0, x1):
 			var dx := x - cx
-			var dy := y - cy
-			if dx * dx + dy * dy <= r * r:
-				visible[y * w + x] = 1
+			if dx * dx + dy2 <= r2:
+				var gi := row_off + x
+				if visible[gi] == 0:
+					visible[gi] = 1
+					_visible_cells.append(gi)
+					if explored[gi] == 0:
+						explored[gi] = 1
+						_explored_count += 1
 
-func _update_fog() -> void:
-	visible.fill(0)
+func _update_fog(force: bool = false) -> void:
 	var vr := float(bal["exploracion"]["vision_personaje"])
 	var night := is_night()
 	if night:
 		vr *= float(bal.get("ciclo_dia", {}).get("vision_noche_factor", 0.62))
+	var sig_parts := PackedStringArray()
+	sig_parts.append("1" if night else "0")
+	var char_cells: Array[Vector2i] = []
+	var char_radii: Array[float] = []
 	for c in chars:
 		if c.alive:
 			var cc := cell_of(c.pos)
@@ -1493,7 +1532,30 @@ func _update_fog() -> void:
 				var ti := int(c.order.get("i", -1))
 				if ti >= 0 and ti < grid.piece.size() and grid.piece[ti] != "":
 					char_vr = maxf(vr, float(grid.defs.get(grid.piece[ti], {}).get("alcance", 0.0)) + 2.0)
-			_mark_circle(cc.x, cc.y, char_vr)
+			char_cells.append(cc)
+			char_radii.append(char_vr)
+			sig_parts.append("%d:%d:%.1f" % [cc.x, cc.y, char_vr])
+	var f_bits := 0
+	for s_i in sites.size():
+		if sites[s_i]["founded"]:
+			f_bits |= (1 << s_i)
+	sig_parts.append(str(f_bits))
+	if night:
+		for li in _lights:
+			sig_parts.append(str(li))
+	var sig := "|".join(sig_parts)
+	if not force and sig == _fog_sig and _fog_incremental_ver == fog_version:
+		return
+	_fog_sig = sig
+	if _fog_incremental_ver == fog_version and not _visible_cells.is_empty():
+		for vi in _visible_cells:
+			visible[vi] = 0
+	else:
+		visible.fill(0)
+	_visible_cells.clear()
+	for k in char_cells.size():
+		var cc := char_cells[k]
+		_mark_circle(cc.x, cc.y, char_radii[k])
 	_mark_circle(grid.central.x, grid.central.y, BASE_VISION)
 	for s in sites:
 		if s["founded"]:
@@ -1504,11 +1566,6 @@ func _update_fog() -> void:
 			var lc := grid.cell_of(li)
 			var r := float(grid.defs[grid.piece[li]].get("radio_luz", 10.0))
 			_mark_circle(lc.x, lc.y, r)
-	var exp_n := 0
-	for i in visible.size():
-		if visible[i] == 1:
-			explored[i] = 1
-		exp_n += explored[i]
-	_explored_count = exp_n
 	fog_version += 1
+	_fog_incremental_ver = fog_version
 	_explored_count_ver = fog_version

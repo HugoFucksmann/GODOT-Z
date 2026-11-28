@@ -76,6 +76,8 @@ func _init() -> void:
 	test_bugfixes_tower_fog_lights_save()
 	test_transfer_and_turret_ammo_alerts()
 	test_phase1_sim_bugfixes()
+	test_phase2_ui_helpers()
+	test_phase3_perf_and_scaling()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1850,5 +1852,172 @@ func test_phase1_sim_bugfixes() -> void:
 	ce.loot = {"madera": 60} # 12.0 + 5 = 17.0 <= 20.0
 	check(we.cmd_equip(0, "maza") == "" and ce.weapon == "maza" and we.inventory.has("cuchillo"),
 		"cmd_equip equipa arma pesada cuando hay capacidad suficiente")
+
+
+func test_phase2_ui_helpers() -> void:
+	print("fase 2: atajos, textos de error y resolución de órdenes para overlays")
+	check(GameSettings.DEFAULT_KEYS.has("transfer") and GameSettings.key_of("transfer") == KEY_I,
+		"GameSettings incluye atajo configurable para intercambio (I)")
+	check(WorldView.error_text("fuera_de_radio") != "" and WorldView.error_text("en_torre") != "" and WorldView.error_text("sin_materiales") != "",
+		"WorldView.error_text devuelve mensajes claros para construcción y torre")
+	var w := _bare_world()
+	var c := w.grid.central
+	var dest := Vector2(c.x + 6.0, c.y + 1.0)
+	var tp_move: Variant = WorldViewSync.order_target_pos(w, {"type": "move", "dest": dest})
+	check(tp_move != null and (tp_move as Vector2).is_equal_approx(dest),
+		"order_target_pos resuelve destino de orden move")
+	var zuid := w.swarm.add("caminante", Vector2(c.x + 5.0, c.y + 2.0))
+	var tp_atk: Variant = WorldViewSync.order_target_pos(w, {"type": "attack", "uid": zuid})
+	check(tp_atk != null and (tp_atk as Vector2).distance_to(Vector2(c.x + 5.0, c.y + 2.0)) < 0.01,
+		"order_target_pos resuelve posición de zombi en orden attack")
+	var bcell := Vector2i(c.x + 2, c.y)
+	var bi := w.grid.idx(bcell.x, bcell.y)
+	var tp_bld: Variant = WorldViewSync.order_target_pos(w, {"type": "build", "i": bi})
+	check(tp_bld != null and (tp_bld as Vector2).is_equal_approx(Vector2(bcell) + Vector2(0.5, 0.5)),
+		"order_target_pos resuelve centro de celda en órdenes de construcción/reparación")
+	check(WorldViewSync.order_target_pos(w, {"type": "idle"}) == null,
+		"order_target_pos devuelve null para estado idle")
+
+
+func test_phase3_perf_and_scaling() -> void:
+	print("fase 3: next_cell O(1), hash espacial enlazado, índice UID y niebla incremental")
+
+	# 1. CostField.next_cell O(1) y respaldo dinámico si grid.version cambia antes de recompute
+	var w := _bare_world()
+	var c := w.grid.central
+	_vwall(w, c.x + 3, c.y - 4, c.y + 4, c.y)
+	w.field.recompute(w.grid, 10.0, 1.0)
+	var cf_ok := true
+	var gw := w.grid.width
+	for dy in range(-5, 6):
+		for dx in range(-5, 6):
+			var gx := c.x + dx
+			var gy := c.y + dy
+			var got := w.field.best_neighbor(w.grid, gx, gy)
+			if gx == c.x and gy == c.y:
+				if got != -1:
+					cf_ok = false
+				continue
+			# Comparar contra el menor dist vecino alcanzable.
+			var lx := gx - w.field.ox
+			var ly := gy - w.field.oy
+			var best_d := w.field.dist[ly * w.field.size_w + lx]
+			var exp_b := -1
+			var hg := gy * gw + gx
+			for d in 8:
+				var nx: int = lx + CostField.DX[d]
+				var ny: int = ly + CostField.DY[d]
+				if nx < 0 or ny < 0 or nx >= w.field.size_w or ny >= w.field.size_h:
+					continue
+				var nd := w.field.dist[ny * w.field.size_w + nx]
+				if nd >= best_d:
+					continue
+				var ngx := nx + w.field.ox
+				var ngy := ny + w.field.oy
+				var ng := ngy * gw + ngx
+				if w.grid.is_terrain_blocked(ng):
+					continue
+				if d >= 4:
+					var g1 := gy * gw + ngx
+					var g2 := ngy * gw + gx
+					if w.grid.blocks[hg] == 1 or w.grid.blocks[ng] == 1 or w.grid.blocks[g1] == 1 or w.grid.blocks[g2] == 1:
+						continue
+					if w.grid.is_terrain_blocked(g1) or w.grid.is_terrain_blocked(g2):
+						continue
+				best_d = nd
+				exp_b = ng
+			if got != exp_b:
+				cf_ok = false
+	check(cf_ok, "CostField.next_cell O(1) coincide con búsqueda de 8 vecinos junto a muros")
+	var gap_cell := Vector2i(c.x + 3, c.y)
+	w.grid.place(gap_cell, "muro_madera")
+	var dyn_b := w.field.best_neighbor(w.grid, c.x + 4, c.y + 1)
+	check(w.field.version != w.grid.version and dyn_b != w.grid.idx(gap_cell.x, gap_cell.y),
+		"CostField.best_neighbor evita esquina recién bloqueada antes de recompute")
+
+	# 2. Índice O(1) _uid_to_idx y hash espacial enlazado en Swarm + consultas acotadas + WorldSave
+	var ws := _bare_world()
+	var sw := ws.swarm
+	var u_ids: Array[int] = []
+	for k in 6:
+		u_ids.append(sw.add("caminante", Vector2(c.x + 6.5 + float(k), c.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(c.x + 6.5 + float(k), c.y + 0.5), 4.0))
+	sw.damage_uid(u_ids[1], 9999.0) # elimina medio
+	sw.damage_uid(u_ids[5], 9999.0) # elimina último
+	var idx_ok := sw.index_of(u_ids[1]) == -1 and sw.index_of(u_ids[5]) == -1
+	for k in [0, 2, 3, 4]:
+		var zi := sw.index_of(u_ids[k])
+		if zi < 0 or sw.uid[zi] != u_ids[k]:
+			idx_ok = false
+	check(idx_ok, "ZombieSwarm._uid_to_idx mantiene consistencia O(1) tras swap-remove en medio y cola")
+
+	sw.knockback_uid(u_ids[2], Vector2(0, 1), 2.5, ws.grid)
+	var i2 := sw.index_of(u_ids[2])
+	var exp_c2 := clampi(int(sw.pos[i2].y), 0, sw._sp_h - 1) * sw._sp_w + clampi(int(sw.pos[i2].x), 0, sw._sp_w - 1)
+	check(sw._zcell[i2] == exp_c2, "knockback_uid reenlaza bucket espacial al cambiar de tile")
+
+	var ws_loaded := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(ws))))
+	check(ws_loaded.swarm.index_of(u_ids[2]) >= 0 and ws_loaded.swarm.nearest_uid(ws_loaded.swarm.pos[ws_loaded.swarm.index_of(u_ids[2])], 1.0) == u_ids[2],
+		"WorldSave reconstruye _uid_to_idx y hash espacial al cargar")
+
+	# Prueba de horda densa (150 zombies): step() mantiene _zcell exacto y consultas coinciden
+	var wh := _bare_world()
+	var hc := wh.grid.central
+	for k in 150:
+		var ang := float(k) * 0.41
+		var rad := 8.0 + float(k % 7) * 0.45
+		wh.swarm.add("caminante", Vector2(hc) + Vector2(cos(ang), sin(ang)) * rad, ZombieSwarm.Mode.MAP, Vector2(hc), 12.0)
+	for _t in 6:
+		wh.tick()
+	var spatial_ok := wh.swarm._used_cells.size() > 0
+	for zi in wh.swarm.count:
+		var zp := wh.swarm.pos[zi]
+		var zc := clampi(int(zp.y), 0, wh.swarm._sp_h - 1) * wh.swarm._sp_w + clampi(int(zp.x), 0, wh.swarm._sp_w - 1)
+		if wh.swarm._zcell[zi] != zc:
+			spatial_ok = false
+			break
+	check(spatial_ok, "hash espacial disperso conserva vínculo por tile para 150 zombies tras step()")
+	var qpos := Vector2(hc) + Vector2(9.0, 0.0)
+	var got_near := wh.swarm.nearest_uid(qpos, 10.0)
+	var exp_near := -1
+	var best_d2 := 100.0
+	for zi in wh.swarm.count:
+		var d2 := (wh.swarm.pos[zi] - qpos).length_squared()
+		if d2 < best_d2:
+			best_d2 = d2
+			exp_near = wh.swarm.uid[zi]
+	check(got_near == exp_near and got_near >= 0, "nearest_uid espacial devuelve exactamente el zombi más cercano")
+	var cone_uids := wh.swarm.uids_in_cone(qpos - Vector2(2.0, 0.0), Vector2(1.0, 0.0), 8.0, 0.6, 5)
+	check(cone_uids.size() > 0 and cone_uids.size() <= 5, "uids_in_cone espacial encuentra objetivos en cono")
+	wh.swarm.emit_noise(Vector2(hc) + Vector2(9.5, 0.0), 3.0)
+	check(wh.swarm.state[wh.swarm.index_of(got_near)] == 1, "emit_noise espacial alerta a zombies cercanos")
+	check(WorldCombat.nearest_visible_zombie(wh, Vector2(hc), 12.0) >= 0, "nearest_visible_zombie espacial detecta objetivo visible")
+	wh.sites.append({"nombre": "Sitio Prueba", "pos": Vector2(hc) + Vector2(9.5, 0.0), "founded": false})
+	check(not wh.site_cleared(wh.sites[0]), "site_cleared usa any_in_radius espacial y detecta ocupación")
+
+	# 3. Niebla incremental: skip estacionario, limpieza selectiva al moverse y respaldo externo
+	var wf := _bare_world()
+	wf.chars[0].pos = Vector2(wf.grid.central) + Vector2(24.5, 0.5)
+	wf._update_fog(true)
+	var fv0 := wf.fog_version
+	wf._update_fog()
+	check(wf.fog_version == fv0, "_update_fog omite recálculo cuando las fuentes de visión no cambian")
+	var far_left := wf.cell_of(wf.chars[0].pos)
+	wf.chars[0].pos += Vector2(14.0, 0.0)
+	wf._update_fog()
+	var exp_manual := 0
+	for b in wf.explored:
+		if b == 1:
+			exp_manual += 1
+	check(wf.fog_version == fv0 + 1 and not wf.cell_visible(far_left) and wf._explored_count == exp_manual,
+		"_update_fog incremental limpia celdas previas y mantiene _explored_count exacto")
+	# Respaldo ante modificación externa estilo demo_city (visible.fill(1) + fog_version += 1)
+	wf.visible.fill(1)
+	wf.explored.fill(1)
+	wf.fog_version += 1
+	wf.recount_explored()
+	wf._update_fog()
+	check(wf.cell_visible(wf.cell_of(wf.chars[0].pos)) and not wf.cell_visible(Vector2i(1, 1)),
+		"_update_fog limpia visible completo si fog_version fue alterado externamente")
+
 
 

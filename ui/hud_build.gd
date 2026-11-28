@@ -259,8 +259,11 @@ static func refresh_build_catalog(h) -> void:
 		if h._build_cat != "todas" and d.get("categoria", "") != h._build_cat:
 			continue
 		var pid: String = d["id"]
+		var is_active: bool = h.view.build_piece == pid
+		var can_pay: bool = h.world.can_afford(h.world.cost_of(pid))
 		var row := PanelContainer.new()
-		row.add_theme_stylebox_override("panel", h._panel_style(0.72))
+		var row_col := Color(0.45, 0.92, 0.62, 0.95) if is_active else (Color(0.22, 0.30, 0.34, 0.85) if can_pay else Color(0.55, 0.24, 0.24, 0.85))
+		row.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.068, 0.095, 0.11, 0.85) if is_active else Color(0.068, 0.084, 0.10, 0.72), row_col, 6, 8, 2 if is_active else 1))
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 6)
 		row.add_child(hb)
@@ -269,9 +272,11 @@ static func refresh_build_catalog(h) -> void:
 		hb.add_child(vbox)
 		var mat_id: String = d.get("material", "")
 		var title_l := Label.new()
-		title_l.text = "%s%s" % [d["nombre"], ("  [%s]" % mat_names[mat_id]) if mat_names.has(mat_id) else ""]
+		var afford_tag := "" if can_pay else "  (faltan mat.)"
+		var active_tag := "  [ACTIVA]" if is_active else ""
+		title_l.text = "%s%s%s%s" % [d["nombre"], ("  [%s]" % mat_names[mat_id]) if mat_names.has(mat_id) else "", active_tag, afford_tag]
 		title_l.add_theme_font_size_override("font_size", 14)
-		title_l.add_theme_color_override("font_color", mat_cols.get(mat_id, Color.WHITE))
+		title_l.add_theme_color_override("font_color", mat_cols.get(mat_id, Color.WHITE) if can_pay else Color(0.95, 0.52, 0.48))
 		vbox.add_child(title_l)
 		var stats: String = "Vida %d · %s · Obra %ds" % [d["vida"], h._format_cost_short(d["costo"]), d.get("tiempo_construccion", 0)]
 		if d.get("reembolso_completo", false):
@@ -297,14 +302,16 @@ static func refresh_build_catalog(h) -> void:
 		info_l.text = stats
 		info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		info_l.add_theme_font_size_override("font_size", 11)
-		info_l.add_theme_color_override("font_color", Color(0.82, 0.84, 0.86))
+		info_l.add_theme_color_override("font_color", Color(0.82, 0.84, 0.86) if can_pay else Color(0.68, 0.65, 0.65))
 		vbox.add_child(info_l)
 		var right_col := HBoxContainer.new()
 		right_col.add_theme_constant_override("separation", 2)
 		hb.add_child(right_col)
 		var pick := Button.new()
-		pick.text = "Elegir"
+		pick.text = "Activa" if is_active else "Elegir"
+		pick.focus_mode = Control.FOCUS_NONE
 		pick.custom_minimum_size = Vector2(64, 32)
+		pick.modulate = Color(0.55, 1.0, 0.72) if is_active else (Color.WHITE if can_pay else Color(1.0, 0.7, 0.7))
 		pick.pressed.connect(func():
 			h.view.pick_catalog_piece(pid)
 			h._build_panel.visible = false
@@ -317,6 +324,7 @@ static func refresh_build_catalog(h) -> void:
 		for slot in 9:
 			var sb := Button.new()
 			sb.text = str(slot + 1)
+			sb.focus_mode = Control.FOCUS_NONE
 			sb.custom_minimum_size = Vector2(22, 30)
 			sb.add_theme_font_size_override("font_size", 10)
 			sb.modulate = Color(0.45, 1.0, 0.55) if slot < h.view.hotbar.size() and h.view.hotbar[slot] == pid else Color.WHITE
@@ -377,6 +385,8 @@ static func update_info(h) -> void:
 		txt += " · %d en cola" % c.order_queue.size()
 	if sel.size() > 1:
 		txt += "  (+%d escoltando)" % (sel.size() - 1)
+	if not h.view._follow_cam:
+		txt += " · Cám. libre [Y]"
 	if not loot.is_empty():
 		txt += "\nLleva: " + ", ".join(loot)
 	h._info_label.text = txt

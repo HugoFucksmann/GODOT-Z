@@ -59,6 +59,9 @@ var _mini: Control
 var _mini_tex: ImageTexture
 var _mini_img: Image
 var _mini_version := -1
+var _mini_bytes := PackedByteArray()
+var _mini_prev_vis := PackedInt32Array()
+var _mini_sync_ver := -1
 var _mini_tip: Label
 var _tact_panel: PanelContainer
 var _tact_canvas: Control
@@ -355,13 +358,24 @@ func _build() -> void:
 	menu_b.pressed.connect(func(): menu_open_requested.emit())
 	ctrl_row.add_child(menu_b)
 
-	# Retratos
+	# Retratos en contenedor con scroll seguro para no solaparse con la barra inferior
+	var p_scroll := ScrollContainer.new()
+	p_scroll.anchor_left = 0.0
+	p_scroll.anchor_right = 0.0
+	p_scroll.anchor_top = 0.0
+	p_scroll.anchor_bottom = 1.0
+	p_scroll.offset_left = 8.0
+	p_scroll.offset_right = 294.0
+	p_scroll.offset_top = 42.0
+	p_scroll.offset_bottom = -114.0
+	p_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	p_scroll.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(p_scroll)
 	_portraits = VBoxContainer.new()
-	_portraits.position = Vector2(8, 42)
 	_portraits.custom_minimum_size = Vector2(276, 0)
 	_portraits.add_theme_constant_override("separation", 3)
 	_portraits.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_portraits)
+	p_scroll.add_child(_portraits)
 
 	# Avisos
 	_alerts = VBoxContainer.new()
@@ -391,7 +405,7 @@ func _build() -> void:
 	_cat_btn = Button.new()
 	_cat_btn.toggle_mode = true
 	_cat_btn.focus_mode = Control.FOCUS_NONE
-	_cat_btn.custom_minimum_size = Vector2(46, 36)
+	_cat_btn.custom_minimum_size = Vector2(41, 36)
 	_cat_btn.add_theme_font_size_override("font_size", 9)
 	_cat_btn.add_theme_stylebox_override("normal", hb_n)
 	_cat_btn.add_theme_stylebox_override("hover", hb_h)
@@ -402,7 +416,7 @@ func _build() -> void:
 		var b := Button.new()
 		b.toggle_mode = true
 		b.focus_mode = Control.FOCUS_NONE
-		b.custom_minimum_size = Vector2(46, 36)
+		b.custom_minimum_size = Vector2(40, 36)
 		b.add_theme_font_size_override("font_size", 9)
 		b.add_theme_stylebox_override("normal", hb_n)
 		b.add_theme_stylebox_override("hover", hb_h)
@@ -413,7 +427,7 @@ func _build() -> void:
 	_upgrade_btn = Button.new()
 	_upgrade_btn.toggle_mode = true
 	_upgrade_btn.focus_mode = Control.FOCUS_NONE
-	_upgrade_btn.custom_minimum_size = Vector2(48, 36)
+	_upgrade_btn.custom_minimum_size = Vector2(42, 36)
 	_upgrade_btn.add_theme_font_size_override("font_size", 9)
 	_upgrade_btn.add_theme_stylebox_override("normal", hb_n)
 	_upgrade_btn.add_theme_stylebox_override("hover", hb_h)
@@ -423,7 +437,7 @@ func _build() -> void:
 	_demolish_btn = Button.new()
 	_demolish_btn.toggle_mode = true
 	_demolish_btn.focus_mode = Control.FOCUS_NONE
-	_demolish_btn.custom_minimum_size = Vector2(48, 36)
+	_demolish_btn.custom_minimum_size = Vector2(42, 36)
 	_demolish_btn.add_theme_font_size_override("font_size", 9)
 	_demolish_btn.add_theme_stylebox_override("normal", hb_n)
 	_demolish_btn.add_theme_stylebox_override("hover", hb_h)
@@ -432,7 +446,7 @@ func _build() -> void:
 	bb.add_child(_demolish_btn)
 	_rep_btn = Button.new()
 	_rep_btn.focus_mode = Control.FOCUS_NONE
-	_rep_btn.custom_minimum_size = Vector2(48, 36)
+	_rep_btn.custom_minimum_size = Vector2(42, 36)
 	_rep_btn.add_theme_font_size_override("font_size", 9)
 	_rep_btn.add_theme_stylebox_override("normal", hb_n)
 	_rep_btn.add_theme_stylebox_override("hover", hb_h)
@@ -440,7 +454,7 @@ func _build() -> void:
 	bb.add_child(_rep_btn)
 	_hold_btn = Button.new()
 	_hold_btn.focus_mode = Control.FOCUS_NONE
-	_hold_btn.custom_minimum_size = Vector2(46, 36)
+	_hold_btn.custom_minimum_size = Vector2(41, 36)
 	_hold_btn.add_theme_font_size_override("font_size", 9)
 	_hold_btn.add_theme_stylebox_override("normal", hb_n)
 	_hold_btn.add_theme_stylebox_override("hover", hb_h)
@@ -448,7 +462,7 @@ func _build() -> void:
 	bb.add_child(_hold_btn)
 	_base_btn = Button.new()
 	_base_btn.focus_mode = Control.FOCUS_NONE
-	_base_btn.custom_minimum_size = Vector2(40, 36)
+	_base_btn.custom_minimum_size = Vector2(36, 36)
 	_base_btn.add_theme_font_size_override("font_size", 9)
 	_base_btn.add_theme_stylebox_override("normal", hb_n)
 	_base_btn.add_theme_stylebox_override("hover", hb_h)
@@ -457,7 +471,7 @@ func _build() -> void:
 	_equip_btn = Button.new()
 	_equip_btn.toggle_mode = true
 	_equip_btn.focus_mode = Control.FOCUS_NONE
-	_equip_btn.custom_minimum_size = Vector2(44, 36)
+	_equip_btn.custom_minimum_size = Vector2(40, 36)
 	_equip_btn.add_theme_font_size_override("font_size", 9)
 	_equip_btn.add_theme_stylebox_override("normal", hb_n)
 	_equip_btn.add_theme_stylebox_override("hover", hb_h)
@@ -467,19 +481,17 @@ func _build() -> void:
 	_transfer_btn = Button.new()
 	_transfer_btn.toggle_mode = true
 	_transfer_btn.focus_mode = Control.FOCUS_NONE
-	_transfer_btn.custom_minimum_size = Vector2(44, 36)
+	_transfer_btn.custom_minimum_size = Vector2(40, 36)
 	_transfer_btn.add_theme_font_size_override("font_size", 9)
 	_transfer_btn.add_theme_stylebox_override("normal", hb_n)
 	_transfer_btn.add_theme_stylebox_override("hover", hb_h)
 	_transfer_btn.add_theme_stylebox_override("pressed", hb_p)
-	_transfer_btn.text = "⇄\nInterc."
-	_transfer_btn.tooltip_text = "Intercambiar equipo, munición y carga entre dos personajes (≤ 5 tiles)"
 	_transfer_btn.pressed.connect(func(): toggle_transfer_panel())
 	bb.add_child(_transfer_btn)
 	_map_btn = Button.new()
 	_map_btn.toggle_mode = true
 	_map_btn.focus_mode = Control.FOCUS_NONE
-	_map_btn.custom_minimum_size = Vector2(42, 36)
+	_map_btn.custom_minimum_size = Vector2(38, 36)
 	_map_btn.add_theme_font_size_override("font_size", 9)
 	_map_btn.add_theme_stylebox_override("normal", hb_n)
 	_map_btn.add_theme_stylebox_override("hover", hb_h)
@@ -489,7 +501,7 @@ func _build() -> void:
 	_help_btn = Button.new()
 	_help_btn.toggle_mode = true
 	_help_btn.focus_mode = Control.FOCUS_NONE
-	_help_btn.custom_minimum_size = Vector2(44, 36)
+	_help_btn.custom_minimum_size = Vector2(39, 36)
 	_help_btn.add_theme_font_size_override("font_size", 9)
 	_help_btn.add_theme_stylebox_override("normal", hb_n)
 	_help_btn.add_theme_stylebox_override("hover", hb_h)
@@ -597,6 +609,7 @@ func _build() -> void:
 	bhdr.add_child(btitle)
 	var bclose := Button.new()
 	bclose.text = "Cerrar"
+	bclose.focus_mode = Control.FOCUS_NONE
 	bclose.pressed.connect(func():
 		_build_panel.visible = false
 		_release_focus())
@@ -609,6 +622,7 @@ func _build() -> void:
 		var cat_id: String = str(cat_pair[0])
 		var cb := Button.new()
 		cb.toggle_mode = true
+		cb.focus_mode = Control.FOCUS_NONE
 		cb.text = str(cat_pair[1])
 		cb.pressed.connect(func():
 			_build_cat = cat_id
@@ -650,6 +664,7 @@ func _build() -> void:
 	thdr.add_child(_tact_tip)
 	var tclose := Button.new()
 	tclose.text = "Cerrar"
+	tclose.focus_mode = Control.FOCUS_NONE
 	tclose.pressed.connect(func():
 		_tact_panel.visible = false
 		_release_focus())
@@ -742,6 +757,7 @@ func _build() -> void:
 	help_hdr.add_child(help_t)
 	var help_cls := Button.new()
 	help_cls.text = "Cerrar"
+	help_cls.focus_mode = Control.FOCUS_NONE
 	help_cls.pressed.connect(func():
 		_help_panel.visible = false
 		_release_focus())
@@ -803,6 +819,7 @@ func _build() -> void:
 	# Opciones (también por encima de _menu_overlay)
 	_options_panel = OptionsPanel.new()
 	_options_panel.visible = false
+	_options_panel.closed.connect(_release_focus)
 	_options_panel.settings_changed.connect(func():
 		options_changed.emit()
 		if _help_panel.visible:
@@ -951,7 +968,7 @@ func _process(delta: float) -> void:
 	_wave_bar.value = clampf(wave_span - wave_cd, 0.0, wave_span)
 	var secs := int(world.game_time)
 	var spd := sim_speed
-	_time_label.text = "Expl %d%% · Bajas %d · Pts %d · F%d · %02d:%02d" % [
+	_time_label.text = "Expl %d%% · Bajas %d · Pts %d · Furia %d · %02d:%02d" % [
 		int(world.explored_percent()), world.swarm.kills, int(round(world.progress())), world.fury_level(), secs / 60, secs % 60]
 	_pause_btn.text = "▶" if active_pause else "||"
 	_pause_btn.modulate = Color(1.0, 0.88, 0.35) if active_pause else Color.WHITE
@@ -1043,6 +1060,7 @@ func _sync_shortcut_labels() -> void:
 	var k_hold := GameSettings.key_name("hold")
 	var k_base := GameSettings.key_name("cycle_base")
 	var k_eq := GameSettings.key_name("equip")
+	var k_tr := GameSettings.key_name("transfer")
 	var k_map := GameSettings.key_name("tactical_map")
 	var k_help := GameSettings.key_name("help")
 	_pause_btn.tooltip_text = "Pausa activa (%s)" % k_pause
@@ -1061,6 +1079,8 @@ func _sync_shortcut_labels() -> void:
 	_base_btn.tooltip_text = "Alternar cámara entre Base Central y Puestos Avanzados (%s)" % k_base
 	_equip_btn.text = "%s\nEquipo" % _short_key("equip")
 	_equip_btn.tooltip_text = "Equipo, inventario y Banco de munición (%s)" % k_eq
+	_transfer_btn.text = "%s\nInterc." % _short_key("transfer")
+	_transfer_btn.tooltip_text = "Intercambiar equipo, munición y carga entre dos personajes (%s, ≤ 5 tiles)" % k_tr
 	_map_btn.text = "%s\nMapa" % _short_key("tactical_map")
 	_map_btn.tooltip_text = "Abrir mapa táctico completo (%s)" % k_map
 	_help_btn.text = "%s\nAyuda" % _short_key("help")

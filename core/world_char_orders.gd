@@ -582,10 +582,7 @@ static func evict_blocked_units(w, cell: Vector2i) -> void:
 		var z_free := free_cell_for_zombie(w, cell)
 		if z_free != cell:
 			var z_dest := Vector2(z_free) + Vector2(0.5, 0.5)
-			var sw: ZombieSwarm = w.swarm
-			for zi in sw.count:
-				if w.cell_of(sw.pos[zi]) == cell:
-					sw.pos[zi] = z_dest
+			w.swarm.evict_cell(cell, z_dest)
 
 
 static func do_gather(w, c: Character, dt: float) -> void:

@@ -34,9 +34,10 @@ static func handle_input(v, e: InputEvent) -> void:
 		on_key(v, e)
 	elif e is InputEventMouseButton:
 		on_mouse_button(v, e)
-	elif e is InputEventMouseMotion:
+	elif e is InputEventMouseMotion and not v.input_blocked:
 		if v._rotating:
 			v._cam_yaw -= e.relative.x * 0.006
+			v._cam_yaw_target = v._cam_yaw
 			v._cam_pitch = clampf(v._cam_pitch - e.relative.y * 0.25, v.CAM_MIN_PITCH, v.CAM_MAX_PITCH)
 			v._cam_pitch_target = v._cam_pitch
 			v._apply_camera_rig()
@@ -44,8 +45,14 @@ static func handle_input(v, e: InputEvent) -> void:
 			var yaw_b := Basis(Vector3.UP, v._cam_yaw)
 			var right := yaw_b * Vector3.RIGHT
 			var fwd := yaw_b * Vector3.BACK
-			var speed_scale := maxf(v._cam_dist * 0.0015, 0.012)
+			var vp_h := maxf(v.get_viewport().get_visible_rect().size.y if v.get_viewport() != null else 720.0, 360.0)
+			var fov_scale := tan(deg_to_rad(v._cam.fov if v._cam != null else 48.0) * 0.5) * 2.0
+			var speed_scale := maxf(v._cam_dist * fov_scale / vp_h * GameSettings.cam_speed, 0.012)
 			v._cam_pivot.position -= (right * e.relative.x + fwd * e.relative.y) * speed_scale
+			var max_x: float = float(v.world.grid.width) * v.TILE
+			var max_z: float = float(v.world.grid.height) * v.TILE
+			v._cam_pivot.position.x = clampf(v._cam_pivot.position.x, 0.0, max_x)
+			v._cam_pivot.position.z = clampf(v._cam_pivot.position.z, 0.0, max_z)
 
 
 static func on_key(v, e: InputEventKey) -> void:
@@ -60,15 +67,20 @@ static func on_key(v, e: InputEventKey) -> void:
 			v.get_viewport().set_input_as_handled()
 		elif e.alt_pressed:
 			if v._groups.has(i):
-				v.selected.clear()
+				var alive_grp: Array[int] = []
 				for id in v._groups[i]:
-					if int(id) < v.world.chars.size() and v.world.chars[int(id)].alive:
-						v.selected.append(int(id))
-				if not v.selected.is_empty() and not v.selected.has(v.controlled_id):
-					v.controlled_id = v.selected[0]
-				v._sync_followers_to_principal()
-				if v.active_controlled() != null:
-					v.focus_character(v.controlled_id, true)
+					var cid := int(id)
+					if cid >= 0 and cid < v.world.chars.size() and v.world.chars[cid].alive and not alive_grp.has(cid):
+						alive_grp.append(cid)
+				if alive_grp.is_empty():
+					v.flash("Grupo %d sin supervivientes vivos" % (i + 1))
+				else:
+					v.selected = alive_grp
+					if not v.selected.has(v.controlled_id):
+						v.controlled_id = v.selected[0]
+					v._sync_followers_to_principal()
+					if v.active_controlled() != null:
+						v.focus_character(v.controlled_id, true)
 			v.get_viewport().set_input_as_handled()
 		elif i < v.hotbar.size():
 			v.set_build_piece(v.hotbar[i])
@@ -140,7 +152,7 @@ static func on_key(v, e: InputEventKey) -> void:
 		v.hold_selected()
 		v.get_viewport().set_input_as_handled()
 	elif k == KEY_0:
-		v._cam_yaw = 0.0
+		v._cam_yaw_target = 0.0
 		if e.shift_pressed:
 			v._cam_pitch_target = v.CAM_RTS_PITCH
 			v._cam_dist_target = v.CAM_RTS_DIST
@@ -149,7 +161,6 @@ static func on_key(v, e: InputEventKey) -> void:
 			v._cam_pitch_target = v.CAM_DEFAULT_PITCH
 			v._cam_dist_target = v.CAM_DEFAULT_DIST
 			v.flash("Cámara RPG")
-		v._cam_pivot.rotation.y = v._cam_yaw
 		v.get_viewport().set_input_as_handled()
 	elif k == KEY_A and e.ctrl_pressed:
 		v.selected.clear()
@@ -213,10 +224,10 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 					var mt := mouse_tile(v)
 					v._last_drag_cell = Vector2i(floori(mt.x), floori(mt.y))
 					use_build_tool(v)
-				elif e.shift_pressed:
+				elif e.shift_pressed or v.sim_paused:
 					v._boxing = true
 					v._box_double_click = e.double_click
-					v._box_additive = true
+					v._box_additive = e.shift_pressed
 					v._box_screen_start = v.get_viewport().get_mouse_position()
 				else:
 					var mp: Vector2 = v.get_viewport().get_mouse_position()
@@ -235,9 +246,12 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 					if picked_c >= 0 and (picked_c != v.controlled_id or not v._follow_cam or v.camera_center().distance_to(v.world.chars[picked_c].pos) >= 1.5):
 						v._firing_held = false
 						v.focus_principal(picked_c)
-					elif not v.sim_paused:
+					else:
 						var ch: Character = v.active_controlled()
-						if ch != null and not v.world.is_operating(ch):
+						if ch != null and v.world.is_operating(ch):
+							v._firing_held = false
+							v._report("en_torre")
+						elif ch != null:
 							v._firing_held = true
 							v.world.cmd_manual_fire(ch.id, mouse_tile(v))
 						else:
@@ -497,7 +511,11 @@ static func update_camera(v, delta: float) -> void:
 		var rot := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
 		if rot != 0.0:
 			v._cam_yaw += rot * 1.8 * delta
+			v._cam_yaw_target = v._cam_yaw
 			v._cam_pivot.rotation.y = v._cam_yaw
+	if absf(angle_difference(v._cam_yaw, v._cam_yaw_target)) > 0.002:
+		v._cam_yaw = lerp_angle(v._cam_yaw, v._cam_yaw_target, minf(delta * 10.0, 1.0))
+		v._cam_pivot.rotation.y = v._cam_yaw
 	if v._follow_cam:
 		var ch: Character = v.active_controlled()
 		if ch != null:

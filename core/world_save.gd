@@ -334,6 +334,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		if zuid > max_uid:
 			max_uid = zuid
 	w.swarm._next_uid = maxi(int(d.get("next_uid", 1)), max_uid + 1)
+	w.swarm.rebuild_index()
 	w.swarm.kills = int(d.get("kills", 0))
 	w.swarm.trap_kills = int(d.get("trap_kills", 0))
 	w.reserve = _ints(d.get("reserve", {}))
@@ -349,6 +350,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 			w.reserve["metal"] = int(w.reserve.get("metal", 0)) + m_part
 	w.inventory = d.get("inventory", [])
 	w.explored = exp_raw
+	w.recount_explored()
 	w.game_time = float(d.get("time", 0.0))
 	w.day_time = float(d.get("day_time", w.day_time))
 	w._was_night = bool(d.get("was_night", w.is_night()))
@@ -361,5 +363,5 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	w._water_acc = float(d.get("water_acc", 0.0))
 	w._starving = bool(d.get("starving", false))
 	w._recompute_field()
-	w._update_fog()
+	w._update_fog(true)
 	return w

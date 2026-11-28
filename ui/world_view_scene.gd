@@ -393,8 +393,16 @@ static func make_decor(v) -> void:
 			continue
 		var roll := rng.randf()
 		var kind := "tree" if roll < 0.52 else ("bush" if roll < 0.74 else ("rock" if roll < 0.88 else ("dead_tree" if roll < 0.95 else "tree")))
-		v._decor_by_kind[kind].append({"p": p, "s": rng.randf_range(0.85, 1.35), "yaw": rng.randf() * TAU, "vis": -1})
+		var cx := clampi(int(p.x), 0, g.width - 1)
+		var cy := clampi(int(p.y), 0, g.height - 1)
+		var list_k: Array = v._decor_by_kind[kind]
+		var idx_k := list_k.size()
+		var dd := {"p": p, "s": rng.randf_range(0.85, 1.35), "yaw": rng.randf() * TAU, "vis": -1, "ci": cy * g.width + cx, "idx": idx_k}
+		list_k.append(dd)
 
+	v._decor_chunks.clear()
+	var ch_w := int((g.width + 15) / 16)
+	v._decor_chunk_w = ch_w
 	for kind in v._decor_by_kind:
 		var list: Array = v._decor_by_kind[kind]
 		var mm := MultiMesh.new()
@@ -407,6 +415,15 @@ static func make_decor(v) -> void:
 		mmi.material_override = Art.vcolor_material()
 		v.add_child(mmi)
 		v._decor_mm[kind] = mmi
+		for i in list.size():
+			var d: Dictionary = list[i]
+			var ci := int(d["ci"])
+			var cx := ci % g.width
+			var cy := int(ci / g.width)
+			var ch := (cy >> 4) * ch_w + (cx >> 4)
+			if not v._decor_chunks.has(ch):
+				v._decor_chunks[ch] = []
+			(v._decor_chunks[ch] as Array).append({"kind": kind, "d": d})
 
 
 static func make_zombies_mm(v) -> void:
@@ -641,38 +658,88 @@ static func update_atmosphere(v, delta: float) -> void:
 
 
 static func update_fog_texture(v) -> void:
-	v._fog_version = v.world.fog_version
-	var n: int = v.world.grid.width * v.world.grid.height
-	var data := PackedByteArray()
-	data.resize(n * 2)
-	for i in n:
-		data[i * 2] = 255 if v.world.explored[i] == 1 else 0
-		data[i * 2 + 1] = 255 if v.world.visible[i] == 1 else 0
-	v._fog_img.set_data(v.world.grid.width, v.world.grid.height, false, Image.FORMAT_RG8, data)
+	var w: World = v.world
+	var gw: int = w.grid.width
+	var gh: int = w.grid.height
+	var n: int = gw * gh
+	v._fog_version = w.fog_version
+	var can_inc: bool = v._fog_bytes.size() == n * 2 and v._fog_sync_ver >= 0 and w._fog_incremental_ver == w.fog_version
+	if not can_inc:
+		v._fog_bytes.resize(n * 2)
+		var exp_arr: PackedByteArray = w.explored
+		var vis_arr: PackedByteArray = w.visible
+		for i in n:
+			v._fog_bytes[i * 2] = 255 if exp_arr[i] == 1 else 0
+			v._fog_bytes[i * 2 + 1] = 255 if vis_arr[i] == 1 else 0
+		v._fog_img.set_data(gw, gh, false, Image.FORMAT_RG8, v._fog_bytes)
+		v._fog_tex.update(v._fog_img)
+		sync_decor_fog(v, true)
+		if w._fog_incremental_ver == w.fog_version:
+			v._fog_prev_vis = w._visible_cells.duplicate()
+			v._fog_sync_ver = w.fog_version
+		else:
+			v._fog_prev_vis = PackedInt32Array()
+			v._fog_sync_ver = -1
+		return
+
+	var prev_vis: PackedInt32Array = v._fog_prev_vis
+	var cur_vis: PackedInt32Array = w._visible_cells
+	for vi in prev_vis:
+		v._fog_bytes[vi * 2 + 1] = 0
+	for vi in cur_vis:
+		v._fog_bytes[vi * 2] = 255
+		v._fog_bytes[vi * 2 + 1] = 255
+	v._fog_img.set_data(gw, gh, false, Image.FORMAT_RG8, v._fog_bytes)
 	v._fog_tex.update(v._fog_img)
-	sync_decor_fog(v)
+	sync_decor_fog(v, false, prev_vis, cur_vis)
+	v._fog_prev_vis = cur_vis.duplicate()
+	v._fog_sync_ver = w.fog_version
 
 
-static func sync_decor_fog(v) -> void:
+static func _apply_decor_state(d: Dictionary, mm: MultiMesh, exp_arr: PackedByteArray, vis_arr: PackedByteArray, tile: float) -> void:
+	var ci := int(d["ci"])
+	var exp: bool = exp_arr[ci] == 1
+	var vis_now: bool = vis_arr[ci] == 1 if exp else false
+	var state := 2 if vis_now else (1 if exp else 0)
+	if int(d.get("vis", -1)) == state:
+		return
+	d["vis"] = state
+	var idx := int(d["idx"])
+	if state == 0:
+		mm.set_instance_transform(idx, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+	else:
+		var s: float = d["s"]
+		var b := Basis(Vector3.UP, d["yaw"]).scaled(Vector3(s, s, s))
+		var pos3 := Vector3(d["p"].x * tile, 0.0, d["p"].y * tile)
+		mm.set_instance_transform(idx, Transform3D(b, pos3))
+		var c := Color.WHITE if state == 2 else Color(0.45, 0.46, 0.52)
+		mm.set_instance_color(idx, c)
+
+
+static func sync_decor_fog(v, full_scan: bool = true, prev_vis: PackedInt32Array = PackedInt32Array(), cur_vis: PackedInt32Array = PackedInt32Array()) -> void:
 	var tile: float = v.TILE
-	for kind in v._decor_by_kind:
-		var list: Array = v._decor_by_kind[kind]
-		var mm: MultiMesh = v._decor_mm[kind].multimesh
-		for i in list.size():
-			var d: Dictionary = list[i]
-			var cell: Vector2i = v.world.cell_of(d["p"])
-			var exp: bool = v.world.cell_explored(cell)
-			var vis_now: bool = v.world.cell_visible(cell) if exp else false
-			var state := 2 if vis_now else (1 if exp else 0)
-			if int(d.get("vis", -1)) == state:
-				continue
-			d["vis"] = state
-			if state == 0:
-				mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
-			else:
-				var s: float = d["s"]
-				var b := Basis(Vector3.UP, d["yaw"]).scaled(Vector3(s, s, s))
-				var pos3 := Vector3(d["p"].x * tile, 0.0, d["p"].y * tile)
-				mm.set_instance_transform(i, Transform3D(b, pos3))
-				var c := Color.WHITE if state == 2 else Color(0.45, 0.46, 0.52)
-				mm.set_instance_color(i, c)
+	var exp_arr: PackedByteArray = v.world.explored
+	var vis_arr: PackedByteArray = v.world.visible
+	if full_scan or v._decor_chunk_w <= 0:
+		for kind in v._decor_by_kind:
+			var list: Array = v._decor_by_kind[kind]
+			var mm: MultiMesh = v._decor_mm[kind].multimesh
+			for d in list:
+				_apply_decor_state(d, mm, exp_arr, vis_arr, tile)
+		return
+	var gw: int = v.world.grid.width
+	var ch_w: int = v._decor_chunk_w
+	var touched := {}
+	for vi in prev_vis:
+		var ch := (int(vi / gw) >> 4) * ch_w + ((vi % gw) >> 4)
+		if v._decor_chunks.has(ch):
+			touched[ch] = true
+	for vi in cur_vis:
+		var ch := (int(vi / gw) >> 4) * ch_w + ((vi % gw) >> 4)
+		if v._decor_chunks.has(ch):
+			touched[ch] = true
+	for ch in touched:
+		var items: Array = v._decor_chunks[ch]
+		for entry in items:
+			var mm: MultiMesh = v._decor_mm[entry["kind"]].multimesh
+			_apply_decor_state(entry["d"], mm, exp_arr, vis_arr, tile)

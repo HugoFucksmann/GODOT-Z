@@ -112,26 +112,55 @@ static func _hover_char(v, screen_mp: Vector2) -> Dictionary:
 static func _hover_zombie(v, screen_mp: Vector2, tile_p: Vector2) -> Dictionary:
 	var w: World = v.world
 	var sw: ZombieSwarm = w.swarm
+	var vis_arr: PackedByteArray = w.visible
+	var gw: int = w.grid.width
+	var gh: int = w.grid.height
 	var best_i := -1
 	var bd_px := 28.0
-	for i in sw.count:
-		var zp := sw.pos[i]
-		if not w.cell_visible(w.cell_of(zp)):
-			continue
-		var d_px := WorldViewInput.screen_pos(v, zp, 0.85).distance_to(screen_mp)
-		if d_px < bd_px:
-			bd_px = d_px
-			best_i = i
-	if best_i < 0:
-		var bd2 := 0.85 * 0.85
+	var bd2 := 0.85 * 0.85
+	var best_tile_i := -1
+	if sw._sp_w > 0 and sw._sp_h > 0:
+		var rad := 4.5
+		var x0 := clampi(int(floor(tile_p.x - rad)), 0, sw._sp_w - 1)
+		var x1 := clampi(int(floor(tile_p.x + rad)), 0, sw._sp_w - 1)
+		var y0 := clampi(int(floor(tile_p.y - rad)), 0, sw._sp_h - 1)
+		var y1 := clampi(int(floor(tile_p.y + rad)), 0, sw._sp_h - 1)
+		for cy in range(y0, y1 + 1):
+			var row := cy * sw._sp_w
+			for cx in range(x0, x1 + 1):
+				if vis_arr[cy * gw + cx] == 0:
+					continue
+				var i := sw._cell_head[row + cx]
+				while i >= 0:
+					var zp := sw.pos[i]
+					var d_px := WorldViewInput.screen_pos(v, zp, 0.85).distance_to(screen_mp)
+					if d_px < bd_px:
+						bd_px = d_px
+						best_i = i
+					var d2 := (zp - tile_p).length_squared()
+					if d2 < bd2:
+						bd2 = d2
+						best_tile_i = i
+					i = sw._znext[i]
+		if best_i < 0:
+			best_i = best_tile_i
+	else:
 		for i in sw.count:
 			var zp := sw.pos[i]
-			if not w.cell_visible(w.cell_of(zp)):
+			var cx := clampi(int(zp.x), 0, gw - 1)
+			var cy := clampi(int(zp.y), 0, gh - 1)
+			if vis_arr[cy * gw + cx] == 0:
 				continue
+			var d_px := WorldViewInput.screen_pos(v, zp, 0.85).distance_to(screen_mp)
+			if d_px < bd_px:
+				bd_px = d_px
+				best_i = i
 			var d2 := (zp - tile_p).length_squared()
 			if d2 < bd2:
 				bd2 = d2
-				best_i = i
+				best_tile_i = i
+		if best_i < 0:
+			best_i = best_tile_i
 	if best_i < 0:
 		return {}
 

@@ -12,6 +12,7 @@ const CHAR_COLORS := [Color(0.25, 0.55, 0.9), Color(0.9, 0.55, 0.15), Color(0.65
 const HAIR_COLORS := [Color(0.2, 0.12, 0.07), Color(0.55, 0.35, 0.12), Color(0.1, 0.1, 0.12), Color(0.7, 0.6, 0.3), Color(0.35, 0.15, 0.1), Color(0.5, 0.5, 0.5)]
 const BUILD_ORDER := ["marco_madera", "muro_madera", "muro_piedra", "muro_metal", "puerta_madera", "trampa_pinchos", "alambre_puas", "torre_vigia", "torreta"]
 const MAX_ZOMBIES_PER_KIND := 600
+const MAX_ZOMBIES_HARD_CAP := 4096
 const MAX_DECALS := 160
 const EDGE_PAN_PX := 18.0
 const CAM_MIN_DIST := 4.5
@@ -46,12 +47,16 @@ var _cam: Camera3D
 var _cam_dist := CAM_DEFAULT_DIST
 var _cam_dist_target := CAM_DEFAULT_DIST
 var _cam_yaw := 0.0
+var _cam_yaw_target := 0.0
 var _cam_pitch := CAM_DEFAULT_PITCH
 var _cam_pitch_target := CAM_DEFAULT_PITCH
 
 var _fog_tex: ImageTexture
 var _fog_img: Image
 var _fog_version := -1
+var _fog_bytes := PackedByteArray()
+var _fog_prev_vis := PackedInt32Array()
+var _fog_sync_ver := -1
 var _grid_version := -1
 
 var _box_screen_start := Vector2.ZERO
@@ -65,6 +70,8 @@ var _t := 0.0
 
 var _decor_by_kind := {"tree": [], "dead_tree": [], "bush": [], "rock": []}
 var _decor_mm := {}
+var _decor_chunks := {}
+var _decor_chunk_w := 0
 var _zombie_mm: Array[MultiMeshInstance3D] = []
 var _decal_mm: MultiMeshInstance3D
 var _decals: Array = []             # {p: Vector2, age: float, r: float}
@@ -261,6 +268,7 @@ func apply_ui_state(st: Dictionary) -> void:
 	_follow_cam = bool(st.get("follow_cam", true))
 	if st.has("cam_yaw"):
 		_cam_yaw = float(st["cam_yaw"])
+		_cam_yaw_target = _cam_yaw
 	if st.has("cam_pitch"):
 		_cam_pitch = clampf(float(st["cam_pitch"]), CAM_MIN_PITCH, CAM_MAX_PITCH)
 		_cam_pitch_target = _cam_pitch
@@ -579,9 +587,9 @@ func is_flashlight_on() -> bool:
 	return _flashlight_on
 
 
-func _report(err: String) -> void:
+static func error_text(err: String) -> String:
 	if err == "":
-		return
+		return ""
 	var texts := {
 		"sin_materiales": "Faltan materiales", "fuera_de_radio": "Fuera del radio de construcción", "ocupado": "Tile ocupado",
 		"terreno_bloqueado": "No se puede construir sobre agua o muros del mapa",
@@ -601,7 +609,13 @@ func _report(err: String) -> void:
 		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
 		"destruida": "Esa comunidad fue destruida",
 	}
-	flash(texts.get(err, err))
+	return texts.get(err, err)
+
+
+func _report(err: String) -> void:
+	var txt := error_text(err)
+	if txt != "":
+		flash(txt)
 
 
 func _fmt_cost(d: Dictionary) -> String:

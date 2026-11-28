@@ -196,6 +196,7 @@ func refresh() -> void:
 	_shadows_cb.set_pressed_no_signal(GameSettings.shadows)
 	_cam_sl.set_value_no_signal(GameSettings.cam_speed)
 	_pause_cb.set_pressed_no_signal(GameSettings.active_pause)
+	_pause_cb.text = "Permitir pausa activa (%s)" % GameSettings.key_name("pause")
 	_hide_dir_cb.set_pressed_no_signal(GameSettings.hide_wave_direction)
 	for act in _key_btns:
 		var b: Button = _key_btns[act]

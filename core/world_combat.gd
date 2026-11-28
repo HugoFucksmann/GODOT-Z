@@ -95,6 +95,23 @@ static func nearest_visible_zombie(w, origin: Vector2, radius: float) -> int:
 	var sw: ZombieSwarm = w.swarm
 	var best_uid := -1
 	var best_d2 := radius * radius
+	if sw._sp_w > 0 and sw._sp_h > 0:
+		var x0 := clampi(int(floor(origin.x - radius)), 0, sw._sp_w - 1)
+		var x1 := clampi(int(floor(origin.x + radius)), 0, sw._sp_w - 1)
+		var y0 := clampi(int(floor(origin.y - radius)), 0, sw._sp_h - 1)
+		var y1 := clampi(int(floor(origin.y + radius)), 0, sw._sp_h - 1)
+		for cy in range(y0, y1 + 1):
+			var row := cy * sw._sp_w
+			for cx in range(x0, x1 + 1):
+				var i := sw._cell_head[row + cx]
+				while i >= 0:
+					var zp := sw.pos[i]
+					var d2 := origin.distance_squared_to(zp)
+					if d2 < best_d2 and has_los(w, origin, zp, false):
+						best_d2 = d2
+						best_uid = sw.uid[i]
+					i = sw._znext[i]
+		return best_uid
 	for i in sw.count:
 		var zp := sw.pos[i]
 		var d2 := origin.distance_squared_to(zp)
@@ -296,20 +313,49 @@ static func cmd_manual_fire(w, cid: int, aim_pos: Vector2) -> String:
 	var hit_z_pos := Vector2.ZERO
 	var hit_npc_id := -1
 	var hit_npc_pos := Vector2.ZERO
-	for i in sw.count:
-		var zp := sw.pos[i]
-		var v := zp - c.pos
-		var proj := v.dot(d_norm)
-		if proj <= 0.05 or proj > occ_range:
-			continue
-		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
-		var hit_r := 0.56 * sw.scale_of(i)
-		var cursor_lock := zp.distance_to(aim_pos) <= hit_r and proj <= occ_range
-		if ((perp <= hit_r and proj <= occ_range) or cursor_lock) and has_los(w, c.pos, zp, false):
-			if proj < best_proj:
-				best_proj = proj
-				hit_z_uid = sw.uid[i]
-				hit_z_pos = zp
+	var end_shot := c.pos + d_norm * occ_range
+	if sw._sp_w > 0 and sw._sp_h > 0:
+		var min_x := minf(c.pos.x, minf(end_shot.x, aim_pos.x)) - 1.5
+		var max_x := maxf(c.pos.x, maxf(end_shot.x, aim_pos.x)) + 1.5
+		var min_y := minf(c.pos.y, minf(end_shot.y, aim_pos.y)) - 1.5
+		var max_y := maxf(c.pos.y, maxf(end_shot.y, aim_pos.y)) + 1.5
+		var x0 := clampi(int(floor(min_x)), 0, sw._sp_w - 1)
+		var x1 := clampi(int(floor(max_x)), 0, sw._sp_w - 1)
+		var y0 := clampi(int(floor(min_y)), 0, sw._sp_h - 1)
+		var y1 := clampi(int(floor(max_y)), 0, sw._sp_h - 1)
+		for cy in range(y0, y1 + 1):
+			var row := cy * sw._sp_w
+			for cx in range(x0, x1 + 1):
+				var i := sw._cell_head[row + cx]
+				while i >= 0:
+					var zp := sw.pos[i]
+					var v := zp - c.pos
+					var proj := v.dot(d_norm)
+					if proj > 0.05 and proj <= occ_range:
+						var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
+						var hit_r := 0.56 * sw.scale_of(i)
+						var cursor_lock := zp.distance_to(aim_pos) <= hit_r
+						if ((perp <= hit_r) or cursor_lock) and has_los(w, c.pos, zp, false):
+							if proj < best_proj:
+								best_proj = proj
+								hit_z_uid = sw.uid[i]
+								hit_z_pos = zp
+					i = sw._znext[i]
+	else:
+		for i in sw.count:
+			var zp := sw.pos[i]
+			var v := zp - c.pos
+			var proj := v.dot(d_norm)
+			if proj <= 0.05 or proj > occ_range:
+				continue
+			var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
+			var hit_r := 0.56 * sw.scale_of(i)
+			var cursor_lock := zp.distance_to(aim_pos) <= hit_r and proj <= occ_range
+			if ((perp <= hit_r and proj <= occ_range) or cursor_lock) and has_los(w, c.pos, zp, false):
+				if proj < best_proj:
+					best_proj = proj
+					hit_z_uid = sw.uid[i]
+					hit_z_pos = zp
 	for npc in w.npcs:
 		if not npc["alive"] or npc["faction"] == "aliada":
 			continue

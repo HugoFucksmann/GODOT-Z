@@ -66,6 +66,7 @@ static func update_equipment(h) -> void:
 		hdr.add_child(tr_b)
 	var cls := Button.new()
 	cls.text = "Cerrar"
+	cls.focus_mode = Control.FOCUS_NONE
 	cls.pressed.connect(func():
 		h._equip_panel.visible = false
 		h._release_focus())
@@ -120,6 +121,7 @@ static func update_equipment(h) -> void:
 			if sl_v != "":
 				var ub := Button.new()
 				ub.text = "Quitar"
+				ub.focus_mode = Control.FOCUS_NONE
 				ub.add_theme_font_size_override("font_size", 10)
 				ub.pressed.connect(func(): h.view._report(h.world.cmd_unequip(char_id, sl_k)))
 				pair_box.add_child(ub)
@@ -143,6 +145,7 @@ static func update_equipment(h) -> void:
 				var loot_amt: int = int(sc.loot.get(k, 1))
 				var db := Button.new()
 				db.text = "Soltar %d %s" % [loot_amt, loot_k]
+				db.focus_mode = Control.FOCUS_NONE
 				db.add_theme_font_size_override("font_size", 11)
 				db.pressed.connect(func(): h.world.cmd_drop_loot(sc.id, loot_k, loot_amt))
 				drow.add_child(db)
@@ -151,6 +154,7 @@ static func update_equipment(h) -> void:
 				var ammo_amt: int = int(sc.ammo.get(k, 1))
 				var db := Button.new()
 				db.text = "Soltar %d %s" % [ammo_amt, ammo_k]
+				db.focus_mode = Control.FOCUS_NONE
 				db.add_theme_font_size_override("font_size", 11)
 				db.pressed.connect(func(): h.world.cmd_drop_loot(sc.id, ammo_k, ammo_amt))
 				drow.add_child(db)
@@ -171,6 +175,7 @@ static func update_equipment(h) -> void:
 		rrow.add_child(rl)
 		var rb := Button.new()
 		rb.text = "Fabricar"
+		rb.focus_mode = Control.FOCUS_NONE
 		rb.custom_minimum_size = Vector2(88, 26)
 		rb.disabled = not bench or not h.world.can_afford(rec["costo"])
 		var rec_id := str(rec["id"])
@@ -199,6 +204,7 @@ static func update_equipment(h) -> void:
 		var b := Button.new()
 		var qty_txt := " (x%d)" % cnt if cnt > 1 else ""
 		b.text = "Equipar " + item_label(h, item_id) + qty_txt
+		b.focus_mode = Control.FOCUS_NONE
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		b.disabled = target_c == null
@@ -246,6 +252,7 @@ static func refresh_community(h) -> void:
 	hdr.add_child(tl)
 	var cls := Button.new()
 	cls.text = "Cerrar"
+	cls.focus_mode = Control.FOCUS_NONE
 	cls.pressed.connect(func():
 		h._comm_panel.visible = false
 		h._release_focus())
@@ -268,6 +275,7 @@ static func refresh_community(h) -> void:
 	if not in_range and comm["alive"] and fac != "hostil":
 		var go_b := Button.new()
 		go_b.text = "Enviar seleccionado al campamento"
+		go_b.focus_mode = Control.FOCUS_NONE
 		go_b.disabled = h.view.selected_chars().is_empty()
 		go_b.pressed.connect(func():
 			var ids := []
@@ -297,6 +305,7 @@ static func refresh_community(h) -> void:
 			row.add_child(ol)
 			var ob := Button.new()
 			ob.text = "Intercambiar"
+			ob.focus_mode = Control.FOCUS_NONE
 			ob.disabled = not in_range or not h.world.can_afford(of["dar"])
 			var offer_i := oi
 			ob.pressed.connect(func():
@@ -314,6 +323,7 @@ static func refresh_community(h) -> void:
 		var gift_cost: Dictionary = h.world.bal.get("comunidades_ia", {}).get("costo_regalo", {"madera": 8, "metal": 4})
 		var gift_b := Button.new()
 		gift_b.text = "Regalar %s (+25 relación)" % h._format_cost(gift_cost)
+		gift_b.focus_mode = Control.FOCUS_NONE
 		gift_b.disabled = not in_range or not h.world.can_afford(gift_cost)
 		gift_b.pressed.connect(func():
 			var err: String = h.world.cmd_gift_community(h._comm_idx)
@@ -326,6 +336,7 @@ static func refresh_community(h) -> void:
 			var rec_cost: Dictionary = h.world.bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"madera": 10, "metal": 6, "comida": 6})
 			var rec_b := Button.new()
 			rec_b.text = "Reclutar aliado (%s)" % h._format_cost(rec_cost)
+			rec_b.focus_mode = Control.FOCUS_NONE
 			rec_b.disabled = not in_range or not h.world.can_afford(rec_cost)
 			rec_b.pressed.connect(func():
 				var err: String = h.world.cmd_recruit_community(h._comm_idx)
@@ -355,7 +366,10 @@ static func refresh_slots_panel(h) -> void:
 	hdr.add_child(t)
 	var cb := Button.new()
 	cb.text = "Cerrar"
-	cb.pressed.connect(func(): h._slots_panel.visible = false)
+	cb.focus_mode = Control.FOCUS_NONE
+	cb.pressed.connect(func():
+		h._slots_panel.visible = false
+		h._release_focus())
 	hdr.add_child(cb)
 
 	var slots: Array[int] = [-1, 0, 1, 2]
@@ -375,6 +389,7 @@ static func refresh_slots_panel(h) -> void:
 		row.add_child(lbl)
 		var sb := Button.new()
 		sb.text = "Guardar"
+		sb.focus_mode = Control.FOCUS_NONE
 		sb.custom_minimum_size = Vector2(82, 34)
 		sb.disabled = h.world.is_over
 		var sl := s
@@ -384,12 +399,14 @@ static func refresh_slots_panel(h) -> void:
 		row.add_child(sb)
 		var lb := Button.new()
 		lb.text = "Cargar"
+		lb.focus_mode = Control.FOCUS_NONE
 		lb.custom_minimum_size = Vector2(82, 34)
 		lb.disabled = sum.is_empty()
 		lb.pressed.connect(func(): h.load_slot_requested.emit(sl))
 		row.add_child(lb)
 		var db := Button.new()
 		db.text = "Borrar"
+		db.focus_mode = Control.FOCUS_NONE
 		db.custom_minimum_size = Vector2(74, 34)
 		db.disabled = sum.is_empty()
 		db.pressed.connect(func():
@@ -418,7 +435,7 @@ Cámara (estilo RPG / Táctica)
   Rueda: zoom (cerca = vista RPG, lejos = táctica) · Q/R o Shift+medio: rotar/inclinar 3D · 0: vista RPG · Shift+0: vista táctica · Y: seguir PJ (Shift+Y alterna) · Home/%s: bases
 
 Órdenes RTS al Escuadrón
-  Shift + clic izquierdo (o arrastre): seleccionar varios personajes para órdenes grupales
+  Shift + clic izquierdo (o arrastre directo en pausa activa): seleccionar varios personajes para órdenes grupales
   Clic derecho contextual:
       suelo = mover · Shift+clic derecho = avanzar atacando · Ctrl+clic derecho = ENCOLAR orden
       zombie / saqueador hostil = atacar · caja o cuerpo = saquear · árbol/roca/chatarra = recolectar
@@ -441,7 +458,7 @@ Ciclo Día/Noche, Jefes y Comunidades
   Visitá comunidades cercanas para comerciar, hacer regalos (ganar relación y reclutar aliados) o combatir saqueadores hostiles.
 
 Atajos configurables (modificalos en Opciones)
-  %s: pausa activa · %s: mapa táctico · %s: cambiar base (Home: Central) · %s: guardia
+  %s: pausa activa · %s: intercambio PJs · %s: mapa táctico · %s: cambiar base (Home: Central) · %s: guardia
   %s: curar · %s: silencio · Ctrl+S: guardar · +/-: velocidad · Ctrl+A: todos · Ctrl/Alt+1-9 grupos
 """ % [
 		GameSettings.key_name("dodge"),
@@ -453,6 +470,7 @@ Atajos configurables (modificalos en Opciones)
 		GameSettings.key_name("repair"),
 		GameSettings.key_name("equip"),
 		GameSettings.key_name("pause"),
+		GameSettings.key_name("transfer"),
 		GameSettings.key_name("tactical_map"),
 		GameSettings.key_name("cycle_base"),
 		GameSettings.key_name("hold"),
