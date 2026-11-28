@@ -2,10 +2,6 @@ class_name WorldView
 extends Node3D
 ## Vista 3D del mundo: coordina la escena 3D, entrada, sincronización de entidades y efectos visuales.
 
-signal equipment_toggled
-signal help_toggled
-signal build_menu_toggled
-signal tactical_map_toggled
 signal community_clicked(comm_idx: int)
 signal hotbar_changed
 signal order_failed(text: String)
@@ -42,7 +38,6 @@ var hotbar: Array[String] = []
 var _hotbar_cursor := 0
 var show_help := true
 var input_blocked := false
-var hard_input_blocked := false
 var sim_paused := false
 
 var _cam_pivot: Node3D
@@ -528,6 +523,18 @@ func assign_hotbar_slot(slot: int, id: String) -> void:
 	hotbar_changed.emit()
 
 
+func cancel_build_mode() -> bool:
+	if build_piece == "" and not demolish and not upgrade_mode:
+		return false
+	build_piece = ""
+	demolish = false
+	upgrade_mode = false
+	_drag_building = false
+	_drag_upgrading = false
+	_last_drag_cell = Vector2i(-999, -999)
+	return true
+
+
 func repair_damaged_selected() -> void:
 	var ids: Array = []
 	for c in selected_chars():
@@ -607,8 +614,8 @@ func _fmt_cost(d: Dictionary) -> String:
 
 # ------------------------------------------------------------------ ciclo de entrada y frame
 
-func _unhandled_input(e: InputEvent) -> void:
-	WorldViewInput.unhandled_input(self, e)
+func handle_input(e: InputEvent) -> void:
+	WorldViewInput.handle_input(self, e)
 
 
 func _process(delta: float) -> void:

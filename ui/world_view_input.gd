@@ -27,7 +27,7 @@ static func screen_pos(v, tile_p: Vector2, height: float = 0.8) -> Vector2:
 	return v._cam.unproject_position(p3)
 
 
-static func unhandled_input(v, e: InputEvent) -> void:
+static func handle_input(v, e: InputEvent) -> void:
 	if v.world == null:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -49,19 +49,9 @@ static func unhandled_input(v, e: InputEvent) -> void:
 
 
 static func on_key(v, e: InputEventKey) -> void:
-	if v.hard_input_blocked:
+	if v.input_blocked:
 		return
 	var k := e.keycode
-	if v.input_blocked:
-		if k == GameSettings.key_of("build_menu") or k == KEY_TAB:
-			v.build_menu_toggled.emit()
-		elif k == GameSettings.key_of("equip"):
-			v.equipment_toggled.emit()
-		elif k == GameSettings.key_of("tactical_map"):
-			v.tactical_map_toggled.emit()
-		elif k == GameSettings.key_of("help"):
-			v.help_toggled.emit()
-		return
 	if k >= KEY_1 and k <= KEY_9:
 		var i := k - KEY_1
 		if e.ctrl_pressed:
@@ -106,17 +96,6 @@ static func on_key(v, e: InputEventKey) -> void:
 	elif k == GameSettings.key_of("upgrade"):
 		v.set_upgrade_mode(not v.upgrade_mode)
 		v.get_viewport().set_input_as_handled()
-	elif k == GameSettings.key_of("build_menu") or k == KEY_TAB:
-		v.build_menu_toggled.emit()
-		v.get_viewport().set_input_as_handled()
-	elif k == KEY_ESCAPE:
-		if v.build_piece != "" or v.demolish or v.upgrade_mode:
-			v.build_piece = ""
-			v.demolish = false
-			v.upgrade_mode = false
-			v._drag_building = false
-			v._drag_upgrading = false
-			v.get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("heal"):
 		var healed := false
 		var primary: Character = v.active_controlled()
@@ -138,7 +117,7 @@ static func on_key(v, e: InputEventKey) -> void:
 					v._report(v.world.cmd_heal(sel[0].id))
 		v.get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("dodge"):
-		if not v.input_blocked and not v.sim_paused:
+		if not v.sim_paused:
 			var ch: Character = v.active_controlled()
 			if ch != null:
 				var d := manual_move_vector(v)
@@ -171,15 +150,6 @@ static func on_key(v, e: InputEventKey) -> void:
 			v._cam_dist_target = v.CAM_DEFAULT_DIST
 			v.flash("Cámara RPG")
 		v._cam_pivot.rotation.y = v._cam_yaw
-		v.get_viewport().set_input_as_handled()
-	elif k == GameSettings.key_of("equip"):
-		v.equipment_toggled.emit()
-		v.get_viewport().set_input_as_handled()
-	elif k == GameSettings.key_of("tactical_map"):
-		v.tactical_map_toggled.emit()
-		v.get_viewport().set_input_as_handled()
-	elif k == GameSettings.key_of("help"):
-		v.help_toggled.emit()
 		v.get_viewport().set_input_as_handled()
 	elif k == KEY_A and e.ctrl_pressed:
 		v.selected.clear()
@@ -291,14 +261,7 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 					v._boxing = false
 					v._box_double_click = false
 					v._box_additive = false
-				if v.build_piece != "" or v.demolish or v.upgrade_mode:
-					v.build_piece = ""
-					v.demolish = false
-					v.upgrade_mode = false
-					v._drag_building = false
-					v._drag_upgrading = false
-					v._last_drag_cell = Vector2i(-999, -999)
-				else:
+				if not v.cancel_build_mode():
 					context_order(v, mouse_tile(v), e.shift_pressed, e.ctrl_pressed)
 				v.get_viewport().set_input_as_handled()
 

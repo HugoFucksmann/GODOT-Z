@@ -38,6 +38,7 @@ func _ready() -> void:
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(world, view)
+	hud.sim_speed = speed
 
 	sfx = Sfx.new()
 	add_child(sfx)
@@ -102,51 +103,85 @@ func _set_menu(open: bool) -> void:
 			vp.gui_release_focus()
 
 func _unhandled_input(e: InputEvent) -> void:
+	if world == null or world.is_over:
+		return
+	var hard_modal := menu_open or (hud != null and hud.has_hard_modal())
 	if e is InputEventKey and e.pressed and not e.echo:
-		if world != null and world.is_over:
-			return
-		var hard_modal := menu_open or (hud != null and hud.has_hard_modal())
-		if e.keycode == KEY_ESCAPE:
+		var k := e.keycode
+		if k == KEY_ESCAPE:
 			if hud != null and hud.close_top_modal():
+				get_viewport().set_input_as_handled()
+			elif not hard_modal and view != null and view.cancel_build_mode():
 				get_viewport().set_input_as_handled()
 			else:
 				_set_menu(not menu_open)
 				get_viewport().set_input_as_handled()
-		elif hard_modal:
 			return
-		elif e.keycode == GameSettings.key_of("pause"):
+		if hard_modal:
+			return
+		if k == GameSettings.key_of("pause"):
 			if world.active_pause_allowed():
 				paused = not paused
 			else:
 				view.flash("La pausa activa está desactivada en Opciones")
 			get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_S and e.ctrl_pressed:
+			return
+		if k == KEY_S and e.ctrl_pressed:
 			_save("Partida guardada")
 			get_viewport().set_input_as_handled()
-		elif e.keycode == GameSettings.key_of("mute"):
+			return
+		if k == GameSettings.key_of("mute"):
 			sfx.muted = not sfx.muted
 			GameSettings.muted = sfx.muted
 			GameSettings.save_cfg()
 			sfx.apply_settings()
 			view.flash("Sonido " + ("apagado" if sfx.muted else "encendido"))
 			get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_EQUAL or e.keycode == KEY_KP_ADD:
+			return
+		if k == KEY_EQUAL or k == KEY_KP_ADD:
 			speed = minf(speed * 2.0, 4.0)
 			view.flash("Velocidad x%s" % ("%.1f" % speed if speed < 1.0 else "%d" % int(round(speed))))
 			get_viewport().set_input_as_handled()
-		elif e.keycode == KEY_MINUS or e.keycode == KEY_KP_SUBTRACT:
+			return
+		if k == KEY_MINUS or k == KEY_KP_SUBTRACT:
 			speed = maxf(speed / 2.0, 0.5)
 			view.flash("Velocidad x%s" % ("%.1f" % speed if speed < 1.0 else "%d" % int(round(speed))))
 			get_viewport().set_input_as_handled()
+			return
+		if hud != null:
+			if k == GameSettings.key_of("build_menu") or k == KEY_TAB:
+				hud.toggle_build_panel()
+				get_viewport().set_input_as_handled()
+				return
+			if k == GameSettings.key_of("equip"):
+				hud.toggle_equip_panel()
+				get_viewport().set_input_as_handled()
+				return
+			if k == GameSettings.key_of("tactical_map"):
+				hud.toggle_tactical_map()
+				get_viewport().set_input_as_handled()
+				return
+			if k == GameSettings.key_of("help"):
+				hud.toggle_help_panel()
+				get_viewport().set_input_as_handled()
+				return
+			if hud.has_blocking_modal():
+				return
+	if view != null:
+		if hard_modal:
+			if e is InputEventMouseButton and not e.pressed:
+				view.handle_input(e)
+			return
+		view.handle_input(e)
 
 func _process(delta: float) -> void:
 	if not world.active_pause_allowed():
 		paused = false
 	hud.active_pause = paused
+	hud.sim_speed = speed
 	if view != null:
 		view.sim_paused = paused or menu_open or world.is_over
-		view.hard_input_blocked = menu_open or world.is_over or hud.has_hard_modal()
-		view.input_blocked = view.hard_input_blocked or hud.has_blocking_modal()
+		view.input_blocked = menu_open or world.is_over or hud.has_blocking_modal()
 		if view.input_blocked and not _was_input_blocked:
 			view.clear_manual_input()
 		_was_input_blocked = view.input_blocked

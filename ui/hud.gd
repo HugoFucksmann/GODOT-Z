@@ -21,6 +21,7 @@ var world: World
 var view: WorldView
 var paused_menu := false          # lo maneja game.gd
 var active_pause := false         # pausa activa
+var sim_speed := 1.0              # velocidad actual sincronizada desde game.gd
 
 var _root: Control
 var _res_lbls := {}
@@ -96,10 +97,6 @@ func setup(w: World, v: WorldView) -> void:
 	world.community_updated.connect(func(idx: int):
 		if _comm_panel.visible and idx == _comm_idx:
 			_refresh_community())
-	view.equipment_toggled.connect(_toggle_equip_panel)
-	view.help_toggled.connect(_toggle_help_panel)
-	view.build_menu_toggled.connect(_toggle_build_panel)
-	view.tactical_map_toggled.connect(_toggle_tactical_map)
 	view.community_clicked.connect(_open_community)
 	view.hotbar_changed.connect(_sync_hotbar)
 	options_changed.connect(_sync_shortcut_labels)
@@ -122,7 +119,7 @@ func close_gameplay_modals() -> void:
 		_comm_panel.visible = false
 	_release_focus()
 
-func _toggle_build_panel() -> void:
+func toggle_build_panel() -> void:
 	var want := not _build_panel.visible
 	if want:
 		_close_toggle_panels(_build_panel)
@@ -131,7 +128,7 @@ func _toggle_build_panel() -> void:
 		_release_focus()
 	_build_panel.visible = want
 
-func _toggle_equip_panel() -> void:
+func toggle_equip_panel() -> void:
 	var want := not _equip_panel.visible
 	if want:
 		_close_toggle_panels(_equip_panel)
@@ -140,7 +137,7 @@ func _toggle_equip_panel() -> void:
 		_release_focus()
 	_equip_panel.visible = want
 
-func _toggle_help_panel() -> void:
+func toggle_help_panel() -> void:
 	var want := not _help_panel.visible
 	if want:
 		_close_toggle_panels(_help_panel)
@@ -189,7 +186,7 @@ func close_top_modal() -> bool:
 		return true
 	return false
 
-func _toggle_tactical_map() -> void:
+func toggle_tactical_map() -> void:
 	var want := not _tact_panel.visible
 	if want:
 		_close_toggle_panels(_tact_panel)
@@ -363,7 +360,7 @@ func _build() -> void:
 	_cat_btn.add_theme_stylebox_override("normal", hb_n)
 	_cat_btn.add_theme_stylebox_override("hover", hb_h)
 	_cat_btn.add_theme_stylebox_override("pressed", hb_p)
-	_cat_btn.pressed.connect(_toggle_build_panel)
+	_cat_btn.pressed.connect(toggle_build_panel)
 	bb.add_child(_cat_btn)
 	for slot in 9:
 		var b := Button.new()
@@ -429,7 +426,7 @@ func _build() -> void:
 	_equip_btn.add_theme_stylebox_override("normal", hb_n)
 	_equip_btn.add_theme_stylebox_override("hover", hb_h)
 	_equip_btn.add_theme_stylebox_override("pressed", hb_p)
-	_equip_btn.pressed.connect(_toggle_equip_panel)
+	_equip_btn.pressed.connect(toggle_equip_panel)
 	bb.add_child(_equip_btn)
 	_map_btn = Button.new()
 	_map_btn.toggle_mode = true
@@ -439,7 +436,7 @@ func _build() -> void:
 	_map_btn.add_theme_stylebox_override("normal", hb_n)
 	_map_btn.add_theme_stylebox_override("hover", hb_h)
 	_map_btn.add_theme_stylebox_override("pressed", hb_p)
-	_map_btn.pressed.connect(_toggle_tactical_map)
+	_map_btn.pressed.connect(toggle_tactical_map)
 	bb.add_child(_map_btn)
 	_help_btn = Button.new()
 	_help_btn.toggle_mode = true
@@ -449,7 +446,7 @@ func _build() -> void:
 	_help_btn.add_theme_stylebox_override("normal", hb_n)
 	_help_btn.add_theme_stylebox_override("hover", hb_h)
 	_help_btn.add_theme_stylebox_override("pressed", hb_p)
-	_help_btn.pressed.connect(_toggle_help_panel)
+	_help_btn.pressed.connect(toggle_help_panel)
 	bb.add_child(_help_btn)
 
 	_info_label = Label.new()
@@ -970,8 +967,7 @@ func _process(delta: float) -> void:
 	_wave_bar.max_value = wave_span
 	_wave_bar.value = clampf(wave_span - wave_cd, 0.0, wave_span)
 	var secs := int(world.game_time)
-	var spd_v: Variant = get_parent().get("speed") if get_parent() != null else null
-	var spd := float(spd_v) if spd_v != null else 1.0
+	var spd := sim_speed
 	_time_label.text = "Expl %d%% · Bajas %d · Pts %d · F%d · %02d:%02d" % [
 		int(world.explored_percent()), world.swarm.kills, int(round(world.progress())), world.fury_level(), secs / 60, secs % 60]
 	_pause_btn.text = "▶" if active_pause else "||"
@@ -1941,11 +1937,7 @@ func _on_mini_input(e: InputEvent) -> void:
 	if down:
 		view.center_on(tile_p)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_RIGHT:
-		if view.build_piece != "" or view.demolish or view.upgrade_mode:
-			view.build_piece = ""
-			view.demolish = false
-			view.upgrade_mode = false
-		else:
+		if not view.cancel_build_mode():
 			view.order_move_at(tile_p, e.shift_pressed, e.ctrl_pressed)
 
 func _on_tactical_input(e: InputEvent) -> void:
