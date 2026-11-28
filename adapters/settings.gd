@@ -15,6 +15,8 @@ const DEFAULT_KEYS := {
 	"tactical_map": KEY_T,
 	"cycle_base": KEY_B,
 	"heal": KEY_C,
+	"dodge": KEY_F,
+	"flashlight": KEY_L,
 	"help": KEY_H,
 	"mute": KEY_M,
 }
@@ -30,6 +32,8 @@ const KEY_LABELS := {
 	"tactical_map": "Mapa táctico",
 	"cycle_base": "Cambiar base",
 	"heal": "Curar seleccionado",
+	"dodge": "Esquivar / rodar",
+	"flashlight": "Linterna",
 	"help": "Ayuda",
 	"mute": "Silenciar sonido",
 }

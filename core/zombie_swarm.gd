@@ -29,6 +29,8 @@ var wander_t := PackedFloat32Array()
 var wander_goal := PackedVector2Array()
 var slow_t := PackedFloat32Array()
 var slow_mul := PackedFloat32Array()
+var alert_pos := PackedVector2Array()
+var alert_t := PackedFloat32Array()
 
 var engage_radius_wave := 2.0            # un zombie de oleada ataca personajes a esta distancia
 var mult_speed := [1.0, 1.0]             # por modo (furia + noche)
@@ -89,14 +91,16 @@ func add(type_id: String, p: Vector2, m: int = Mode.WAVE, home_pos: Vector2 = Ve
 	wander_goal.append(p)
 	slow_t.append(0.0)
 	slow_mul.append(1.0)
+	alert_pos.append(p)
+	alert_t.append(0.0)
 	count += 1
 	_next_uid += 1
 	return _next_uid - 1
 
 func clear() -> void:
-	for a in [pos, home, wander_goal]:
+	for a in [pos, home, wander_goal, alert_pos]:
 		a.clear()
-	for a in [hp, cooldown, speed_mul, zone_r, wander_t, slow_t, slow_mul]:
+	for a in [hp, cooldown, speed_mul, zone_r, wander_t, slow_t, slow_mul, alert_t]:
 		a.clear()
 	for a in [kind, mode, state, uid]:
 		a.clear()
@@ -132,6 +136,8 @@ func _remove(i: int) -> void:
 	wander_t[i] = wander_t[last]
 	slow_t[i] = slow_t[last]
 	slow_mul[i] = slow_mul[last]
+	alert_pos[i] = alert_pos[last]
+	alert_t[i] = alert_t[last]
 	kind[i] = kind[last]
 	mode[i] = mode[last]
 	state[i] = state[last]
@@ -146,6 +152,8 @@ func _remove(i: int) -> void:
 	wander_t.resize(last)
 	slow_t.resize(last)
 	slow_mul.resize(last)
+	alert_pos.resize(last)
+	alert_t.resize(last)
 	kind.resize(last)
 	mode.resize(last)
 	state.resize(last)
@@ -182,6 +190,19 @@ func nearest_uid(p: Vector2, radius: float) -> int:
 			bd = d2
 			best = uid[i]
 	return best
+
+## Alerta a los zombies del mapa dentro de `radius` hacia el origen del ruido (disparos, carreras).
+func emit_noise(origin: Vector2, radius: float) -> void:
+	if radius <= 0.0:
+		return
+	var r2 := radius * radius
+	for i in count:
+		if mode[i] != Mode.MAP:
+			continue
+		if (pos[i] - origin).length_squared() <= r2:
+			state[i] = 1
+			alert_pos[i] = origin
+			alert_t[i] = 6.5
 
 ## Empuja un zombie hacia atrás si existe y sigue vivo.
 func knockback_uid(zombie_uid: int, dir: Vector2, dist: float, grid: Grid) -> void:
@@ -249,6 +270,7 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 					tgt = c
 		if tgt >= 0:
 			state[i] = 1
+			alert_t[i] = 0.0
 			if td <= ATTACK_CHAR * ATTACK_CHAR:
 				if cooldown[i] <= 0.0:
 					char_dmg[tgt] += _dmg_char[k] * mult_dmg[m]
@@ -256,18 +278,26 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 			elif _step_toward(i, p, cpos[tgt], sp, grid) < 0:
 				continue
 		elif m == Mode.MAP:
-			state[i] = 0
-			wander_t[i] -= dt
-			if wander_t[i] <= 0.0:
-				wander_t[i] = _rng.randf_range(3.0, 8.0)
-				if _rng.randf() < 0.4:
-					wander_goal[i] = p
-				else:
-					var a := _rng.randf() * TAU
-					wander_goal[i] = home[i] + Vector2(cos(a), sin(a)) * _rng.randf() * zone_r[i]
-			if (wander_goal[i] - p).length_squared() > 0.09:
-				if _step_toward(i, p, wander_goal[i], sp * WANDER_SPEED, grid) < 0:
+			if alert_t[i] > 0.0:
+				alert_t[i] -= dt
+				state[i] = 1
+				if (alert_pos[i] - p).length_squared() <= 1.44:
+					alert_t[i] = 0.0
+				elif _step_toward(i, p, alert_pos[i], sp * 0.9, grid) < 0:
 					continue
+			else:
+				state[i] = 0
+				wander_t[i] -= dt
+				if wander_t[i] <= 0.0:
+					wander_t[i] = _rng.randf_range(3.0, 8.0)
+					if _rng.randf() < 0.4:
+						wander_goal[i] = p
+					else:
+						var a := _rng.randf() * TAU
+						wander_goal[i] = home[i] + Vector2(cos(a), sin(a)) * _rng.randf() * zone_r[i]
+				if (wander_goal[i] - p).length_squared() > 0.09:
+					if _step_toward(i, p, wander_goal[i], sp * WANDER_SPEED, grid) < 0:
+						continue
 		else:
 			var cx := int(p.x)
 			var cy := int(p.y)

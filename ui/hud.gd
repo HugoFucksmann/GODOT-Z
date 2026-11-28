@@ -263,7 +263,7 @@ func _build() -> void:
 	# Retratos
 	_portraits = VBoxContainer.new()
 	_portraits.position = Vector2(8, 48)
-	_portraits.custom_minimum_size = Vector2(246, 0)
+	_portraits.custom_minimum_size = Vector2(280, 0)
 	_portraits.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_portraits)
 
@@ -656,13 +656,16 @@ Objetivo: sobrevivir el mayor número de días y oleadas defendiendo tu BASE CEN
 Si cae la base central o mueren todos tus personajes, termina la partida.
 
 Combate Manual y Movimiento Directo
-  Flechas (↑ ↓ ← →) o WASD: mover directamente al superviviente activo
-  Mouse + Clic izquierdo: apuntar con la mira y disparar / golpear (mantener para ráfaga)
-  F1-F6 o clic en retrato: cambiar de superviviente activo (doble clic/toque o Y: centrar cámara)
+  Flechas (↑ ↓ ← →) o WASD: mover directamente al superviviente principal (Shift: esprintar)
+  %s: esquivar / rodar (evita golpes cuerpo a cuerpo) · %s: encender / apagar linterna
+  Mouse + Clic izquierdo: apuntar con la mira y disparar / golpear (clic sobre otro PJ lo enfoca y sigue)
+  F1-F6 o clic en tarjeta: elegir PJ principal y llevar la cámara hacia él (la cámara lo sigue automáticamente)
+  Botón Seguir / Shift+clic en tarjeta: activar o desactivar compañeros extra para que escolten al principal
+  Botón Dist. / Mele en tarjeta: configurar si usa arma a distancia (con munición) o cuerpo a cuerpo sin gastar balas (arco/mele son sigilosos)
 
-Cámara (estilo Dota 2)
-  Mouse contra los bordes de pantalla o botón del medio: mover la cámara
-  Rueda: zoom · Q/R o Shift+medio: rotar 3D · 0: resetear vista · Y: centrar personaje (Shift+Y seguir) · Home/%s: bases
+Cámara (estilo RPG / Táctica)
+  Mouse contra los bordes de pantalla o botón del medio: mover la cámara (pausa el seguimiento)
+  Rueda: zoom (cerca = vista RPG, lejos = táctica) · Q/R o Shift+medio: rotar/inclinar 3D · 0: vista RPG · Shift+0: vista táctica · Y: seguir PJ (Shift+Y alterna) · Home/%s: bases
 
 Órdenes RTS al Escuadrón
   Shift + clic izquierdo (o arrastre): seleccionar varios personajes para órdenes grupales
@@ -689,6 +692,8 @@ Atajos configurables (modificalos en Opciones)
   %s: pausa activa · %s: mapa táctico · %s: cambiar base (Home: Central) · %s: guardia
   %s: curar · %s: silencio · Ctrl+S: guardar · +/-: velocidad · Ctrl+A: todos · Ctrl/Alt+1-9 grupos
 """ % [
+		GameSettings.key_name("dodge"),
+		GameSettings.key_name("flashlight"),
 		GameSettings.key_name("cycle_base"),
 		GameSettings.key_name("build_menu"),
 		GameSettings.key_name("upgrade"),
@@ -897,28 +902,47 @@ func _update_portraits() -> void:
 		var p: Dictionary = _portrait_nodes[i]
 		var wname := "puños"
 		var ammo_txt := ""
-		if c.weapon != "":
+		if c.prefer_melee:
+			if c.weapon != "" and not world.items[c.weapon]["def"].has("municion"):
+				wname = c.weapon
+			else:
+				wname = "mele"
+		elif c.weapon != "":
 			wname = c.weapon
 			var def: Dictionary = world.items[c.weapon]["def"]
 			if def.has("municion"):
 				ammo_txt = " (%d)" % c.ammo.get(def["municion"], 0)
 		var arm_red := int(round(world.armor_reduction(c) * 100.0))
 		var arm_txt := " · -%d%%" % arm_red if arm_red > 0 else ""
-		var order: String = {"idle": "", "hold": "guardia", "move": "moviendo", "attack_move": "avanzando", "attack": "atacando", "attack_npc": "combate", "loot": "saqueando", "build": "obra",
+		var order: String = {"idle": "", "hold": "guardia", "follow": "siguiendo", "move": "moviendo", "attack_move": "avanzando", "attack": "atacando", "attack_npc": "combate", "loot": "saqueando", "build": "obra",
 			"upgrade": "mejorando", "repair": "reparando", "operate": "torre", "recruit": "reclutando", "found": "fundando"}.get(c.order["type"], "")
 		var q_txt := " (+%d)" % c.order_queue.size() if not c.order_queue.is_empty() else ""
 		var is_pilot := c.alive and i == view.controlled_id
-		var tag := " [ACTIVO]" if is_pilot else (" (muerto)" if not c.alive else "")
+		var sel := view.selected.has(i)
+		var is_follower := c.alive and not is_pilot and sel
+		var tag := " [PRINCIPAL]" if is_pilot else (" [SIGUIENDO]" if is_follower else (" (muerto)" if not c.alive else ""))
 		p["name"].text = "F%d %s%s" % [i + 1, c.char_name, tag]
 		p["info"].text = "%s%s%s · Def %d%s%s" % [wname, ammo_txt, arm_txt, c.manejo_defensas, (" · " + order) if order != "" else "", q_txt]
 		p["bar"].max_value = c.max_hp
 		p["bar"].value = c.hp
 		p["hp_txt"].text = "%d/%d" % [int(ceil(c.hp)), int(round(c.max_hp))]
+		p["stam"].max_value = c.max_stamina
+		p["stam"].value = c.stamina
+		(p["stam_fill"] as StyleBoxFlat).bg_color = Color(0.28, 0.78, 0.94) if c.stamina >= World.DODGE_COST else Color(0.95, 0.62, 0.22)
+		var fb: Button = p["follow"]
+		fb.visible = c.alive and not is_pilot
+		fb.text = "Siguiendo" if sel else "Seguir"
+		fb.modulate = Color(0.55, 1.0, 0.65) if sel else Color(0.84, 0.88, 0.92)
+		fb.tooltip_text = "Desactivar seguimiento de este personaje" if sel else "Activar para que siga y escolte al PJ principal"
+		var cb: Button = p["combat"]
+		cb.visible = c.alive
+		cb.text = "Mele" if c.prefer_melee else "Dist."
+		cb.modulate = Color(1.0, 0.78, 0.35) if c.prefer_melee else Color(0.6, 0.9, 1.0)
+		cb.tooltip_text = "Combate cuerpo a cuerpo (sin gastar munición). Clic para usar arma a distancia" if c.prefer_melee else "Combate a distancia (si tiene arma y munición). Clic para cambiar a Mele sin gastar balas"
 		var hb: Button = p["heal"]
 		hb.visible = c.alive and c.hp < c.max_hp - 0.5
 		hb.disabled = world.reserve.get("medicina", 0) < 1
 		p["box"].modulate = Color(1, 1, 1, 1.0 if c.alive else 0.4)
-		var sel := view.selected.has(i)
 		var sb := _panel_style(0.88)
 		if is_pilot:
 			sb.border_color = Color(1.0, 0.84, 0.28)
@@ -930,20 +954,19 @@ func _update_portraits() -> void:
 
 func _add_portrait(i: int) -> void:
 	var box := PanelContainer.new()
-	box.custom_minimum_size = Vector2(246, 0)
+	box.custom_minimum_size = Vector2(280, 0)
 	box.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and world.chars[i].alive:
-			if e.double_click:
-				view.center_on(world.chars[i].pos)
-			elif e.shift_pressed:
-				view.toggle_select(i)
+			if e.shift_pressed:
+				view.toggle_follower(i)
 			else:
-				view.select_only(i))
+				view.focus_principal(i))
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 3)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(vb)
 	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 3)
 	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(hdr)
 	var name_l := Label.new()
@@ -951,10 +974,23 @@ func _add_portrait(i: int) -> void:
 	name_l.add_theme_color_override("font_color", WorldView.CHAR_COLORS[i % 6])
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hdr.add_child(name_l)
+	var follow_b := Button.new()
+	follow_b.text = "Seguir"
+	follow_b.custom_minimum_size = Vector2(62, 22)
+	follow_b.add_theme_font_size_override("font_size", 10)
+	follow_b.pressed.connect(func(): view.toggle_follower(i))
+	hdr.add_child(follow_b)
+	var combat_b := Button.new()
+	combat_b.text = "Dist."
+	combat_b.custom_minimum_size = Vector2(42, 22)
+	combat_b.add_theme_font_size_override("font_size", 10)
+	combat_b.pressed.connect(func():
+		world.cmd_set_prefer_melee(i, not world.chars[i].prefer_melee))
+	hdr.add_child(combat_b)
 	var heal_b := Button.new()
 	heal_b.text = "+ Med"
-	heal_b.custom_minimum_size = Vector2(54, 22)
-	heal_b.add_theme_font_size_override("font_size", 11)
+	heal_b.custom_minimum_size = Vector2(48, 22)
+	heal_b.add_theme_font_size_override("font_size", 10)
 	heal_b.tooltip_text = "Curar con medicina (+50 HP)"
 	heal_b.pressed.connect(func(): view._report(world.cmd_heal(i)))
 	hdr.add_child(heal_b)
@@ -980,13 +1016,26 @@ func _add_portrait(i: int) -> void:
 	hp_txt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bar.add_child(hp_txt)
 	vb.add_child(bar)
+	var stam := ProgressBar.new()
+	stam.show_percentage = false
+	stam.custom_minimum_size = Vector2(0, 5)
+	var sfill := StyleBoxFlat.new()
+	sfill.bg_color = Color(0.28, 0.78, 0.94)
+	sfill.set_corner_radius_all(2)
+	stam.add_theme_stylebox_override("fill", sfill)
+	var sback := StyleBoxFlat.new()
+	sback.bg_color = Color(0.08, 0.14, 0.18)
+	sback.set_corner_radius_all(2)
+	stam.add_theme_stylebox_override("background", sback)
+	stam.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(stam)
 	var info := Label.new()
 	info.add_theme_font_size_override("font_size", 11)
 	info.add_theme_color_override("font_color", Color(0.78, 0.83, 0.85))
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(info)
 	_portraits.add_child(box)
-	_portrait_nodes.append({"box": box, "name": name_l, "heal": heal_b, "bar": bar, "hp_txt": hp_txt, "info": info})
+	_portrait_nodes.append({"box": box, "name": name_l, "follow": follow_b, "combat": combat_b, "heal": heal_b, "bar": bar, "stam": stam, "stam_fill": sfill, "hp_txt": hp_txt, "info": info})
 
 func _short_piece_name(d: Dictionary) -> String:
 	var n: String = d["nombre"]
@@ -1089,7 +1138,9 @@ func _update_buttons() -> void:
 
 func _update_info() -> void:
 	var sel := view.selected_chars()
-	var c: Character = sel[0] if not sel.is_empty() else view.active_controlled()
+	var c: Character = view.active_controlled()
+	if c == null and not sel.is_empty():
+		c = sel[0]
 	if c == null:
 		_info_label.text = "Sin supervivientes activos"
 		return
@@ -1098,11 +1149,17 @@ func _update_info() -> void:
 		loot.append("%d %s" % [c.loot[k], k])
 	for k in c.ammo:
 		loot.append("%d %s" % [c.ammo[k], k])
-	var txt := "%s · Vida %d/%d · Mochila %.1f/%d · Flechas mover · Clic izq disparar · Bordes cámara" % [c.char_name, c.hp, c.max_hp, world.carried_weight(c), world.capacity(c)]
+	var mode_txt := "Mele" if c.prefer_melee else "Dist."
+	var stam_pct := int(round(100.0 * c.stamina / maxf(c.max_stamina, 1.0)))
+	var dodge_txt := ("%.1fs" % c.dodge_cd) if c.dodge_cd > 0.05 else ("Listo" if c.stamina >= World.DODGE_COST else "Sin est.")
+	var light_txt := "ON" if view.is_flashlight_on() else "OFF"
+	var txt := "%s (%s) · Vida %d/%d · Est %d%% · Mochila %.1f/%d · Esquive [%s]: %s · Linterna [%s]: %s" % [
+		c.char_name, mode_txt, c.hp, c.max_hp, stam_pct, world.carried_weight(c), world.capacity(c),
+		GameSettings.key_name("dodge"), dodge_txt, GameSettings.key_name("flashlight"), light_txt]
 	if not c.order_queue.is_empty():
 		txt += " · %d en cola" % c.order_queue.size()
 	if sel.size() > 1:
-		txt += "  (+%d en escuadrón)" % (sel.size() - 1)
+		txt += "  (+%d escoltando)" % (sel.size() - 1)
 	if not loot.is_empty():
 		txt += "\nLleva: " + ", ".join(loot)
 	_info_label.text = txt

@@ -19,6 +19,17 @@ const BUILD_ORDER := ["barricada", "muro_madera", "muro_piedra", "muro_metal", "
 const MAX_ZOMBIES_PER_KIND := 600
 const MAX_DECALS := 160
 const EDGE_PAN_PX := 18.0
+const CAM_MIN_DIST := 4.5
+const CAM_MAX_DIST := 96.0
+const CAM_DEFAULT_DIST := 9.2
+const CAM_RTS_DIST := 28.0
+const CAM_MIN_PITCH := -78.0
+const CAM_MAX_PITCH := -12.0
+const CAM_DEFAULT_PITCH := -24.0
+const CAM_RTS_PITCH := -54.0
+const CAM_RPG_HEIGHT := 1.35
+const CAM_RPG_FOV := 54.0
+const CAM_RTS_FOV := 45.0
 
 const GROUND_SHADER := """
 shader_type spatial;
@@ -114,9 +125,11 @@ var sim_paused := false
 var _cam_pivot: Node3D
 var _cam_arm: Node3D
 var _cam: Camera3D
-var _cam_dist := 28.0
+var _cam_dist := CAM_DEFAULT_DIST
+var _cam_dist_target := CAM_DEFAULT_DIST
 var _cam_yaw := 0.0
-var _cam_pitch := -54.0
+var _cam_pitch := CAM_DEFAULT_PITCH
+var _cam_pitch_target := CAM_DEFAULT_PITCH
 
 var _fog_tex: ImageTexture
 var _fog_img: Image
@@ -188,7 +201,7 @@ var _aim_reticle_mat: StandardMaterial3D
 var _aim_line: MeshInstance3D
 var _aim_line_mat: StandardMaterial3D
 var _firing_held := false
-var _follow_cam := false
+var _follow_cam := true
 var _last_f_key := -1
 var _last_f_t := -10.0
 
@@ -199,7 +212,9 @@ var _moving := {}
 var _last_zpos := {}
 var _zombie_hit_t := {}
 var _char_recoil := {}
+var _char_dodge_t := {}
 var _char_prev_hp := {}
+var _flashlight_on := false
 var _float_texts: Array = []        # [{"lbl": Label3D, "t": float, "dur": float, "vy": float}]
 var _hit_pop_cd := 0.0
 var _ember_t := 0.0
@@ -232,9 +247,16 @@ func setup(w: World) -> void:
 	world.trap_triggered.connect(_on_trap_triggered)
 	world.piece_built.connect(_on_piece_fx.bind(true))
 	world.piece_broken.connect(_on_piece_fx.bind(false))
+	world.char_dodged.connect(_on_char_dodged)
+	world.noise_emitted.connect(_on_noise_emitted)
+	world.day_changed.connect(_on_day_changed)
+	_flashlight_on = world.is_night()
 	selected = [0]
 	controlled_id = 0
-	world.set_manual_control(0, Vector2.ZERO)
+	_follow_cam = true
+	if not world.chars.is_empty():
+		focus_character(0, true)
+	world.set_manual_control(0, Vector2.ZERO, false)
 	apply_settings()
 	_update_fog_texture()
 	_sync_pieces()
@@ -252,9 +274,14 @@ func get_ui_state() -> Dictionary:
 	return {
 		"hotbar": hotbar.duplicate(),
 		"groups": gr,
+		"selected": selected.duplicate(),
+		"controlled_id": controlled_id,
+		"follow_cam": _follow_cam,
 		"cam_pos": [_cam_pivot.position.x / TILE, _cam_pivot.position.z / TILE] if _cam_pivot != null else [128.0, 128.0],
 		"cam_yaw": _cam_yaw,
-		"cam_dist": _cam_dist,
+		"cam_pitch": _cam_pitch_target,
+		"cam_dist": _cam_dist_target,
+		"flashlight_on": _flashlight_on,
 	}
 
 func apply_ui_state(st: Dictionary) -> void:
@@ -274,17 +301,37 @@ func apply_ui_state(st: Dictionary) -> void:
 		_groups.clear()
 		for k in gr:
 			_groups[int(k)] = gr[k]
+	if st.has("controlled_id"):
+		var cid := int(st["controlled_id"])
+		if cid >= 0 and cid < world.chars.size() and world.chars[cid].alive:
+			controlled_id = cid
+	var sel_arr: Variant = st.get("selected", [])
+	if sel_arr is Array and not sel_arr.is_empty():
+		selected.clear()
+		for id_v in sel_arr:
+			var sid := int(id_v)
+			if sid >= 0 and sid < world.chars.size() and world.chars[sid].alive and not selected.has(sid):
+				selected.append(sid)
+		if selected.is_empty() and controlled_id >= 0 and controlled_id < world.chars.size() and world.chars[controlled_id].alive:
+			selected = [controlled_id]
+		elif not selected.is_empty() and not selected.has(controlled_id):
+			controlled_id = selected[0]
+		_sync_followers_to_principal()
 	var cp: Variant = st.get("cam_pos", [])
 	if cp is Array and cp.size() >= 2:
 		center_on(Vector2(float(cp[0]), float(cp[1])))
+	_follow_cam = bool(st.get("follow_cam", true))
 	if st.has("cam_yaw"):
 		_cam_yaw = float(st["cam_yaw"])
-		if _cam_pivot != null:
-			_cam_pivot.rotation.y = _cam_yaw
+	if st.has("cam_pitch"):
+		_cam_pitch = clampf(float(st["cam_pitch"]), CAM_MIN_PITCH, CAM_MAX_PITCH)
+		_cam_pitch_target = _cam_pitch
 	if st.has("cam_dist"):
-		_cam_dist = clampf(float(st["cam_dist"]), 10.0, 96.0)
-		if _cam != null:
-			_cam.position.z = _cam_dist
+		_cam_dist = clampf(float(st["cam_dist"]), CAM_MIN_DIST, CAM_MAX_DIST)
+		_cam_dist_target = _cam_dist
+	if st.has("flashlight_on"):
+		_flashlight_on = bool(st["flashlight_on"])
+	_apply_camera_rig()
 
 func _init_shared_mats() -> void:
 	_ring_sel_mat = Art.mat(Color(0.35, 1.0, 0.5, 0.88), 1.0, 0.0, true)
@@ -336,6 +383,17 @@ func _setup_env() -> void:
 	_sun.directional_shadow_max_distance = 175.0
 	add_child(_sun)
 
+func _apply_camera_rig() -> void:
+	var rts_t := clampf((_cam_dist - 12.0) / 16.0, 0.0, 1.0)
+	if _cam_pivot != null:
+		_cam_pivot.rotation.y = _cam_yaw
+	if _cam_arm != null:
+		_cam_arm.position = Vector3(0.0, lerpf(CAM_RPG_HEIGHT, 0.0, rts_t), 0.0)
+		_cam_arm.rotation_degrees.x = _cam_pitch
+	if _cam != null:
+		_cam.position = Vector3(0.0, 0.0, _cam_dist)
+		_cam.fov = lerpf(CAM_RPG_FOV, CAM_RTS_FOV, rts_t)
+
 func _setup_camera() -> void:
 	_cam_pivot = Node3D.new()
 	var c0 := world.central_pos()
@@ -343,16 +401,15 @@ func _setup_camera() -> void:
 	add_child(_cam_pivot)
 
 	_cam_arm = Node3D.new()
-	_cam_arm.rotation_degrees.x = _cam_pitch
 	_cam_pivot.add_child(_cam_arm)
 
 	_cam = Camera3D.new()
-	_cam.fov = 45.0
-	_cam.near = 0.5
+	_cam.fov = CAM_RPG_FOV
+	_cam.near = 0.3
 	_cam.far = 360.0
-	_cam.position = Vector3(0.0, 0.0, _cam_dist)
 	_cam.current = true
 	_cam_arm.add_child(_cam)
+	_apply_camera_rig()
 
 func _make_ground() -> void:
 	var w := float(world.grid.width) * TILE
@@ -759,9 +816,9 @@ func _draw_selection_box() -> void:
 # ------------------------------------------------------------------ API cámara / selección
 
 func set_zoom(factor: float) -> void:
-	_cam_dist = clampf(25.0 / maxf(factor, 0.2), 10.0, 96.0)
-	if _cam != null:
-		_cam.position = Vector3(0.0, 0.0, _cam_dist)
+	_cam_dist = clampf(25.0 / maxf(factor, 0.2), CAM_MIN_DIST, CAM_MAX_DIST)
+	_cam_dist_target = _cam_dist
+	_apply_camera_rig()
 
 func camera_center() -> Vector2:
 	return Vector2(_cam_pivot.position.x / TILE, _cam_pivot.position.z / TILE)
@@ -785,7 +842,7 @@ func camera_view_rect() -> Rect2:
 			max_x = maxf(max_x, p3.x / TILE)
 			min_z = minf(min_z, p3.z / TILE)
 			max_z = maxf(max_z, p3.z / TILE)
-	if min_x == INF or max_x - min_x > 140.0:
+	if min_x == INF or max_x - min_x > 140.0 or max_z - min_z > 140.0:
 		var c := camera_center()
 		var span := _cam_dist * 0.75 / TILE
 		return Rect2(c - Vector2(span * 1.4, span), Vector2(span * 2.8, span * 2.0))
@@ -794,6 +851,13 @@ func camera_view_rect() -> Rect2:
 func center_on(tile_pos: Vector2) -> void:
 	_follow_cam = false
 	_cam_pivot.position = Vector3(tile_pos.x * TILE, 0.0, tile_pos.y * TILE)
+
+func focus_character(id: int, enable_follow: bool = true) -> void:
+	if world == null or id < 0 or id >= world.chars.size() or not world.chars[id].alive:
+		return
+	var p := world.chars[id].pos
+	_cam_pivot.position = Vector3(p.x * TILE, 0.0, p.y * TILE)
+	_follow_cam = enable_follow
 
 func clear_manual_input() -> void:
 	_firing_held = false
@@ -810,8 +874,9 @@ func active_controlled() -> Character:
 		return world.chars[controlled_id]
 	for ch in world.alive_chars():
 		controlled_id = ch.id
-		if selected.is_empty():
-			selected = [ch.id]
+		if not selected.has(ch.id):
+			selected.append(ch.id)
+		_sync_followers_to_principal()
 		return ch
 	return null
 
@@ -826,17 +891,69 @@ func selected_chars() -> Array[Character]:
 			out.append(world.chars[id])
 	return out
 
-func select_only(id: int) -> void:
-	selected = [id]
-	controlled_id = id
+func _sync_followers_to_principal() -> void:
+	if world == null:
+		return
+	for ch in world.chars:
+		if not ch.alive:
+			continue
+		if ch.id == controlled_id:
+			if ch.follow_id >= 0 or ch.order["type"] == "follow":
+				world.cmd_follow(ch.id, -1)
+		elif selected.has(ch.id):
+			if ch.follow_id != controlled_id:
+				world.cmd_follow(ch.id, controlled_id)
+		else:
+			if ch.follow_id >= 0 or ch.order["type"] == "follow":
+				world.cmd_follow(ch.id, -1)
 
-func toggle_select(id: int) -> void:
+func focus_principal(id: int) -> void:
+	if world == null or id < 0 or id >= world.chars.size() or not world.chars[id].alive:
+		return
+	if selected.has(id) and selected.size() > 1:
+		controlled_id = id
+		_sync_followers_to_principal()
+	else:
+		selected = [id]
+		controlled_id = id
+		_sync_followers_to_principal()
+	focus_character(id, true)
+
+func select_only(id: int) -> void:
+	focus_principal(id)
+
+func toggle_follower(id: int) -> void:
+	if world == null or id < 0 or id >= world.chars.size() or not world.chars[id].alive:
+		return
+	var principal := active_controlled()
+	if principal == null:
+		focus_principal(id)
+		return
+	if id == controlled_id:
+		var alive_sel: Array[int] = []
+		for sid in selected:
+			if sid != id and sid >= 0 and sid < world.chars.size() and world.chars[sid].alive:
+				alive_sel.append(sid)
+		if not alive_sel.is_empty():
+			selected.erase(id)
+			world.cmd_follow(id, -1)
+			controlled_id = alive_sel[0]
+			_sync_followers_to_principal()
+			focus_character(controlled_id, true)
+		else:
+			focus_character(id, true)
+		return
 	if selected.has(id):
 		selected.erase(id)
+		world.cmd_follow(id, -1)
 	else:
+		if not selected.has(controlled_id):
+			selected.append(controlled_id)
 		selected.append(id)
-	if controlled_id < 0 or controlled_id >= world.chars.size() or not world.chars[controlled_id].alive or selected.size() == 1:
-		controlled_id = id
+		world.cmd_follow(id, controlled_id)
+
+func toggle_select(id: int) -> void:
+	toggle_follower(id)
 
 func set_build_piece(id: String) -> void:
 	demolish = false
@@ -905,6 +1022,9 @@ func cycle_base_focus() -> void:
 func current_flash() -> String:
 	return _msg if _msg_t > 0.0 else ""
 
+func is_flashlight_on() -> bool:
+	return _flashlight_on
+
 # ------------------------------------------------------------------ entrada 3D
 
 func _mouse_tile() -> Vector2:
@@ -914,9 +1034,13 @@ func _mouse_tile() -> Vector2:
 	var ro := _cam.project_ray_origin(mp)
 	var rd := _cam.project_ray_normal(mp)
 	var hit: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ro, rd)
-	if hit != null:
+	if hit != null and rd.y < -0.015:
 		var p3: Vector3 = hit
-		return Vector2(p3.x / TILE, p3.z / TILE)
+		if Vector2(p3.x - _cam_pivot.position.x, p3.z - _cam_pivot.position.z).length() <= 120.0:
+			return Vector2(p3.x / TILE, p3.z / TILE)
+	var hdir := Vector2(rd.x, rd.z)
+	if hdir.length_squared() > 0.0001:
+		return camera_center() + hdir.normalized() * 32.0
 	return camera_center()
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -929,14 +1053,14 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventMouseMotion:
 		if _rotating:
 			_cam_yaw -= e.relative.x * 0.006
-			_cam_pitch = clampf(_cam_pitch - e.relative.y * 0.25, -78.0, -24.0)
-			_cam_pivot.rotation.y = _cam_yaw
-			_cam_arm.rotation_degrees.x = _cam_pitch
+			_cam_pitch = clampf(_cam_pitch - e.relative.y * 0.25, CAM_MIN_PITCH, CAM_MAX_PITCH)
+			_cam_pitch_target = _cam_pitch
+			_apply_camera_rig()
 		elif _panning:
 			var yaw_b := Basis(Vector3.UP, _cam_yaw)
 			var right := yaw_b * Vector3.RIGHT
 			var fwd := yaw_b * Vector3.BACK
-			var speed_scale := _cam_dist * 0.0014
+			var speed_scale := maxf(_cam_dist * 0.0015, 0.012)
 			_cam_pivot.position -= (right * e.relative.x + fwd * e.relative.y) * speed_scale
 
 func _on_key(e: InputEventKey) -> void:
@@ -952,19 +1076,20 @@ func _on_key(e: InputEventKey) -> void:
 				for id in _groups[i]:
 					if int(id) < world.chars.size() and world.chars[int(id)].alive:
 						selected.append(int(id))
+				if not selected.is_empty() and not selected.has(controlled_id):
+					controlled_id = selected[0]
+				_sync_followers_to_principal()
+				if active_controlled() != null:
+					focus_character(controlled_id, true)
 		elif i < hotbar.size():
 			set_build_piece(hotbar[i])
 	elif k >= KEY_F1 and k <= KEY_F6:
 		var i := k - KEY_F1
 		if i < world.chars.size() and world.chars[i].alive:
 			if e.shift_pressed:
-				toggle_select(i)
+				toggle_follower(i)
 			else:
-				select_only(i)
-				if _last_f_key == i and (_t - _last_f_t) <= 0.35:
-					center_on(world.chars[i].pos)
-				_last_f_key = i
-				_last_f_t = _t
+				focus_principal(i)
 	elif k == KEY_Y and not e.ctrl_pressed and not e.alt_pressed:
 		var ch := active_controlled()
 		if ch != null:
@@ -972,7 +1097,7 @@ func _on_key(e: InputEventKey) -> void:
 				_follow_cam = not _follow_cam
 				flash("Seguir a %s: %s" % [ch.char_name, "Sí" if _follow_cam else "No"])
 			else:
-				center_on(ch.pos)
+				focus_character(ch.id, true)
 	elif k == GameSettings.key_of("demolish"):
 		set_demolish(not demolish)
 	elif k == GameSettings.key_of("upgrade"):
@@ -996,15 +1121,36 @@ func _on_key(e: InputEventKey) -> void:
 			var ch := active_controlled()
 			if ch != null:
 				_report(world.cmd_heal(ch.id))
+	elif k == GameSettings.key_of("dodge"):
+		if not input_blocked and not sim_paused:
+			var ch := active_controlled()
+			if ch != null:
+				var d := _manual_move_vector()
+				if d == Vector2.ZERO:
+					var aim_d := _mouse_tile() - ch.pos
+					d = aim_d.normalized() if aim_d.length_squared() > 0.001 else (_face.get(ch.id, Vector2.DOWN) as Vector2)
+				var err := world.cmd_dodge(ch.id, d)
+				if err == "sin_estamina":
+					flash("Sin estamina para esquivar")
+	elif k == GameSettings.key_of("flashlight"):
+		_flashlight_on = not _flashlight_on
+		world.sfx.emit("click")
+		flash("Linterna encendida" if _flashlight_on else "Linterna apagada")
 	elif k == GameSettings.key_of("repair"):
 		repair_damaged_selected()
 	elif k == GameSettings.key_of("hold"):
 		hold_selected()
 	elif k == KEY_0:
 		_cam_yaw = 0.0
-		_cam_pitch = -54.0
+		if e.shift_pressed:
+			_cam_pitch_target = CAM_RTS_PITCH
+			_cam_dist_target = CAM_RTS_DIST
+			flash("Cámara táctica")
+		else:
+			_cam_pitch_target = CAM_DEFAULT_PITCH
+			_cam_dist_target = CAM_DEFAULT_DIST
+			flash("Cámara RPG")
 		_cam_pivot.rotation.y = _cam_yaw
-		_cam_arm.rotation_degrees.x = _cam_pitch
 	elif k == GameSettings.key_of("equip"):
 		equipment_toggled.emit()
 	elif k == GameSettings.key_of("tactical_map"):
@@ -1018,22 +1164,38 @@ func _on_key(e: InputEventKey) -> void:
 		var ch := active_controlled()
 		if ch != null and not selected.is_empty() and not selected.has(controlled_id):
 			controlled_id = selected[0]
+		_sync_followers_to_principal()
+		if active_controlled() != null:
+			focus_character(controlled_id, true)
 	elif k == KEY_HOME:
 		_base_focus_idx = 0
 		center_on(world.central_pos())
 	elif k == GameSettings.key_of("cycle_base"):
 		cycle_base_focus()
 
+func _pick_char_at_screen(screen_mp: Vector2, max_px: float = 24.0) -> int:
+	var best := -1
+	var bd := max_px
+	for c in world.alive_chars():
+		var in_tower: bool = c.order["type"] == "operate" and world.grid.operators.get(c.order.get("i", -1), -1) == c.id
+		if in_tower:
+			continue
+		var d := _screen_pos(c.pos, 0.85).distance_to(screen_mp)
+		if d < bd:
+			bd = d
+			best = c.id
+	return best
+
 func _on_mouse_button(e: InputEventMouseButton) -> void:
+	if input_blocked and e.pressed:
+		return
 	match e.button_index:
 		MOUSE_BUTTON_WHEEL_UP:
 			if e.pressed:
-				_cam_dist = clampf(_cam_dist / 1.12, 10.0, 96.0)
-				_cam.position.z = _cam_dist
+				_cam_dist_target = clampf(_cam_dist_target / 1.12, CAM_MIN_DIST, CAM_MAX_DIST)
 		MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
-				_cam_dist = clampf(_cam_dist * 1.12, 10.0, 96.0)
-				_cam.position.z = _cam_dist
+				_cam_dist_target = clampf(_cam_dist_target * 1.12, CAM_MIN_DIST, CAM_MAX_DIST)
 		MOUSE_BUTTON_MIDDLE:
 			if e.pressed:
 				_rotating = e.shift_pressed
@@ -1053,11 +1215,16 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 					_box_double_click = e.double_click
 					_box_screen_start = get_viewport().get_mouse_position()
 				else:
-					_firing_held = true
-					if not input_blocked and not sim_paused:
-						var ch := active_controlled()
-						if ch != null:
-							world.cmd_manual_fire(ch.id, _mouse_tile())
+					var picked_c := _pick_char_at_screen(get_viewport().get_mouse_position(), 24.0)
+					if picked_c >= 0 and (picked_c != controlled_id or not _follow_cam or camera_center().distance_to(world.chars[picked_c].pos) >= 1.5):
+						_firing_held = false
+						focus_principal(picked_c)
+					else:
+						_firing_held = true
+						if not input_blocked and not sim_paused:
+							var ch := active_controlled()
+							if ch != null:
+								world.cmd_manual_fire(ch.id, _mouse_tile())
 			else:
 				_drag_building = false
 				_firing_held = false
@@ -1138,6 +1305,9 @@ func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> v
 			if rect.has_point(_screen_pos(c.pos, 0.85)):
 				picked.append(c.id)
 	if additive:
+		if rect.size.length() < 10.0 and picked.size() == 1:
+			toggle_follower(picked[0])
+			return
 		for id in picked:
 			if not selected.has(id):
 				selected.append(id)
@@ -1145,6 +1315,9 @@ func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> v
 		selected = picked
 	if not selected.is_empty() and not selected.has(controlled_id):
 		controlled_id = selected[0]
+	_sync_followers_to_principal()
+	if not additive and not picked.is_empty():
+		focus_character(controlled_id, true)
 
 ## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift = atacar en movimiento, Ctrl = encolar orden).
 func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
@@ -1165,8 +1338,18 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 		else:
 			flash("No hay personajes vivos")
 			return
+	var actor_ids: Array = ids.duplicate()
+	if actor_ids.has(controlled_id):
+		actor_ids.erase(controlled_id)
+		actor_ids.push_front(controlled_id)
+	var move_ids: Array = []
+	for cid in actor_ids:
+		if cid == controlled_id or world.chars[cid].follow_id != controlled_id:
+			move_ids.append(cid)
+	if move_ids.is_empty():
+		move_ids = actor_ids
 	if attack_move:
-		world.cmd_attack_move(ids, t, queue)
+		world.cmd_attack_move(move_ids, t, queue)
 		if queue:
 			flash("Orden encolada")
 		return
@@ -1206,11 +1389,11 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 				return
 	for r in world.recruits:
 		if not r["taken"] and (_screen_pos(r["pos"], 0.85).distance_to(mp) < 32.0 or r["pos"].distance_to(t) < 1.0):
-			_report(world.cmd_recruit(ids, r["id"]))
+			_report(world.cmd_recruit(actor_ids, r["id"]))
 			return
 	for st in world.sites:
 		if not st["founded"] and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
-			_report(world.cmd_found(ids, st["id"], queue))
+			_report(world.cmd_found(actor_ids, st["id"], queue))
 			return
 	var g := world.grid
 	var i := g.idx(cell.x, cell.y)
@@ -1223,7 +1406,7 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 	var pid := g.piece[i]
 	if pid != "" and i != g.central_idx:
 		if g.defs[pid].get("requiere_operador", false):
-			_report(world.cmd_operate(ids[0], cell))
+			_report(world.cmd_operate(actor_ids[0], cell))
 			return
 		if g.hp[i] < g.max_hp(pid):
 			world.cmd_repair(ids, cell, false, queue)
@@ -1231,7 +1414,7 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 	if pid == Grid.CENTRAL_ID and g.hp[i] < g.max_hp(pid):
 		world.cmd_repair(ids, cell, false, queue)
 		return
-	world.cmd_move(ids, t, queue)
+	world.cmd_move(move_ids, t, queue)
 	if queue:
 		flash("Punto de ruta encolado")
 
@@ -1330,26 +1513,30 @@ func _update_atmosphere(delta: float) -> void:
 		_sky_mat.sky_horizon_color = _sky_mat.sky_horizon_color.lerp(sky_hor, k)
 		_sky_mat.ground_horizon_color = _sky_mat.sky_horizon_color * 0.72
 
-func _update_manual_input() -> void:
-	var ch := active_controlled()
-	if ch == null:
-		world.set_manual_control(-1, Vector2.ZERO)
-		_firing_held = false
-		return
-	if input_blocked:
-		world.set_manual_control(ch.id, Vector2.ZERO)
-		_firing_held = false
-		return
+func _manual_move_vector() -> Vector2:
 	var no_mod := not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_ALT)
 	var move_inp := Vector2(
 		float(Input.is_key_pressed(KEY_RIGHT) or (no_mod and Input.is_key_pressed(KEY_D))) - float(Input.is_key_pressed(KEY_LEFT) or (no_mod and Input.is_key_pressed(KEY_A))),
 		float(Input.is_key_pressed(KEY_DOWN) or (no_mod and Input.is_key_pressed(KEY_S))) - float(Input.is_key_pressed(KEY_UP) or (no_mod and Input.is_key_pressed(KEY_W))))
-	var move_dir := Vector2.ZERO
-	if move_inp != Vector2.ZERO:
-		var yaw_b := Basis(Vector3.UP, _cam_yaw)
-		var m3 := yaw_b * Vector3(move_inp.x, 0.0, move_inp.y).normalized()
-		move_dir = Vector2(m3.x, m3.z)
-	world.set_manual_control(ch.id, move_dir)
+	if move_inp == Vector2.ZERO:
+		return Vector2.ZERO
+	var yaw_b := Basis(Vector3.UP, _cam_yaw)
+	var m3 := yaw_b * Vector3(move_inp.x, 0.0, move_inp.y).normalized()
+	return Vector2(m3.x, m3.z)
+
+func _update_manual_input() -> void:
+	var ch := active_controlled()
+	if ch == null:
+		world.set_manual_control(-1, Vector2.ZERO, false)
+		_firing_held = false
+		return
+	if input_blocked:
+		world.set_manual_control(ch.id, Vector2.ZERO, false)
+		_firing_held = false
+		return
+	var move_dir := _manual_move_vector()
+	var sprint := move_dir != Vector2.ZERO and Input.is_key_pressed(KEY_SHIFT)
+	world.set_manual_control(ch.id, move_dir, sprint)
 	if _firing_held:
 		if sim_paused or build_piece != "" or demolish or upgrade_mode or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 			_firing_held = false
@@ -1357,6 +1544,11 @@ func _update_manual_input() -> void:
 			world.cmd_manual_fire(ch.id, _mouse_tile())
 
 func _update_camera(delta: float) -> void:
+	if absf(_cam_dist - _cam_dist_target) > 0.005 or absf(_cam_pitch - _cam_pitch_target) > 0.01:
+		var zk := minf(delta * 12.0, 1.0)
+		_cam_dist = lerpf(_cam_dist, _cam_dist_target, zk)
+		_cam_pitch = lerpf(_cam_pitch, _cam_pitch_target, zk)
+		_apply_camera_rig()
 	if not input_blocked and not Input.is_key_pressed(KEY_CTRL):
 		var rot := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
 		if rot != 0.0:
@@ -1386,7 +1578,7 @@ func _update_camera(delta: float) -> void:
 					_follow_cam = false
 					var yaw_b := Basis(Vector3.UP, _cam_yaw)
 					var move3 := yaw_b * Vector3(edge.x, 0.0, edge.y)
-					_cam_pivot.position += move3 * (22.0 + _cam_dist * 0.65) * GameSettings.cam_speed * delta
+					_cam_pivot.position += move3 * (14.0 + _cam_dist * 0.7) * GameSettings.cam_speed * delta
 	var max_x := float(world.grid.width) * TILE
 	var max_z := float(world.grid.height) * TILE
 	_cam_pivot.position.x = clampf(_cam_pivot.position.x, 0.0, max_x)
@@ -1422,6 +1614,9 @@ func _sync_decor_fog() -> void:
 				mm.set_instance_color(i, c)
 
 func _sync_buildings() -> void:
+	var cam_pos2 := Vector2(_cam.global_position.x / TILE, _cam.global_position.z / TILE) if _cam != null else camera_center()
+	var pch := active_controlled()
+	var ch_pos2 := pch.pos if pch != null else camera_center()
 	for binfo in _building_nodes:
 		var br: Rect2i = binfo["rect"]
 		var center_cell := Vector2i(br.position.x + br.size.x / 2, br.position.y + br.size.y / 2)
@@ -1431,17 +1626,27 @@ func _sync_buildings() -> void:
 		if not exp_ok:
 			continue
 		var inside := false
-		var r2 := Rect2(Vector2(br.position), Vector2(br.size)).grow(1.0)
+		var b_rect := Rect2(Vector2(br.position), Vector2(br.size))
+		var r2 := b_rect.grow(1.0)
 		for ch in world.chars:
 			if ch.alive and r2.has_point(ch.pos):
 				inside = true
 				break
+		var occluding := pch != null and not inside and Geometry2D.segment_intersects_rect(cam_pos2, ch_pos2, b_rect.grow(0.3))
 		var rmat: StandardMaterial3D = binfo["roof_mat"]
 		var col: Color = binfo["roof_col"]
 		var vis := world.cell_visible(center_cell)
-		var target_a := 0.25 if inside else 1.0
+		var target_a := 0.22 if (inside or occluding) else 1.0
 		var shade := 1.0 if vis else 0.48
 		rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
+		if binfo.has("wall_mat"):
+			var wmat: StandardMaterial3D = binfo["wall_mat"]
+			var wcol: Color = binfo["wall_col"]
+			var target_wall_a := 0.30 if occluding else 1.0
+			var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if target_wall_a < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
+			if wmat.transparency != want_mode:
+				wmat.transparency = want_mode
+			wmat.albedo_color = Color(wcol.r * shade, wcol.g * shade, wcol.b * shade, target_wall_a)
 
 func _set_hp_bar(hp: Dictionary, ratio: float, col: Color) -> void:
 	var root: Node3D = hp["root"]
@@ -1663,15 +1868,30 @@ func _sync_chars() -> void:
 	while _char_nodes.size() < world.chars.size():
 		var c := world.chars[_char_nodes.size()]
 		var cn := Art.create_person(CHAR_COLORS[c.id % 6], HAIR_COLORS[c.id % 6], c.char_name, false)
+		var fl := SpotLight3D.new()
+		fl.position = Vector3(0.0, 1.25, 0.28)
+		fl.rotation_degrees = Vector3(-11.0, 180.0, 0.0)
+		fl.light_color = Color(1.0, 0.95, 0.84)
+		fl.light_energy = 4.5
+		fl.spot_range = 26.0
+		fl.spot_angle = 30.0
+		fl.spot_attenuation = 1.1
+		fl.shadow_enabled = false
+		fl.visible = false
+		(cn["rig"] as Node3D).add_child(fl)
+		cn["flashlight"] = fl
 		add_child(cn["root"])
 		_char_nodes.append(cn)
 
+	var dt := get_process_delta_time()
 	for c in world.chars:
 		var cn: Dictionary = _char_nodes[c.id]
 		var root: Node3D = cn["root"]
 		var in_tower: bool = c.alive and c.order["type"] == "operate" and world.grid.operators.get(c.order.get("i", -1), -1) == c.id
 		root.visible = c.alive and not in_tower
 		if not root.visible:
+			if cn.has("flashlight"):
+				(cn["flashlight"] as SpotLight3D).visible = false
 			continue
 		var last: Vector2 = _last_pos.get(c.id, c.pos)
 		var d := c.pos - last
@@ -1697,11 +1917,25 @@ func _sync_chars() -> void:
 		var rig: Node3D = cn["rig"]
 		rig.rotation.y = atan2(f.x, f.y)
 
-		var phase := _t * 11.0 + float(c.id)
-		var swing := sin(phase) * 0.55 if moving else 0.0
+		var dodge_fx: float = float(_char_dodge_t.get(c.id, 0.0))
+		if dodge_fx > 0.0:
+			dodge_fx = maxf(dodge_fx - dt, 0.0)
+			_char_dodge_t[c.id] = dodge_fx
+			rig.rotation.x = 0.42 * (dodge_fx / 0.24)
+		else:
+			rig.rotation.x = 0.10 if c.sprinting else 0.0
+
+		if cn.has("flashlight"):
+			var fl: SpotLight3D = cn["flashlight"]
+			fl.visible = (c.id == controlled_id) and _flashlight_on
+			if fl.visible:
+				fl.light_energy = 4.8 if world.is_night() else 2.0
+
+		var phase := _t * (16.0 if c.sprinting else 11.0) + float(c.id)
+		var swing := sin(phase) * (0.75 if c.sprinting else 0.55) if moving else 0.0
 		var rec: float = float(_char_recoil.get(c.id, 0.0))
 		if rec > 0.0:
-			rec = maxf(rec - get_process_delta_time() * 4.5, 0.0)
+			rec = maxf(rec - dt * 4.5, 0.0)
 			_char_recoil[c.id] = rec
 		if cn.has("leg_l"):
 			cn["leg_l"].rotation.x = swing
@@ -1709,7 +1943,7 @@ func _sync_chars() -> void:
 			cn["arm_l"].rotation.x = -swing * 0.7
 		if cn.has("arm_r"):
 			cn["arm_r"].rotation.x = -rec * 0.72
-		rig.position.y = absf(sin(phase)) * 0.07 if moving else 0.0
+		rig.position.y = absf(sin(phase)) * (0.10 if c.sprinting else 0.07) if moving else 0.0
 
 		var prev_hp: float = float(_char_prev_hp.get(c.id, c.hp))
 		if c.hp > prev_hp + 2.0:
@@ -1718,14 +1952,17 @@ func _sync_chars() -> void:
 			_spawn_float_text(c.pos, "-%d" % int(round(prev_hp - c.hp)), Color(1.0, 0.35, 0.3))
 		_char_prev_hp[c.id] = c.hp
 
-		if cn["weapon_id"] != c.weapon and cn.has("weapon_mesh"):
-			cn["weapon_id"] = c.weapon
+		var visual_wid := c.weapon
+		if c.prefer_melee and visual_wid != "" and world.items.has(visual_wid) and world.items[visual_wid]["def"].has("municion"):
+			visual_wid = ""
+		if cn["weapon_id"] != visual_wid and cn.has("weapon_mesh"):
+			cn["weapon_id"] = visual_wid
 			var wm: MeshInstance3D = cn["weapon_mesh"]
-			if c.weapon == "":
+			if visual_wid == "":
 				wm.visible = false
 			else:
 				wm.visible = true
-				var wd: Dictionary = world.items[c.weapon]["def"]
+				var wd: Dictionary = world.items[visual_wid]["def"]
 				var is_melee: bool = wd["tipo"] == "cuerpo_a_cuerpo"
 				var wlen := 0.55 if is_melee else (0.35 if wd["alcance"] < 6.0 else 0.78)
 				(wm.mesh as BoxMesh).size = Vector3(0.08, 0.09, wlen)
@@ -1907,19 +2144,60 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 				add_child(flash_l)
 				_fx_nodes.append({"node": flash_l, "light": flash_l, "t": 0.0, "dur": 0.07})
 	else:
-		var hit := MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.44
-		sm.height = 0.88
-		hit.mesh = sm
+		var slash := MeshInstance3D.new()
+		var sm := BoxMesh.new()
+		sm.size = Vector3(1.25, 0.07, 0.24)
+		slash.mesh = sm
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1.0, 0.4, 0.25, 0.85)
+		m.albedo_color = Color(1.0, 0.72, 0.35, 0.92)
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		hit.material_override = m
-		hit.position = p1
-		add_child(hit)
-		_fx_nodes.append({"node": hit, "mat": m, "t": 0.0, "dur": 0.14})
+		m.emission_enabled = true
+		m.emission = Color(1.0, 0.48, 0.22)
+		m.emission_energy_multiplier = 2.2
+		slash.material_override = m
+		add_child(slash)
+		slash.global_position = (p0 + p1) * 0.5
+		if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
+			slash.look_at(p1, Vector3.UP)
+		slash.rotate_y(-0.6)
+		_fx_nodes.append({"node": slash, "mat": m, "spin_y": 9.5, "t": 0.0, "dur": 0.14})
+
+func _on_day_changed(is_night: bool, _day_n: int) -> void:
+	_flashlight_on = is_night
+
+func _on_noise_emitted(origin: Vector2, radius: float) -> void:
+	if _fx_nodes.size() > 160 or not world.cell_visible(world.cell_of(origin)):
+		return
+	var ring := MeshInstance3D.new()
+	ring.mesh = Art.ring_mesh(0.92, 1.0, 36)
+	var m := Art.mat(Color(1.0, 0.86, 0.45, 0.42), 1.0, 0.0, true)
+	ring.material_override = m
+	ring.position = Vector3(origin.x * TILE, 0.06, origin.y * TILE)
+	ring.scale = Vector3(0.6, 1.0, 0.6)
+	add_child(ring)
+	var max_s := clampf(radius * 0.28 * TILE, 3.0, 13.0)
+	_fx_nodes.append({"node": ring, "mat": m, "base_alpha": 0.42, "grow_to": max_s, "t": 0.0, "dur": 0.42})
+
+func _on_char_dodged(cid: int, dir: Vector2) -> void:
+	_char_dodge_t[cid] = 0.24
+	if cid < 0 or cid >= world.chars.size() or _fx_nodes.size() > 160:
+		return
+	var p := world.chars[cid].pos
+	var p3 := Vector3(p.x * TILE, 0.18, p.y * TILE)
+	for _k in 4:
+		var sp := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.16, 0.16, 0.16)
+		sp.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.68, 0.64, 0.56, 0.75)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sp.material_override = m
+		sp.position = p3 + Vector3(randf_range(-0.25, 0.25), 0.0, randf_range(-0.25, 0.25))
+		add_child(sp)
+		var vel := Vector3(-dir.x * 1.4 + randf_range(-0.8, 0.8), randf_range(0.7, 1.5), -dir.y * 1.4 + randf_range(-0.8, 0.8))
+		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "no_grav": true, "t": 0.0, "dur": 0.26})
 
 func _on_trap_triggered(pos2: Vector2) -> void:
 	if _fx_nodes.size() > 160 or not world.cell_visible(world.cell_of(pos2)):
@@ -2064,11 +2342,17 @@ func _update_fx(delta: float) -> void:
 	for f in _fx_nodes:
 		f["t"] += delta
 		if f["t"] < f["dur"]:
-			var ratio: float = 1.0 - f["t"] / f["dur"]
+			var prog: float = f["t"] / f["dur"]
+			var ratio: float = 1.0 - prog
 			if f.has("mat"):
-				f["mat"].albedo_color.a = ratio
+				f["mat"].albedo_color.a = ratio * float(f.get("base_alpha", 1.0))
+			if f.has("grow_to"):
+				var gs := lerpf(0.6, float(f["grow_to"]), prog)
+				(f["node"] as Node3D).scale = Vector3(gs, 1.0, gs)
 			if f.has("light"):
 				f["light"].light_energy = 3.0 * ratio
+			if f.has("spin_y"):
+				(f["node"] as Node3D).rotate_y(float(f["spin_y"]) * delta)
 			if f.has("vel"):
 				if not f.get("no_grav", false):
 					f["vel"].y -= 9.8 * delta

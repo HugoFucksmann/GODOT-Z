@@ -177,6 +177,8 @@ func _build_streams() -> void:
 	var recruit_notes: Array[float] = [392.0, 494.0, 587.0]
 	_streams["recruit"] = _wav(0.5, func(t, _d): return sin(TAU * recruit_notes[mini(int(t / 0.16), 2)] * t) * 0.28 * exp(-fmod(t, 0.16) * 7.0))
 	_streams["blip"] = _wav(0.12, func(t, _d): return sin(TAU * 700.0 * t) * 0.3 * exp(-t * 25.0))
+	_streams["click"] = _wav(0.06, func(t, _d): return (_noise() * 0.4 + sin(TAU * 1250.0 * t) * 0.5) * exp(-t * 55.0))
+	_streams["dodge"] = _wav(0.18, func(t, d): return _noise() * 0.42 * sin(PI * t / d) + sin(TAU * (180.0 - 90.0 * t / d) * t) * 0.25 * (1.0 - t / d))
 	_streams["break"] = _wav(0.35, func(t, d): return (_noise() * 0.7 + sin(TAU * (120.0 - 70.0 * t / d) * t) * 0.5) * exp(-t * 11.0))
 	_streams["groan"] = _wav(0.9, func(t, d): return (sin(TAU * (70.0 + 25.0 * sin(t * 6.0)) * t) * 0.5 + _noise() * 0.12 * sin(t * 9.0)) * sin(PI * t / d))
 	_streams["amb_day"] = _wav(4.0, func(t, d):

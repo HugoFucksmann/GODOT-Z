@@ -64,6 +64,8 @@ func _init() -> void:
 	test_communities_diplomacy_trade_and_raids()
 	test_world_save_v2()
 	test_manual_combat_and_movement()
+	test_follow_and_combat_mode()
+	test_stamina_dodge_and_noise()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -803,5 +805,72 @@ func test_manual_combat_and_movement() -> void:
 	check(ch.pos.x > x0 and ch.pos.x < 52.0, "movimiento directo avanza hacia la derecha y respeta agua sólida")
 	w.set_manual_control(0, Vector2.ZERO)
 
+func test_follow_and_combat_mode() -> void:
+	print("seguimiento de compañeros y modo mele/distancia")
+	var w := World.new(_data, 113, false, false)
+	var leader := w.chars[0]
+	var follower := w.chars[1]
+	leader.pos = Vector2(50.5, 50.5)
+	leader.weapon = ""
+	w.set_manual_control(0, Vector2.ZERO)
+	follower.pos = Vector2(58.5, 50.5)
+	follower.weapon = "pistola"
+	follower.ammo = {"balas_pistola": 10}
+	w.cmd_follow(1, 0)
+	_run(w, 240, func(): return follower.pos.distance_to(leader.pos) <= World.FOLLOW_DIST + 0.45)
+	check(follower.pos.distance_to(leader.pos) <= World.FOLLOW_DIST + 0.45, "el compañero alcanza y mantiene distancia ~1.5 del principal (%.2f)" % follower.pos.distance_to(leader.pos))
+	# En modo mele no gasta munición al atacar zombies cercanos
+	w.cmd_set_prefer_melee(1, true)
+	check(w.weapon_stats(follower)["municion"] == "", "en modo mele weapon_stats no usa munición")
+	var z_uid := w.swarm.add("caminante", follower.pos + Vector2(0.9, 0.0), ZombieSwarm.Mode.MAP, follower.pos + Vector2(0.9, 0.0), 0.0)
+	var z_hp0 := w.swarm.hp[w.swarm.index_of(z_uid)]
+	for _t in 35:
+		w.tick()
+	check(follower.ammo.get("balas_pistola", 0) == 10 and (w.swarm.index_of(z_uid) < 0 or w.swarm.hp[w.swarm.index_of(z_uid)] < z_hp0),
+		"seguidor en modo mele daña zombies sin gastar munición")
+	# En modo distancia dispara usando arma y munición
+	w.cmd_set_prefer_melee(1, false)
+	check(w.weapon_stats(follower)["municion"] == "balas_pistola", "en modo distancia usa su arma con munición")
+	w.swarm.add("caminante", follower.pos + Vector2(4.0, 0.0), ZombieSwarm.Mode.MAP, follower.pos + Vector2(4.0, 0.0), 0.0)
+	_run(w, 60, func(): return follower.ammo.get("balas_pistola", 0) < 10)
+	check(follower.ammo.get("balas_pistola", 0) < 10, "seguidor en modo distancia dispara a zombies al alcance")
+	# Persistencia en WorldSave
+	w.cmd_set_prefer_melee(1, true)
+	var w2 := WorldSave.from_dict(_data, WorldSave.to_dict(w))
+	check(w2.chars[1].follow_id == 0 and w2.chars[1].prefer_melee == true, "WorldSave persiste follow_id y prefer_melee")
 
+func test_stamina_dodge_and_noise() -> void:
+	print("estamina, sprint, esquive y ruido de armas")
+	var w := World.new(_data, 127, false, false)
+	var ch := w.chars[0]
+	ch.pos = Vector2(50.5, 50.5)
+	ch.weapon = "arco"
+	ch.ammo = {"flechas": 5}
+	var st0 := ch.stamina
+	w.set_manual_control(0, Vector2.RIGHT, true)
+	for _t in 10:
+		w.tick()
+	check(ch.stamina < st0 and ch.pos.x > 50.5, "esprintar consume estamina y acelera el desplazamiento")
+	w.set_manual_control(0, Vector2.ZERO, false)
+	var err := w.cmd_dodge(0, Vector2.RIGHT)
+	check(err == "" and ch.dodge_t > 0.0, "esquivar activa impulso y consume estamina")
+	var hp_before := ch.hp
+	var z_near := w.swarm.add("caminante", ch.pos + Vector2(0.4, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(0.4, 0.0), 0.0)
+	for _t in 3:
+		w.tick()
+	check(is_equal_approx(ch.hp, hp_before), "esquivar evita daño cuerpo a cuerpo durante la maniobra")
+	w.swarm.damage_uid(z_near, 9999.0)
+	# Sigilo del arco vs ruido de escopeta
+	var noise_hits := [0]
+	w.noise_emitted.connect(func(_o, _r): noise_hits[0] += 1)
+	var z_map := w.swarm.add("caminante", ch.pos + Vector2(18.0, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(18.0, 0.0), 0.0)
+	var zi := w.swarm.index_of(z_map)
+	ch.cooldown = 0.0
+	w.cmd_manual_fire(0, ch.pos + Vector2(5.0, 0.0))
+	check(w.swarm.state[zi] == 0 and noise_hits[0] == 0, "disparar arco es sigiloso y no alerta zombies a 18 tiles")
+	ch.weapon = "escopeta"
+	ch.ammo = {"cartuchos": 4}
+	ch.cooldown = 0.0
+	w.cmd_manual_fire(0, ch.pos + Vector2(5.0, 0.0))
+	check(w.swarm.state[zi] == 1 and w.swarm.alert_t[zi] > 0.0 and noise_hits[0] == 1, "disparar escopeta alerta zombies del mapa en su radio de ruido")
 

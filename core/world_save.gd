@@ -50,10 +50,11 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			q.append(_serialize_order(qo))
 		chars.append({
 			"id": c.id, "name": c.char_name, "pos": _v2(c.pos),
-			"max_hp": c.max_hp, "hp": c.hp, "alive": c.alive,
+			"max_hp": c.max_hp, "hp": c.hp, "max_stamina": c.max_stamina, "stamina": c.stamina, "alive": c.alive,
 			"dom": c.dominated, "manejo": c.manejo_defensas,
 			"weapon": c.weapon, "armor": c.armor, "pack": c.pack,
 			"ammo": c.ammo, "loot": c.loot,
+			"follow_id": c.follow_id, "prefer_melee": c.prefer_melee,
 			"order": _serialize_order(c.order), "queue": q,
 		})
 	var conts := []
@@ -178,6 +179,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.pos = _fv(cd["pos"])
 		c.max_hp = float(cd["max_hp"])
 		c.hp = float(cd["hp"])
+		c.max_stamina = float(cd.get("max_stamina", 100.0))
+		c.stamina = float(cd.get("stamina", c.max_stamina))
 		c.alive = bool(cd["alive"])
 		c.dominated = cd["dom"]
 		c.manejo_defensas = int(cd["manejo"])
@@ -186,6 +189,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.pack = cd["pack"]
 		c.ammo = _ints(cd["ammo"])
 		c.loot = _ints(cd["loot"])
+		c.follow_id = int(cd.get("follow_id", -1))
+		c.prefer_melee = bool(cd.get("prefer_melee", false))
 		var ord: Dictionary = _deserialize_order(cd.get("order", {"type": "idle"}))
 		c.set_order(ord, true)
 		for qo in cd.get("queue", []):

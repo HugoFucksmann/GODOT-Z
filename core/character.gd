@@ -7,6 +7,8 @@ var char_name := ""
 var pos := Vector2.ZERO
 var max_hp := 100.0
 var hp := 100.0
+var max_stamina := 100.0
+var stamina := 100.0
 var alive := true
 var dominated: Array = []             # tipos de arma que domina
 var manejo_defensas := 0
@@ -17,13 +19,19 @@ var pack := ""                         # ítem de capacidad equipado
 var ammo: Dictionary = {}              # id munición -> cantidad
 var loot: Dictionary = {}              # recurso -> cantidad (botín en la mochila)
 
-# Órdenes: {"type": "idle|hold|move|attack_move|attack|loot|build|upgrade|repair|operate|recruit|found|attack_npc", ...}
+# Órdenes: {"type": "idle|hold|move|attack_move|attack|loot|build|upgrade|repair|operate|recruit|found|attack_npc|follow", ...}
 var order: Dictionary = {"type": "idle"}
 var order_queue: Array = []
+var follow_id := -1
+var prefer_melee := false
 var path := PackedVector2Array()
 var path_i := 0
 var repath_t := 0.0
 var cooldown := 0.0
+var dodge_t := 0.0
+var dodge_cd := 0.0
+var dodge_dir := Vector2.ZERO
+var sprinting := false
 var work := 0.0
 var repair_acc := 0.0
 var last_hit_t := -100.0

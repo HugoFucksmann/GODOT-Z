@@ -16,12 +16,22 @@ signal defeated(reason: String)
 signal sfx(kind: String)
 signal day_changed(is_night: bool, day_n: int)
 signal community_updated(comm_idx: int)
+signal char_dodged(cid: int, dir: Vector2)
+signal noise_emitted(origin: Vector2, radius: float)
 
 const BASE_VISION := 14.0
 const SITE_CLEAR_RADIUS := 9.0
 const FOG_EVERY := 6
 const DEPOSIT_EVERY := 2.0
 const FIELD_MIN_INTERVAL := 0.2
+const FOLLOW_DIST := 1.5
+const STAMINA_SPRINT_DRAIN := 20.0
+const STAMINA_REGEN := 22.0
+const DODGE_COST := 22.0
+const DODGE_DUR := 0.24
+const DODGE_CD := 0.85
+const DODGE_SPEED_MUL := 2.65
+const SPRINT_SPEED_MUL := 1.48
 
 var data: Dictionary
 var bal: Dictionary
@@ -59,6 +69,7 @@ var over_reason := ""
 var rng := RandomNumberGenerator.new()
 var manual_control_id := -1
 var manual_move_dir := Vector2.ZERO
+var manual_sprint := false
 
 var _tick_n := 0
 var _next_container_id := 1
@@ -562,7 +573,14 @@ func armor_reduction(c: Character) -> float:
 func weapon_stats(c: Character) -> Dictionary:
 	if c.weapon != "":
 		var d: Dictionary = items[c.weapon]["def"]
-		if not d.has("municion") or c.ammo.get(d["municion"], 0) > 0:
+		var is_ranged := d.has("municion")
+		if not is_ranged:
+			return {
+				"danio": d["danio"], "alcance": d["alcance"], "cadencia": d["cadencia"],
+				"municion": "", "perdigones": int(d.get("perdigones", 1)),
+				"dispersion": float(d.get("dispersion", 0.0)), "empuje": float(d.get("empuje", 0.0)),
+			}
+		if not c.prefer_melee and c.ammo.get(d["municion"], 0) > 0:
 			return {
 				"danio": d["danio"], "alcance": d["alcance"], "cadencia": d["cadencia"],
 				"municion": d.get("municion", ""), "perdigones": int(d.get("perdigones", 1)),
@@ -651,7 +669,11 @@ func _assign(c: Character, order: Dictionary, queue: bool = false) -> void:
 
 func _finish_order(c: Character) -> void:
 	if c.order_queue.is_empty():
-		c.set_order({"type": "idle"}, true)
+		if c.follow_id >= 0 and c.follow_id != c.id and c.follow_id < chars.size() and chars[c.follow_id].alive:
+			c.set_order({"type": "follow", "leader": c.follow_id}, true)
+		else:
+			c.follow_id = -1
+			c.set_order({"type": "idle"}, true)
 		return
 	var next_o: Dictionary = c.order_queue.pop_front()
 	c.set_order(next_o, false)
@@ -705,10 +727,30 @@ func cmd_hold(cids: Array) -> void:
 		var c := chars[id]
 		if not c.alive:
 			continue
+		c.follow_id = -1
 		if c.order["type"] == "operate":
 			var free_c := _free_cell_near(cell_of(c.pos))
 			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		_assign(c, {"type": "hold"})
+
+func cmd_follow(cid: int, leader_id: int) -> void:
+	if cid < 0 or cid >= chars.size() or not chars[cid].alive:
+		return
+	var c := chars[cid]
+	if leader_id < 0 or leader_id >= chars.size() or leader_id == cid or not chars[leader_id].alive:
+		c.follow_id = -1
+		if c.order["type"] == "follow":
+			c.set_order({"type": "idle"}, true)
+		return
+	c.follow_id = leader_id
+	if c.order["type"] == "operate":
+		var free_c := _free_cell_near(cell_of(c.pos))
+		c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
+	_assign(c, {"type": "follow", "leader": leader_id})
+
+func cmd_set_prefer_melee(cid: int, prefer_melee: bool) -> void:
+	if cid >= 0 and cid < chars.size():
+		chars[cid].prefer_melee = prefer_melee
 
 func cmd_loot(cids: Array, container_id: int, queue: bool = false) -> void:
 	if not containers.has(container_id):
@@ -845,6 +887,7 @@ func cmd_operate(cid: int, cell: Vector2i) -> String:
 		return "no_es_de_puesto"
 	if grid.operators.has(i) and grid.operators[i] != cid and grid.operators[i] >= 0 and grid.operators[i] < chars.size() and chars[grid.operators[i]].alive:
 		return "ocupado"
+	chars[cid].follow_id = -1
 	_assign(chars[cid], {"type": "operate", "i": i})
 	return ""
 
@@ -1133,7 +1176,7 @@ func tick() -> void:
 			_spawn_boss_drop(bp)
 		swarm.boss_death_log.clear()
 	for k in chars.size():
-		if swarm.char_dmg[k] > 0.0 and chars[k].alive:
+		if swarm.char_dmg[k] > 0.0 and chars[k].alive and chars[k].dodge_t <= 0.0:
 			_hurt(chars[k], swarm.char_dmg[k] * (1.0 - armor_reduction(chars[k])))
 	_update_survival(tick_dt)
 	_update_containers(tick_dt)
@@ -1359,7 +1402,8 @@ func _update_communities(dt: float) -> void:
 					npc["cd"] = 0.85
 					shot.emit(np, tgt_char.pos, true)
 					shot_kind.emit(np, tgt_char.pos, "rifle")
-					_hurt(tgt_char, float(npc["dmg"]) * (1.0 - armor_reduction(tgt_char)))
+					if tgt_char.dodge_t <= 0.0:
+						_hurt(tgt_char, float(npc["dmg"]) * (1.0 - armor_reduction(tgt_char)))
 			else:
 				_move_npc_step(npc, tgt_char.pos, 2.5 * dt)
 		elif z_uid >= 0:
@@ -1466,27 +1510,70 @@ func _check_community_defeated(comm: Dictionary) -> void:
 
 # ------------------------------------------------------------ personajes
 
-func set_manual_control(cid: int, move_dir: Vector2) -> void:
+func set_manual_control(cid: int, move_dir: Vector2, sprint: bool = false) -> void:
 	manual_control_id = cid
 	manual_move_dir = move_dir
+	manual_sprint = sprint
+
+func cmd_dodge(cid: int, dir: Vector2) -> String:
+	if cid < 0 or cid >= chars.size() or not chars[cid].alive:
+		return "sin_personaje"
+	var c := chars[cid]
+	if c.dodge_t > 0.0 or c.dodge_cd > 0.0:
+		return "cooldown"
+	if c.stamina < DODGE_COST:
+		return "sin_estamina"
+	if c.order["type"] == "operate":
+		var free_c := _free_cell_near(cell_of(c.pos))
+		c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
+	if c.order["type"] != "idle":
+		_assign(c, {"type": "idle"})
+	var d := dir.normalized() if dir.length_squared() > 0.001 else Vector2.DOWN
+	c.stamina = maxf(c.stamina - DODGE_COST, 0.0)
+	c.dodge_t = DODGE_DUR
+	c.dodge_cd = DODGE_CD
+	c.dodge_dir = d
+	c.sprinting = false
+	char_dodged.emit(cid, d)
+	sfx.emit("dodge")
+	return ""
 
 func _update_char(c: Character, dt: float) -> void:
 	c.cooldown = maxf(c.cooldown - dt, 0.0)
+	c.dodge_t = maxf(c.dodge_t - dt, 0.0)
+	c.dodge_cd = maxf(c.dodge_cd - dt, 0.0)
 	c.repath_t -= dt
-	if c.id == manual_control_id and manual_move_dir.length_squared() > 0.001:
+	c.sprinting = false
+	if c.dodge_t > 0.0:
+		_step_manual(c, c.dodge_dir * float(bal["jugador"]["velocidad"]) * DODGE_SPEED_MUL * dt)
+	elif c.id == manual_control_id and manual_move_dir.length_squared() > 0.001:
+		c.follow_id = -1
 		if c.order["type"] == "operate":
 			var free_c := _free_cell_near(cell_of(c.pos))
 			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		if c.order["type"] != "idle":
 			_assign(c, {"type": "idle"})
-		_step_manual(c, manual_move_dir.normalized() * float(bal["jugador"]["velocidad"]) * dt)
+		var spd := float(bal["jugador"]["velocidad"])
+		if manual_sprint and c.stamina > 1.0:
+			c.sprinting = true
+			spd *= SPRINT_SPEED_MUL
+			c.stamina = maxf(c.stamina - STAMINA_SPRINT_DRAIN * dt, 0.0)
+			if _tick_n % 8 == 0:
+				swarm.emit_noise(c.pos, 4.5)
+		_step_manual(c, manual_move_dir.normalized() * spd * dt)
 	else:
 		var o := c.order
 		match o["type"]:
 			"idle":
-				_reactive_fire(c, true)
+				if c.follow_id >= 0 and c.follow_id != c.id and c.follow_id < chars.size() and chars[c.follow_id].alive:
+					c.set_order({"type": "follow", "leader": c.follow_id}, true)
+					_do_follow(c, dt)
+				else:
+					_reactive_fire(c, true)
 			"hold":
 				_reactive_fire(c, false)
+			"follow":
+				_do_follow(c, dt)
 			"move":
 				if _walk(c, dt):
 					_finish_order(c)
@@ -1510,6 +1597,9 @@ func _update_char(c: Character, dt: float) -> void:
 				_do_recruit(c, dt)
 			"found":
 				_do_found(c, dt)
+	if c.dodge_t <= 0.0 and not c.sprinting:
+		var regen_mul := 1.0 if c.order["type"] in ["idle", "hold"] else 0.72
+		c.stamina = minf(c.stamina + STAMINA_REGEN * regen_mul * dt, c.max_stamina)
 	# Depósito y reabastecimiento al estar en la zona de la central o de un puesto (decisiones 39, 53 y 55).
 	if in_deposit_zone(c.pos):
 		_deposit_t[c.id] = _deposit_t.get(c.id, DEPOSIT_EVERY) + dt
@@ -1617,6 +1707,88 @@ func _approach(c: Character, dt: float, target: Vector2, reach: float) -> bool:
 	_walk(c, dt)
 	return c.pos.distance_to(target) <= reach
 
+func _has_clear_walk_line(a: Vector2, b: Vector2) -> bool:
+	var dist := a.distance_to(b)
+	if dist < 0.1:
+		return true
+	var steps := maxi(int(ceil(dist * 2.5)), 2)
+	for s in range(1, steps + 1):
+		var p := a.lerp(b, float(s) / float(steps))
+		var cc := cell_of(p)
+		if not grid.in_bounds(cc.x, cc.y) or nav.is_point_solid(cc):
+			return false
+	return true
+
+func _follow_slot_pos(c: Character, leader: Character) -> Vector2:
+	var followers: Array[int] = []
+	for ch in chars:
+		if ch.alive and ch.follow_id == leader.id and ch.id != leader.id:
+			followers.append(ch.id)
+	var idx := followers.find(c.id)
+	if idx < 0:
+		idx = 0
+	var count := maxi(followers.size(), 1)
+	var base_ang := PI * 0.75
+	if leader.path_i < leader.path.size():
+		var d := leader.path[leader.path_i] - leader.pos
+		if d.length_squared() > 0.001:
+			base_ang = atan2(-d.y, -d.x)
+	elif leader.id == manual_control_id and manual_move_dir.length_squared() > 0.001:
+		base_ang = atan2(-manual_move_dir.y, -manual_move_dir.x)
+	var spread := 0.0 if count == 1 else (float(idx) - float(count - 1) * 0.5) * 0.85
+	var ang := base_ang + spread
+	var cand := leader.pos + Vector2(cos(ang), sin(ang)) * FOLLOW_DIST
+	cand.x = clampf(cand.x, 0.5, grid.width - 0.5)
+	cand.y = clampf(cand.y, 0.5, grid.height - 0.5)
+	var cc := cell_of(cand)
+	if grid.in_bounds(cc.x, cc.y) and not nav.is_point_solid(cc):
+		return cand
+	return leader.pos
+
+func _do_follow(c: Character, dt: float) -> void:
+	var lid: int = c.follow_id if c.follow_id >= 0 else int(c.order.get("leader", -1))
+	if lid < 0 or lid >= chars.size() or lid == c.id or not chars[lid].alive:
+		c.follow_id = -1
+		c.set_order({"type": "idle"}, true)
+		return
+	var leader := chars[lid]
+	c.follow_id = lid
+	_reactive_fire(c, false)
+	var st := weapon_stats(c)
+	var move_goal := _follow_slot_pos(c, leader)
+	var reach := 0.25 if move_goal != leader.pos else FOLLOW_DIST
+	if float(st["alcance"]) <= 1.6 and c.pos.distance_to(leader.pos) <= 3.2:
+		var near_z := swarm.nearest_uid(leader.pos, 2.4)
+		if near_z >= 0:
+			var zi := swarm.index_of(near_z)
+			if zi >= 0:
+				move_goal = swarm.pos[zi]
+				reach = float(st["alcance"]) + 0.1
+		else:
+			var hnpc := _nearest_hostile_npc(leader.pos, 2.4)
+			if not hnpc.is_empty():
+				move_goal = hnpc["pos"]
+				reach = float(st["alcance"]) + 0.1
+	var dist := c.pos.distance_to(move_goal)
+	if dist <= reach:
+		c.path = PackedVector2Array()
+		c.path_i = 0
+		return
+	var spd := float(bal["jugador"]["velocidad"])
+	if leader.sprinting and c.stamina > 6.0:
+		c.sprinting = true
+		spd *= SPRINT_SPEED_MUL
+		c.stamina = maxf(c.stamina - STAMINA_SPRINT_DRAIN * 0.75 * dt, 0.0)
+	var step: float = spd * dt
+	if dist <= 6.0 and _has_clear_walk_line(c.pos, move_goal):
+		c.path = PackedVector2Array()
+		c.path_i = 0
+		var move_d := minf(step, dist - reach * 0.5) if reach > 0.3 else minf(step, dist)
+		if move_d > 0.0:
+			c.pos += (move_goal - c.pos) * (move_d / dist)
+	else:
+		_approach(c, dt, move_goal, reach)
+
 func _nearest_hostile_npc(p: Vector2, radius: float) -> Dictionary:
 	var best := {}
 	var bd := radius * radius
@@ -1689,6 +1861,7 @@ func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
 			c.ammo.erase(st["municion"])
 			alert.emit("%s se quedó sin munición" % c.char_name, 1)
 	var skind := _shot_fx_kind(st)
+	_emit_weapon_noise(c.pos, skind)
 	var kb: float = float(st.get("empuje", 0.0))
 	var max_range := float(st["alcance"])
 	var dmg := float(st["danio"])
@@ -1829,6 +2002,26 @@ func _shot_fx_kind(st: Dictionary) -> String:
 		return "bow"
 	return "pistol"
 
+func _emit_weapon_noise(origin: Vector2, skind: String) -> void:
+	var r := 0.0
+	match skind:
+		"shotgun":
+			r = 26.0
+		"rifle":
+			r = 22.0
+		"turret":
+			r = 20.0
+		"pistol":
+			r = 14.0
+		"melee":
+			r = 2.5
+		"bow":
+			r = 0.0
+	if r > 0.0:
+		swarm.emit_noise(origin, r)
+		if r >= 10.0:
+			noise_emitted.emit(origin, r)
+
 func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var zi := swarm.index_of(zombie_uid)
 	if zi < 0:
@@ -1844,6 +2037,7 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var pellets: int = st.get("perdigones", 1)
 	var kb: float = st.get("empuje", 0.0)
 	var skind := _shot_fx_kind(st)
+	_emit_weapon_noise(c.pos, skind)
 	if pellets > 1:
 		var hits := swarm.uids_in_cone(c.pos, dir, st["alcance"] + 0.5, st.get("dispersion", 0.55), pellets)
 		if hits.is_empty():
@@ -1875,6 +2069,7 @@ func _fire_npc(c: Character, npc: Dictionary, st: Dictionary) -> void:
 			c.ammo.erase(st["municion"])
 			alert.emit("%s se quedó sin munición" % c.char_name, 1)
 	var skind := _shot_fx_kind(st)
+	_emit_weapon_noise(c.pos, skind)
 	shot.emit(c.pos, np, st["alcance"] > 1.6)
 	shot_kind.emit(c.pos, np, skind)
 	zombie_hit.emit(np, st["danio"])

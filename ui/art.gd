@@ -484,7 +484,10 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 
 	# Zócalo y cuerpo principal del edificio
 	root.add_child(_box_node(Vector3(w + 0.22, 0.26, d + 0.22), _shade(wall_col, 0.55), Vector3(0, 0.13, 0), 0.94))
-	var body := _box_node(Vector3(w, h, d), _shade(wall_col, 0.85), Vector3(0, h * 0.5, 0))
+	var wall_shaded := _shade(wall_col, 0.85)
+	var wall_mat := mat(wall_shaded)
+	var body := _box_node(Vector3(w, h, d), wall_shaded, Vector3(0, h * 0.5, 0))
+	body.material_override = wall_mat
 	root.add_child(body)
 
 	# Ventanas con marco en fachadas (+Z, -Z) y laterales (+X, -X)
@@ -589,7 +592,7 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 			root.add_child(_box_node(Vector3(w * 0.6, 0.24, 0.9), Color(0.32, 0.32, 0.34), Vector3(0, 0.12, d * 0.5 + 0.45)))
 
 	root.add_child(roof_node)
-	return {"root": root, "roof_mat": roof_mat, "roof_col": roof_col, "rect": rect_tiles}
+	return {"root": root, "roof_mat": roof_mat, "roof_col": roof_col, "wall_mat": wall_mat, "wall_col": wall_shaded, "rect": rect_tiles}
 
 # ----------------------------------------------------------------- base central, puestos y piezas
 
