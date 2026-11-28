@@ -328,6 +328,9 @@ static func update_buttons(h) -> void:
 	h._demolish_btn.set_pressed_no_signal(h.view.demolish)
 	h._cat_btn.set_pressed_no_signal(h._build_panel.visible)
 	h._equip_btn.set_pressed_no_signal(h._equip_panel.visible)
+	if h._transfer_btn != null:
+		h._transfer_btn.set_pressed_no_signal(h._transfer_panel.visible)
+		h._transfer_btn.disabled = h.world.alive_chars().size() < 2
 	h._map_btn.set_pressed_no_signal(h._tact_panel.visible)
 	h._help_btn.set_pressed_no_signal(h._help_panel.visible)
 

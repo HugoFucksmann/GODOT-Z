@@ -74,6 +74,7 @@ func _init() -> void:
 	test_bugfixes_saves_operators_repair_and_bounds()
 	test_bugfixes_towers_walls_fog_save_config_ff()
 	test_bugfixes_tower_fog_lights_save()
+	test_transfer_and_turret_ammo_alerts()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1609,4 +1610,83 @@ func test_bugfixes_tower_fog_lights_save() -> void:
 	var ws2 := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(ws))))
 	check(ws2.chars[0].dodge_dir.distance_to(ws.chars[0].dodge_dir) < 0.01, "WorldSave persiste dodge_dir")
 	check(ws2.is_starving(), "WorldSave persiste estado _starving")
+
+func test_transfer_and_turret_ammo_alerts() -> void:
+	print("intercambio entre personajes en campo y alertas de torre/torreta sin munición")
+
+	# 1. Intercambio entre personajes: distancia, dominación, capacidad, transferencia y guardado
+	var w := _bare_world()
+	var c0 := w.chars[0] # domina cuerpo_a_cuerpo, pistola
+	var c1 := w.chars[1] # domina cuerpo_a_cuerpo, escopeta
+	c0.pos = Vector2(40.5, 40.5)
+	c1.pos = Vector2(50.5, 40.5) # 10 tiles > TRANSFER_DIST
+	c0.weapon = "pistola"
+	c0.armor = "chaleco_policial"
+	c0.pack = ""
+	c0.loot = {"madera": 5}
+	c0.ammo = {"cartuchos": 6}
+	c1.weapon = "escopeta"
+	c1.armor = ""
+	c1.pack = "mochila_chica"
+	c1.loot = {}
+	c1.ammo = {}
+	check(w.cmd_transfer_cargo(0, 1, "madera", 2) == "muy_lejos_pj", "rechaza intercambio si los personajes están a más de TRANSFER_DIST")
+	c1.pos = Vector2(42.5, 40.5) # 2 tiles <= TRANSFER_DIST
+	check(w.cmd_transfer_cargo(0, 1, "madera", 3) == "" and c0.loot.get("madera", 0) == 2 and c1.loot.get("madera", 0) == 3,
+		"transfiere botín entre personajes cercanos")
+	check(w.cmd_transfer_cargo(0, 1, "cartuchos", 6) == "" and not c0.ammo.has("cartuchos") and c1.ammo.get("cartuchos", 0) == 6,
+		"transfiere munición completa entre personajes")
+	check(w.cmd_transfer_gear(0, 1, "arma") == "no_domina", "impide intercambiar arma si el receptor no domina el tipo")
+	c1.weapon = "machete" # cuerpo_a_cuerpo (ambos dominan) -> pero c0 tiene pistola (c1 no domina pistola)
+	c0.weapon = "bate"    # cuerpo_a_cuerpo (ambos dominan)
+	check(w.cmd_transfer_gear(0, 1, "arma") == "" and c0.weapon == "machete" and c1.weapon == "bate",
+		"intercambia armas compatibles entre personajes")
+	check(w.cmd_transfer_gear(0, 1, "armadura") == "" and c0.armor == "" and c1.armor == "chaleco_policial",
+		"transfiere armadura entre personajes")
+	c1.loot = {"madera": 140} # peso alto que requiere mochila_chica
+	check(w.cmd_transfer_gear(1, 0, "mochila") == "sin_capacidad", "impide entregar mochila si el emisor superaría su capacidad base")
+	c1.loot = {"madera": 10}
+	check(w.cmd_transfer_gear(1, 0, "mochila") == "" and c0.pack == "mochila_chica" and c1.pack == "",
+		"transfiere mochila cuando la carga restante cabe")
+	var w2 := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(w))))
+	check(w2.chars[0].weapon == "machete" and w2.chars[1].armor == "chaleco_policial" and w2.chars[1].ammo.get("cartuchos", 0) == 6,
+		"WorldSave persiste equipo y carga intercambiada")
+
+	# 2. Alerta e indicador sin munición en torreta / torre con consumo_municion > 0
+	var cfg := _data.duplicate(true)
+	for pd in cfg["piezas"]:
+		if pd["id"] == "torreta":
+			pd["consumo_municion"] = 1
+			pd["tipo_municion"] = "balas_pistola"
+	var wa := World.new(cfg, 77, false, false)
+	for c in wa.chars:
+		c.pos = Vector2(3, 3)
+		c.weapon = ""
+	var cen := wa.grid.central
+	var tc := Vector2i(cen.x + 2, cen.y)
+	wa.grid.place(tc, "torreta")
+	var ti := wa.grid.idx(tc.x, tc.y)
+	wa.reserve["balas_pistola"] = 1
+	var alerts: Array = []
+	wa.alert.connect(func(txt: String, _lvl: int): alerts.append(txt))
+	check(not wa.defense_out_of_ammo(ti), "torreta con bala disponible no marca sin munición")
+	wa.swarm.add("bruto", Vector2(tc.x + 3.0, tc.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(tc.x + 3.0, tc.y + 0.5), 0.0)
+	_run(wa, 45, func(): return wa.defense_out_of_ammo(ti))
+	check(wa.defense_out_of_ammo(ti) and wa.reserve.get("balas_pistola", 0) == 0, "torreta gasta la última bala y activa defense_out_of_ammo")
+	var no_ammo_alerts_1 := 0
+	for a in alerts:
+		if "sin munición" in str(a):
+			no_ammo_alerts_1 += 1
+	check(no_ammo_alerts_1 == 1, "emite una sola alerta al quedarse sin munición")
+	for _t in 40:
+		wa.tick()
+	var no_ammo_alerts_2 := 0
+	for a in alerts:
+		if "sin munición" in str(a):
+			no_ammo_alerts_2 += 1
+	check(no_ammo_alerts_2 == 1, "no repite alerta en cada tick mientras sigue vacía")
+	wa.reserve["balas_pistola"] = 2
+	check(not wa.defense_out_of_ammo(ti), "reponer balas desactiva el aviso 3D de inmediato")
+	_run(wa, 45, func(): return wa.reserve.get("balas_pistola", 0) < 2)
+	check(wa.reserve.get("balas_pistola", 0) < 2, "torreta vuelve a disparar tras reponer munición")
 

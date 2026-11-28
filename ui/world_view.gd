@@ -595,6 +595,9 @@ func _report(err: String) -> void:
 		"requiere_banco": "Necesitás construir un Banco de munición",
 		"en_torre": "El operador dispara desde la torre (movete para salir)",
 		"muy_lejos": "Acercá un personaje al campamento para interactuar",
+		"muy_lejos_pj": "Acercá a los personajes (máx. 5 tiles)",
+		"sin_capacidad": "Mochila sin capacidad suficiente",
+		"vacio": "La ranura está vacía",
 		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
 	}
 	flash(texts.get(err, err))

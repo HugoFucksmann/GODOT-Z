@@ -38,6 +38,7 @@ const FATIGUE_DODGE_GAIN := WorldCharOrders.FATIGUE_DODGE_GAIN
 const FATIGUE_BASE_REC := WorldCharOrders.FATIGUE_BASE_REC
 const FATIGUE_IDLE_REC := WorldCharOrders.FATIGUE_IDLE_REC
 const ENCUMBRANCE_THRESHOLD := 0.80
+const TRANSFER_DIST := 5.0
 
 var data: Dictionary
 var bal: Dictionary
@@ -90,6 +91,7 @@ var _factor_romper: float
 var _ring_radius: float
 var _since_field := 0.0
 var _turrets: Dictionary = {}                 # idx -> cooldown
+var _turret_no_ammo: Dictionary = {}          # idx -> bool (aviso emitido sin munición)
 var _producers: Dictionary = {}               # idx -> tiempo acumulado
 var _lights: Array[int] = []                  # idx de focos iluminando de noche
 var _food_acc := 0.0
@@ -181,6 +183,7 @@ func _on_cell_changed(i: int) -> void:
 	nav.set_point_solid(grid.cell_of(i), not grid.walkable_for_characters(i))
 	var id := grid.piece[i]
 	_turrets.erase(i)
+	_turret_no_ammo.erase(i)
 	_producers.erase(i)
 	_lights.erase(i)
 	if id != "":
@@ -470,6 +473,19 @@ func fury_level() -> int:
 
 func active_pause_allowed() -> bool:
 	return bool(bal.get("jugador", {}).get("pausa_activa_habilitada", true))
+
+func defense_out_of_ammo(idx: int) -> bool:
+	if idx < 0 or idx >= grid.piece.size():
+		return false
+	var pid := grid.piece[idx]
+	if pid == "" or not grid.defs.has(pid):
+		return false
+	var d: Dictionary = grid.defs[pid]
+	var ammo_cost := int(d.get("consumo_municion", 0))
+	if ammo_cost <= 0:
+		return false
+	var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
+	return int(reserve.get(ammo_key, 0)) < ammo_cost
 
 # ---------------------------------------------------------------- comandos
 
@@ -849,6 +865,114 @@ func cmd_drop_loot(cid: int, res_key: String, amount: int = 1) -> bool:
 			c.ammo.erase(res_key)
 		return true
 	return false
+
+func can_transfer(from_id: int, to_id: int) -> String:
+	if from_id == to_id or from_id < 0 or from_id >= chars.size() or to_id < 0 or to_id >= chars.size():
+		return "no_disponible"
+	var fc := chars[from_id]
+	var tc := chars[to_id]
+	if not fc.alive or not tc.alive:
+		return "no_disponible"
+	if fc.pos.distance_to(tc.pos) > TRANSFER_DIST:
+		return "muy_lejos_pj"
+	return ""
+
+func cmd_transfer_cargo(from_id: int, to_id: int, key: String, amount: int = 1) -> String:
+	var err := can_transfer(from_id, to_id)
+	if err != "":
+		return err
+	if amount <= 0:
+		return "no_disponible"
+	var fc := chars[from_id]
+	var tc := chars[to_id]
+	var free_w := maxf(capacity(tc) - carried_weight(tc), 0.0)
+	if fc.loot.has(key):
+		var pr: Dictionary = data["equipo"]["peso_recursos"]
+		var unit_w := maxf(float(pr.get(key, 0.2)), 0.001)
+		var avail := int(fc.loot[key])
+		var fit := int(floor((free_w + 0.0001) / unit_w))
+		var n := mini(mini(avail, amount), fit)
+		if n <= 0:
+			return "sin_capacidad"
+		fc.loot[key] = avail - n
+		if fc.loot[key] <= 0:
+			fc.loot.erase(key)
+		tc.loot[key] = tc.loot.get(key, 0) + n
+		sfx.emit("loot")
+		return ""
+	if fc.ammo.has(key):
+		var unit_w := maxf(float(ammo_weight.get(key, 0.1)), 0.001)
+		var avail := int(fc.ammo[key])
+		var fit := int(floor((free_w + 0.0001) / unit_w))
+		var n := mini(mini(avail, amount), fit)
+		if n <= 0:
+			return "sin_capacidad"
+		fc.ammo[key] = avail - n
+		if fc.ammo[key] <= 0:
+			fc.ammo.erase(key)
+		tc.ammo[key] = tc.ammo.get(key, 0) + n
+		sfx.emit("loot")
+		return ""
+	return "no_disponible"
+
+func cmd_transfer_gear(from_id: int, to_id: int, slot: String) -> String:
+	var err := can_transfer(from_id, to_id)
+	if err != "":
+		return err
+	if not (slot in ["arma", "armadura", "mochila"]):
+		return "no_disponible"
+	var fc := chars[from_id]
+	var tc := chars[to_id]
+	var from_item := ""
+	var to_item := ""
+	match slot:
+		"arma":
+			from_item = fc.weapon
+			to_item = tc.weapon
+		"armadura":
+			from_item = fc.armor
+			to_item = tc.armor
+		"mochila":
+			from_item = fc.pack
+			to_item = tc.pack
+	if from_item == "":
+		return "vacio"
+	if not items.has(from_item) or (to_item != "" and not items.has(to_item)):
+		return "no_disponible"
+	if slot == "arma":
+		if not tc.dominated.has(items[from_item]["def"]["tipo"]):
+			return "no_domina"
+		if to_item != "" and not fc.dominated.has(items[to_item]["def"]["tipo"]):
+			return "no_domina"
+		fc.weapon = to_item
+		tc.weapon = from_item
+	elif slot == "armadura":
+		var w_from := float(items[from_item]["def"].get("peso", 0.0))
+		var w_to := float(items[to_item]["def"].get("peso", 0.0)) if to_item != "" else 0.0
+		if w_from > w_to and carried_weight(tc) + (w_from - w_to) > capacity(tc) + 0.001:
+			return "sin_capacidad"
+		if w_to > w_from and carried_weight(fc) + (w_to - w_from) > capacity(fc) + 0.001:
+			return "sin_capacidad"
+		fc.armor = to_item
+		tc.armor = from_item
+	else:
+		var base_cap := float(bal["comunidad"]["capacidad_base"])
+		var b_from := float(items[from_item]["def"].get("bonus_capacidad", 0.0))
+		var b_to := float(items[to_item]["def"].get("bonus_capacidad", 0.0)) if to_item != "" else 0.0
+		if carried_weight(fc) > base_cap + b_to + 0.001 or carried_weight(tc) > base_cap + b_from + 0.001:
+			return "sin_capacidad"
+		fc.pack = to_item
+		tc.pack = from_item
+	if slot == "arma":
+		# Verificar capacidad tras cambio de peso de arma
+		var w_from := float(items[from_item]["def"].get("peso", 0.0))
+		var w_to := float(items[to_item]["def"].get("peso", 0.0)) if to_item != "" else 0.0
+		if (w_from > w_to and carried_weight(tc) > capacity(tc) + 0.001) or (w_to > w_from and carried_weight(fc) > capacity(fc) + 0.001):
+			fc.weapon = from_item
+			tc.weapon = to_item
+			return "sin_capacidad"
+	sfx.emit("click")
+	return ""
 
 func cmd_craft_ammo(ammo_id: String) -> String:
 	if not has_ammo_bench():

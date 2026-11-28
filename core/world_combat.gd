@@ -471,11 +471,17 @@ static func update_defenses(w, dt: float) -> void:
 				continue
 		var ammo_cost := int(d.get("consumo_municion", 0))
 		var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
-		if ammo_cost > 0 and w.reserve.get(ammo_key, 0) < ammo_cost:
-			continue
 		var cell := g.cell_of(i)
 		var p := Vector2(cell) + Vector2(0.5, 0.5)
 		var reach := float(d["alcance"])
+		if ammo_cost > 0 and w.reserve.get(ammo_key, 0) < ammo_cost:
+			if not bool(w._turret_no_ammo.get(i, false)):
+				var has_tgt := nearest_visible_zombie(w, p, reach) >= 0 or not nearest_visible_hostile_npc(w, p, reach).is_empty()
+				if has_tgt:
+					w._turret_no_ammo[i] = true
+					w.alert.emit("¡%s sin munición (%s)!" % [d["nombre"], ammo_key.replace("_", " ")], 1)
+			continue
+		w._turret_no_ammo.erase(i)
 		var u := nearest_visible_zombie(w, p, reach)
 		var best_d2 := INF
 		if u >= 0:
@@ -492,6 +498,9 @@ static func update_defenses(w, dt: float) -> void:
 		if u >= 0 or shoot_npc:
 			if ammo_cost > 0:
 				w.reserve[ammo_key] -= ammo_cost
+				if w.reserve[ammo_key] < ammo_cost and not bool(w._turret_no_ammo.get(i, false)):
+					w._turret_no_ammo[i] = true
+					w.alert.emit("¡%s sin munición (%s)!" % [d["nombre"], ammo_key.replace("_", " ")], 1)
 			var dmg := float(d["danio"])
 			if d.get("requiere_operador", false):
 				dmg *= w.operator_multiplier(w.chars[op_id])

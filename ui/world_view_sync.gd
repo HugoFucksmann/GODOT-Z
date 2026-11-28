@@ -167,6 +167,11 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 					crops[k].rotation.z = sin(v._t * 2.2 + k) * 0.08
 			elif pid == "trampa_cuchillas" and pn.has("rotor"):
 				(pn["rotor"] as Node3D).rotation.y = fposmod(v._t * 6.0 + float(i), TAU)
+			if pn.has("ammo_warn"):
+				var out_ammo: bool = v.world.defense_out_of_ammo(i)
+				pn["ammo_warn"].visible = out_ammo
+				if out_ammo:
+					pn["ammo_warn"].modulate.a = 0.60 + 0.40 * sin(v._t * 6.0)
 			if pn.has("dmg_marks"):
 				pn["dmg_marks"].visible = ratio < 0.68
 			if pn.has("up"):

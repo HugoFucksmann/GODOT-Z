@@ -303,6 +303,11 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			op_q.outline_size = 8
 			root.add_child(op_q)
 			info["op_q"] = op_q
+		if id in ["torreta", "torreta_pesada", "torre_vigia", "torre_vigia_piedra"]:
+			var aw_y := 4.05 if id == "torre_vigia_piedra" else (3.75 if id == "torre_vigia" else 2.05)
+			var aw := _make_ammo_warn_label(aw_y)
+			root.add_child(aw)
+			info["ammo_warn"] = aw
 		var bar_yc := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
 		var hp_c := ArtCore.make_hp_bar(tile_size * 0.85, bar_yc)
 		hp_c["root"].visible = false
@@ -460,6 +465,9 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(op_q)
 			info["op_head"] = op_head
 			info["op_q"] = op_q
+			var aw_v := _make_ammo_warn_label(3.75)
+			root.add_child(aw_v)
+			info["ammo_warn"] = aw_v
 		"torre_vigia_piedra":
 			var stone := Color(0.52, 0.52, 0.49)
 			var dark_s := Color(0.36, 0.37, 0.35)
@@ -487,6 +495,9 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(op_q_s)
 			info["op_head"] = op_head_s
 			info["op_q"] = op_q_s
+			var aw_s := _make_ammo_warn_label(4.05)
+			root.add_child(aw_s)
+			info["ammo_warn"] = aw_s
 		"torreta":
 			var m := Color(0.35, 0.55, 0.58)
 			root.add_child(ArtCore.cyl_node(0.65, 0.55, 0.65, ArtCore.shade(m, 0.7), Vector3(0, 0.325, 0), 8))
@@ -497,6 +508,9 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			head.get_child(1).rotation_degrees = Vector3(90, 0, 0)
 			root.add_child(head)
 			info["head"] = head
+			var aw_t := _make_ammo_warn_label(2.05)
+			root.add_child(aw_t)
+			info["ammo_warn"] = aw_t
 		"torreta_pesada":
 			var m2 := Color(0.26, 0.42, 0.52)
 			root.add_child(ArtCore.cyl_node(0.8, 0.68, 0.72, Color(0.24, 0.27, 0.32), Vector3(0, 0.36, 0), 8))
@@ -511,6 +525,9 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 				head2.add_child(bar2)
 			root.add_child(head2)
 			info["head"] = head2
+			var aw_tp := _make_ammo_warn_label(2.05)
+			root.add_child(aw_tp)
+			info["ammo_warn"] = aw_tp
 		"huerto":
 			root.add_child(ArtCore.box_node(Vector3(s * 0.9, 0.18, s * 0.9), Color(0.3, 0.2, 0.12), Vector3(0, 0.09, 0)))
 			var crops: Array = []
@@ -601,6 +618,19 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 	root.add_child(up_bar["root"])
 	info["up"] = up_bar
 	return info
+
+
+static func _make_ammo_warn_label(y: float) -> Label3D:
+	var lbl := Label3D.new()
+	lbl.text = "! SIN BALAS"
+	lbl.position = Vector3(0, y, 0)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.font_size = 44
+	lbl.pixel_size = 0.015
+	lbl.modulate = Color(1.0, 0.34, 0.25)
+	lbl.outline_size = 8
+	lbl.visible = false
+	return lbl
 
 
 static func _apply_ghost_mat(node: Node, gmat: StandardMaterial3D) -> void:

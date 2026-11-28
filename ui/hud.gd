@@ -45,6 +45,7 @@ var _rep_btn: Button
 var _hold_btn: Button
 var _base_btn: Button
 var _equip_btn: Button
+var _transfer_btn: Button
 var _map_btn: Button
 var _help_btn: Button
 var _build_panel: PanelContainer
@@ -71,6 +72,14 @@ var _equip_scroll: ScrollContainer
 var _equip_box: VBoxContainer
 var _equip_sig := ""
 var _equip_target_id := -1
+var _transfer_panel: PanelContainer
+var _transfer_box: VBoxContainer
+var _transfer_scroll_l: ScrollContainer
+var _transfer_scroll_r: ScrollContainer
+var _transfer_left_id := -1
+var _transfer_right_id := -1
+var _transfer_sig := ""
+var _world_tooltip: WorldTooltip
 var _help_panel: PanelContainer
 var _help_lbl: Label
 var _options_panel: OptionsPanel
@@ -110,7 +119,7 @@ func _release_focus() -> void:
 		vp.gui_release_focus()
 
 func _close_toggle_panels(except: Control = null) -> void:
-	for p in [_build_panel, _equip_panel, _help_panel, _tact_panel]:
+	for p in [_build_panel, _equip_panel, _transfer_panel, _help_panel, _tact_panel]:
 		if p != null and p != except:
 			p.visible = false
 
@@ -147,6 +156,19 @@ func toggle_equip_panel() -> void:
 		_release_focus()
 	_equip_panel.visible = want
 
+func toggle_transfer_panel(left_id: int = -1, right_id: int = -1) -> void:
+	var want := (not _transfer_panel.visible) or left_id >= 0 or right_id >= 0
+	if want:
+		_close_toggle_panels(_transfer_panel)
+		if left_id >= 0:
+			_transfer_left_id = left_id
+		if right_id >= 0:
+			_transfer_right_id = right_id
+		_transfer_sig = ""
+	else:
+		_release_focus()
+	_transfer_panel.visible = want
+
 func toggle_help_panel() -> void:
 	var want := not _help_panel.visible
 	if want:
@@ -160,7 +182,7 @@ func has_hard_modal() -> bool:
 	return _options_panel.visible or _slots_panel.visible or _comm_panel.visible or _defeat_overlay.visible
 
 func has_blocking_modal() -> bool:
-	return _build_panel.visible or _equip_panel.visible or _help_panel.visible \
+	return _build_panel.visible or _equip_panel.visible or _transfer_panel.visible or _help_panel.visible \
 		or _tact_panel.visible or _comm_panel.visible or _options_panel.visible or _slots_panel.visible
 
 func close_top_modal() -> bool:
@@ -180,6 +202,10 @@ func close_top_modal() -> bool:
 		return true
 	if _comm_panel.visible:
 		_comm_panel.visible = false
+		_release_focus()
+		return true
+	if _transfer_panel.visible:
+		_transfer_panel.visible = false
 		_release_focus()
 		return true
 	if _build_panel.visible:
@@ -438,6 +464,18 @@ func _build() -> void:
 	_equip_btn.add_theme_stylebox_override("pressed", hb_p)
 	_equip_btn.pressed.connect(toggle_equip_panel)
 	bb.add_child(_equip_btn)
+	_transfer_btn = Button.new()
+	_transfer_btn.toggle_mode = true
+	_transfer_btn.focus_mode = Control.FOCUS_NONE
+	_transfer_btn.custom_minimum_size = Vector2(44, 36)
+	_transfer_btn.add_theme_font_size_override("font_size", 9)
+	_transfer_btn.add_theme_stylebox_override("normal", hb_n)
+	_transfer_btn.add_theme_stylebox_override("hover", hb_h)
+	_transfer_btn.add_theme_stylebox_override("pressed", hb_p)
+	_transfer_btn.text = "⇄\nInterc."
+	_transfer_btn.tooltip_text = "Intercambiar equipo, munición y carga entre dos personajes (≤ 5 tiles)"
+	_transfer_btn.pressed.connect(func(): toggle_transfer_panel())
+	bb.add_child(_transfer_btn)
 	_map_btn = Button.new()
 	_map_btn.toggle_mode = true
 	_map_btn.focus_mode = Control.FOCUS_NONE
@@ -669,6 +707,22 @@ func _build() -> void:
 	_equip_box.add_theme_constant_override("separation", 6)
 	_equip_scroll.add_child(_equip_box)
 	_root.add_child(_equip_panel)
+
+	# Intercambio lado a lado entre personajes
+	_transfer_panel = PanelContainer.new()
+	_transfer_panel.add_theme_stylebox_override("panel", _panel_style(0.96))
+	_transfer_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_transfer_panel.custom_minimum_size = Vector2(780, 480)
+	_transfer_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_transfer_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_transfer_panel.visible = false
+	_transfer_box = VBoxContainer.new()
+	_transfer_box.add_theme_constant_override("separation", 8)
+	_transfer_panel.add_child(_transfer_box)
+	_root.add_child(_transfer_panel)
+
+	_world_tooltip = WorldTooltip.new()
+	_root.add_child(_world_tooltip)
 
 	# Ayuda
 	_help_panel = PanelContainer.new()
@@ -920,11 +974,27 @@ func _process(delta: float) -> void:
 	HudBuild.update_info(self)
 	_update_alerts(delta)
 	HudPanels.update_equipment(self)
+	HudTransfer.update(self)
+	_update_world_tooltip()
 	if world.fog_version != _mini_version:
 		HudMap.update_mini_texture(self)
 	_mini.queue_redraw()
 	if _tact_panel.visible:
 		_tact_canvas.queue_redraw()
+
+
+func _update_world_tooltip() -> void:
+	if _world_tooltip == null:
+		return
+	var vp := get_viewport()
+	if vp == null or paused_menu or world.is_over or has_blocking_modal() or view.input_blocked \
+			or view.build_piece != "" or view.demolish or view.upgrade_mode \
+			or view._boxing or view._panning or view._rotating or vp.gui_get_hovered_control() != null:
+		_world_tooltip.hide_tooltip()
+		return
+	var mp := vp.get_mouse_position()
+	var data := WorldHover.resolve(view, mp, view._mouse_tile())
+	_world_tooltip.show_data(data, mp, vp.get_visible_rect().size)
 
 ## Sugerencia contextual de qué hacer ahora.
 func _hint() -> String:

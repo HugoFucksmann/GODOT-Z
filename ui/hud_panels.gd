@@ -58,6 +58,12 @@ static func update_equipment(h) -> void:
 	t.add_theme_font_size_override("font_size", 18)
 	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(t)
+	if h.world.alive_chars().size() >= 2:
+		var tr_b := Button.new()
+		tr_b.text = "⇄ Intercambiar PJs"
+		tr_b.focus_mode = Control.FOCUS_NONE
+		tr_b.pressed.connect(func(): h.toggle_transfer_panel(target_id))
+		hdr.add_child(tr_b)
 	var cls := Button.new()
 	cls.text = "Cerrar"
 	cls.pressed.connect(func():
