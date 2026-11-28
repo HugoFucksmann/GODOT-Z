@@ -63,6 +63,7 @@ func _init() -> void:
 	test_ammo_bench_turret_ammo_unequip_and_queue()
 	test_communities_diplomacy_trade_and_raids()
 	test_world_save_v2()
+	test_manual_combat_and_movement()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -759,5 +760,48 @@ func test_world_save_v2() -> void:
 	check(w2.communities.size() == w.communities.size() and w2.npcs.size() == w.npcs.size(), "persiste comunidades IA y NPCs")
 	check(w2.chars[0].order_queue.size() == 1, "persiste cola de órdenes")
 	check(w2.grid.terrain[w2.grid.idx(72, 46)] == Grid.TERRAIN_WATER, "reconstruye terreno de ríos al cargar")
+
+func test_manual_combat_and_movement() -> void:
+	print("combate manual, apuntado, oclusión y movimiento directo")
+	var w := World.new(_data, 107, false, false)
+	var ch := w.chars[0]
+	ch.pos = Vector2(50.5, 50.5)
+	ch.weapon = "pistola"
+	ch.ammo = {"balas_pistola": 10}
+	w.chars[1].pos = Vector2(10.5, 10.5)
+	w.set_manual_control(0, Vector2.ZERO)
+	var z_uid := w.swarm.add("caminante", ch.pos + Vector2(3.5, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(3.5, 0.0), 0.0)
+	var z_hp0 := w.swarm.hp[w.swarm.index_of(z_uid)]
+	for _t in 12:
+		w.tick()
+	check(w.swarm.index_of(z_uid) >= 0 and is_equal_approx(w.swarm.hp[w.swarm.index_of(z_uid)], z_hp0) and ch.ammo.get("balas_pistola", 0) == 10,
+		"personaje bajo control manual no dispara automáticamente")
+	# Disparo manual fallido (apuntando al lado contrario)
+	check(w.cmd_manual_fire(0, ch.pos + Vector2(-5.0, 0.0)) == "", "disparo manual al vacío consume turno")
+	check(ch.ammo.get("balas_pistola", 0) == 9 and is_equal_approx(w.swarm.hp[w.swarm.index_of(z_uid)], z_hp0),
+		"disparo desviado gasta bala y no daña al zombie")
+	# Esperar enfriamiento y apuntar directo al zombie
+	ch.cooldown = 0.0
+	var zp := w.swarm.pos[w.swarm.index_of(z_uid)]
+	check(w.cmd_manual_fire(0, zp) == "", "disparo manual apuntado al zombie")
+	check(w.swarm.index_of(z_uid) < 0 or w.swarm.hp[w.swarm.index_of(z_uid)] < z_hp0,
+		"disparo manual en la línea de mira impacta al zombie")
+	# Muro de edificio bloquea bala manual
+	var z2 := w.swarm.add("caminante", ch.pos + Vector2(0.0, 4.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(0.0, 4.0), 0.0)
+	var z2_hp0 := w.swarm.hp[w.swarm.index_of(z2)]
+	w.grid.set_terrain(Vector2i(50, 52), Grid.TERRAIN_WALL)
+	ch.cooldown = 0.0
+	w.cmd_manual_fire(0, w.swarm.pos[w.swarm.index_of(z2)])
+	check(is_equal_approx(w.swarm.hp[w.swarm.index_of(z2)], z2_hp0), "pared de edificio bloquea disparo manual")
+	# Movimiento directo con colisión
+	w.grid.set_terrain(Vector2i(52, 50), Grid.TERRAIN_WATER)
+	w._sync_nav_terrain()
+	var x0 := ch.pos.x
+	w.set_manual_control(0, Vector2.RIGHT)
+	for _t in 15:
+		w.tick()
+	check(ch.pos.x > x0 and ch.pos.x < 52.0, "movimiento directo avanza hacia la derecha y respeta agua sólida")
+	w.set_manual_control(0, Vector2.ZERO)
+
 
 

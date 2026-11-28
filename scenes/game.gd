@@ -44,6 +44,15 @@ func _ready() -> void:
 
 	hud.resume_requested.connect(func(): _set_menu(false))
 	hud.menu_requested.connect(_to_menu)
+	hud.menu_open_requested.connect(func(): _set_menu(not menu_open))
+	hud.pause_toggled.connect(func():
+		if world.active_pause_allowed():
+			paused = not paused
+		else:
+			view.flash("La pausa activa está desactivada en Opciones"))
+	hud.speed_requested.connect(func(spd: float):
+		speed = clampf(spd, 0.5, 4.0)
+		view.flash("Velocidad x%s" % ("%.1f" % speed if speed < 1.0 else "%d" % int(round(speed)))))
 	hud.restart_requested.connect(func():
 		SaveGame.delete(-1)
 		SaveGame.load_requested = false
@@ -81,6 +90,8 @@ func _to_menu() -> void:
 func _set_menu(open: bool) -> void:
 	menu_open = open
 	hud.paused_menu = open
+	if open and view != null:
+		view.clear_manual_input()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
@@ -113,6 +124,9 @@ func _process(delta: float) -> void:
 	if not world.active_pause_allowed():
 		paused = false
 	hud.active_pause = paused
+	if view != null:
+		view.sim_paused = paused or menu_open or world.is_over
+		view.input_blocked = menu_open or world.is_over or hud.has_blocking_modal()
 	if paused or menu_open or world.is_over:
 		return
 	_autosave_t -= delta
@@ -131,3 +145,5 @@ func _process(delta: float) -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and world != null:
 		_save("")
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT and view != null:
+		view.clear_manual_input()

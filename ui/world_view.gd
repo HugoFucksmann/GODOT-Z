@@ -18,6 +18,7 @@ const HAIR_COLORS := [Color(0.2, 0.12, 0.07), Color(0.55, 0.35, 0.12), Color(0.1
 const BUILD_ORDER := ["barricada", "muro_madera", "muro_piedra", "muro_metal", "puerta_madera", "trampa_pinchos", "alambre_puas", "torre_vigia", "torreta"]
 const MAX_ZOMBIES_PER_KIND := 600
 const MAX_DECALS := 160
+const EDGE_PAN_PX := 18.0
 
 const GROUND_SHADER := """
 shader_type spatial;
@@ -39,40 +40,76 @@ float fbm(vec2 p) {
 
 void fragment() {
 	vec2 wp = UV * map_size;
-	float n = fbm(wp / 7.0);
-	float n2 = fbm(wp / 1.1 + 7.0);
-	float n3 = fbm(wp / 0.3 + 19.0);
-	vec3 grass_a = vec3(0.17, 0.26, 0.11);
-	vec3 grass_b = vec3(0.27, 0.37, 0.15);
-	vec3 dry = vec3(0.36, 0.33, 0.18);
+	float n = fbm(wp / 7.5);
+	float n2 = fbm(wp / 1.15 + 7.0);
+	float n3 = fbm(wp / 0.28 + 19.0);
+	vec3 grass_a = vec3(0.15, 0.24, 0.11);
+	vec3 grass_b = vec3(0.25, 0.35, 0.14);
+	vec3 dry = vec3(0.35, 0.31, 0.18);
+	vec3 stone_patch = vec3(0.28, 0.29, 0.27);
 	vec3 col = mix(grass_a, grass_b, n);
-	col = mix(col, dry, smoothstep(0.55, 0.78, fbm(wp / 13.0 + 30.0)));
-	col *= 0.86 + 0.22 * n2 + 0.08 * n3;
+	col = mix(col, dry, smoothstep(0.54, 0.78, fbm(wp / 13.0 + 30.0)));
+	col = mix(col, stone_patch, smoothstep(0.70, 0.86, fbm(wp / 5.5 + 91.0)) * 0.55);
+	col *= 0.85 + 0.22 * n2 + 0.10 * n3;
 	float d = distance(wp, base_center);
-	float dirt = 1.0 - smoothstep(base_r * 0.75, base_r * 1.1, d + (n2 - 0.5) * 4.5);
-	vec3 soil = vec3(0.42, 0.34, 0.23) * (0.88 + 0.2 * n2 + 0.1 * n3);
+	float dirt = 1.0 - smoothstep(base_r * 0.72, base_r * 1.12, d + (n2 - 0.5) * 4.5);
+	vec3 soil = vec3(0.40, 0.33, 0.22) * (0.88 + 0.2 * n2 + 0.12 * n3);
 	col = mix(col, soil, dirt * 0.92);
 
 	vec2 fog = texture(fog_tex, UV).rg;
-	if (fog.r < 0.5) {
-		col = vec3(0.025, 0.03, 0.038);
-	} else if (fog.g < 0.5) {
-		col *= 0.42;
-	}
+	float exp_m = smoothstep(0.15, 0.65, fog.r);
+	float vis_m = smoothstep(0.15, 0.65, fog.g);
+	vec3 unseen = vec3(0.025, 0.032, 0.042);
+	vec3 explored_col = col * mix(0.44, 1.0, vis_m);
+	col = mix(unseen, explored_col, exp_m);
 	ALBEDO = col;
-	ROUGHNESS = 0.94;
+	ROUGHNESS = mix(0.95, 0.82, n3 * 0.4);
 	METALLIC = 0.0;
+}
+"""
+
+const WATER_SHADER := """
+shader_type spatial;
+uniform vec2 map_size;
+uniform sampler2D fog_tex : filter_linear, repeat_disable;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+void fragment() {
+	vec2 wp = UV * map_size;
+	float w1 = noise(wp * 0.55 + vec2(TIME * 0.45, TIME * 0.22));
+	float w2 = noise(wp * 1.35 - vec2(TIME * 0.35, -TIME * 0.28));
+	float crest = smoothstep(0.62, 0.86, w1 * 0.6 + w2 * 0.4);
+	vec3 deep = vec3(0.08, 0.22, 0.33);
+	vec3 shallow = vec3(0.15, 0.36, 0.47);
+	vec3 col = mix(deep, shallow, w1 * 0.7);
+	col += vec3(0.24, 0.32, 0.36) * crest;
+	vec2 fog = texture(fog_tex, UV).rg;
+	float exp_m = smoothstep(0.15, 0.65, fog.r);
+	float vis_m = smoothstep(0.15, 0.65, fog.g);
+	col = mix(vec3(0.02, 0.025, 0.035), col * mix(0.42, 1.0, vis_m), exp_m);
+	ALBEDO = col;
+	ROUGHNESS = mix(0.18, 0.08, crest);
+	METALLIC = 0.16;
+	SPECULAR = 0.65;
 }
 """
 
 var world: World
 var selected: Array[int] = []
+var controlled_id := 0
 var build_piece := ""
 var demolish := false
 var upgrade_mode := false
 var hotbar: Array[String] = []
 var _hotbar_cursor := 0
 var show_help := true
+var input_blocked := false
+var sim_paused := false
 
 var _cam_pivot: Node3D
 var _cam_arm: Node3D
@@ -129,8 +166,10 @@ var _zombie_bars: Array = []        # [{"root","fill","mat","w"}]
 var _sel_ctrl: Control
 
 var _we_env: Environment
+var _sky_mat: ProceduralSkyMaterial
 var _sun: DirectionalLight3D
 var _poi_labels: Array = []          # [{"node": Label3D, "cell": Vector2i}]
+var _road_props: Array = []          # [{"node": Node3D, "cell": Vector2i}]
 var _wave_marker: Node3D
 var _wave_lbl: Label3D
 var _base_focus_idx := 0
@@ -139,15 +178,32 @@ var _turret_aim: Dictionary = {}     # cell_idx -> float yaw
 
 var _ring_sel_mat: StandardMaterial3D
 var _ring_hold_mat: StandardMaterial3D
+var _ring_pilot_mat: StandardMaterial3D
 var _crate_full_mat: StandardMaterial3D
 var _crate_empty_mat: StandardMaterial3D
 var _op_head_mats: Array[StandardMaterial3D] = []
+
+var _aim_reticle: Node3D
+var _aim_reticle_mat: StandardMaterial3D
+var _aim_line: MeshInstance3D
+var _aim_line_mat: StandardMaterial3D
+var _firing_held := false
+var _follow_cam := false
+var _last_f_key := -1
+var _last_f_t := -10.0
 
 var _groups := {}
 var _last_pos := {}
 var _face := {}
 var _moving := {}
 var _last_zpos := {}
+var _zombie_hit_t := {}
+var _char_recoil := {}
+var _char_prev_hp := {}
+var _float_texts: Array = []        # [{"lbl": Label3D, "t": float, "dur": float, "vy": float}]
+var _hit_pop_cd := 0.0
+var _ember_t := 0.0
+var _shake_amp := 0.0
 
 func setup(w: World) -> void:
 	world = w
@@ -177,6 +233,8 @@ func setup(w: World) -> void:
 	world.piece_built.connect(_on_piece_fx.bind(true))
 	world.piece_broken.connect(_on_piece_fx.bind(false))
 	selected = [0]
+	controlled_id = 0
+	world.set_manual_control(0, Vector2.ZERO)
 	apply_settings()
 	_update_fog_texture()
 	_sync_pieces()
@@ -231,6 +289,7 @@ func apply_ui_state(st: Dictionary) -> void:
 func _init_shared_mats() -> void:
 	_ring_sel_mat = Art.mat(Color(0.35, 1.0, 0.5, 0.88), 1.0, 0.0, true)
 	_ring_hold_mat = Art.mat(Color(0.35, 0.85, 1.0, 0.92), 1.0, 0.0, true)
+	_ring_pilot_mat = Art.mat(Color(1.0, 0.84, 0.28, 0.95), 1.0, 0.0, true)
 	_crate_full_mat = Art.mat(Color(0.56, 0.38, 0.18))
 	_crate_empty_mat = Art.mat(Color(0.33, 0.28, 0.22))
 	_op_head_mats.clear()
@@ -241,18 +300,28 @@ func _init_shared_mats() -> void:
 
 func _setup_env() -> void:
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.035, 0.045, 0.06)
+	_sky_mat = ProceduralSkyMaterial.new()
+	_sky_mat.sky_top_color = Color(0.14, 0.24, 0.38)
+	_sky_mat.sky_horizon_color = Color(0.42, 0.48, 0.52)
+	_sky_mat.ground_bottom_color = Color(0.08, 0.1, 0.12)
+	_sky_mat.ground_horizon_color = Color(0.32, 0.36, 0.38)
+	var sky := Sky.new()
+	sky.sky_material = _sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.24, 0.27, 0.34)
-	env.ambient_light_energy = 0.72
+	env.ambient_light_color = Color(0.26, 0.29, 0.36)
+	env.ambient_light_energy = 0.78
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.ssao_intensity = 1.25
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_light_color = Color(0.06, 0.08, 0.11)
-	env.fog_density = 0.0032
+	env.fog_light_color = Color(0.12, 0.16, 0.20)
+	env.fog_density = 0.0028
 	env.glow_enabled = true
-	env.glow_intensity = 0.45
-	env.glow_bloom = 0.15
+	env.glow_intensity = 0.55
+	env.glow_bloom = 0.18
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	_we_env = env
 	var we := WorldEnvironment.new()
@@ -261,10 +330,10 @@ func _setup_env() -> void:
 
 	_sun = DirectionalLight3D.new()
 	_sun.rotation_degrees = Vector3(-52.0, 34.0, 0.0)
-	_sun.light_color = Color(0.84, 0.88, 0.96)
-	_sun.light_energy = 1.25
+	_sun.light_color = Color(0.88, 0.9, 0.96)
+	_sun.light_energy = 1.32
 	_sun.shadow_enabled = true
-	_sun.directional_shadow_max_distance = 170.0
+	_sun.directional_shadow_max_distance = 175.0
 	add_child(_sun)
 
 func _setup_camera() -> void:
@@ -304,22 +373,35 @@ func _make_ground() -> void:
 	mi.material_override = sm
 	add_child(mi)
 
-func _add_strip(st: SurfaceTool, a: Vector2, b: Vector2, half_w: float, y: float, col: Color) -> void:
+func _add_strip(st: SurfaceTool, a: Vector2, b: Vector2, half_w: float, y: float, col: Color, map_w: float = 1.0, map_h: float = 1.0) -> void:
 	var n := (b - a).orthogonal().normalized() * half_w
 	var v0 := Vector3(a.x - n.x, y, a.y - n.y)
 	var v1 := Vector3(a.x + n.x, y, a.y + n.y)
 	var v2 := Vector3(b.x + n.x, y, b.y + n.y)
 	var v3 := Vector3(b.x - n.x, y, b.y - n.y)
-	Art._quad(st, v0, v1, v2, v3, col)
+	var uv0 := Vector2(v0.x / map_w, v0.z / map_h)
+	var uv1 := Vector2(v1.x / map_w, v1.z / map_h)
+	var uv2 := Vector2(v2.x / map_w, v2.z / map_h)
+	var uv3 := Vector2(v3.x / map_w, v3.z / map_h)
+	st.set_color(col); st.set_uv(uv0); st.add_vertex(v0)
+	st.set_color(col); st.set_uv(uv1); st.add_vertex(v1)
+	st.set_color(col); st.set_uv(uv2); st.add_vertex(v2)
+	st.set_color(col); st.set_uv(uv0); st.add_vertex(v0)
+	st.set_color(col); st.set_uv(uv2); st.add_vertex(v2)
+	st.set_color(col); st.set_uv(uv3); st.add_vertex(v3)
 
 func _make_roads() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
 	var mapa: Dictionary = world.data["mapa"]
+	var mw := float(world.grid.width) * TILE
+	var mh := float(world.grid.height) * TILE
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var wst := SurfaceTool.new()
+	wst.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Ríos
+	# Ríos (orillas en tierra + agua animada por shader)
 	for rv in mapa.get("rios", []):
 		var rpts: Array = rv["puntos"]
 		var hw := float(rv.get("ancho", 4.0)) * 0.5 * TILE
@@ -332,10 +414,28 @@ func _make_roads() -> void:
 				var f1 := float(s + 1) / steps
 				var a := p0.lerp(p1, f0)
 				var b := p0.lerp(p1, f1)
-				_add_strip(st, a, b, hw + 0.9, 0.014, Color(0.32, 0.29, 0.21))
-				_add_strip(st, a, b, hw, 0.02, Color(0.11, 0.25, 0.36))
+				_add_strip(st, a, b, hw + 0.95, 0.014, Color(0.32, 0.28, 0.20), mw, mh)
+				_add_strip(wst, a, b, hw, 0.022, Color.WHITE, mw, mh)
 
-	# Carreteras (asfalto principal y caminos de tierra)
+	wst.generate_normals()
+	var wmi := MeshInstance3D.new()
+	wmi.mesh = wst.commit()
+	var wsh := Shader.new()
+	wsh.code = WATER_SHADER
+	var wsm := ShaderMaterial.new()
+	wsm.shader = wsh
+	wsm.set_shader_parameter("map_size", Vector2(mw, mh))
+	wsm.set_shader_parameter("fog_tex", _fog_tex)
+	wmi.material_override = wsm
+	add_child(wmi)
+
+	# Carreteras (asfalto principal y caminos de tierra) + utilería urbana
+	var b_rects: Array[Rect2] = []
+	for b in world.buildings:
+		var r: Rect2i = b["rect"]
+		b_rects.append(Rect2(Vector2(r.position), Vector2(r.size)).grow(2.2))
+	var prop_places: Array[Vector2] = []
+	var c0 := world.central_pos()
 	var carreteras: Array = mapa.get("carreteras", []).duplicate()
 	if carreteras.is_empty():
 		for pt in mapa["puntos"]:
@@ -343,8 +443,8 @@ func _make_roads() -> void:
 	for rd in carreteras:
 		var pts_raw: Array = rd["puntos"]
 		var paved := str(rd.get("tipo", "tierra")) == "asfalto"
-		var hw := 1.45 if paved else 0.85
-		var road_col := Color(0.18, 0.19, 0.21) if paved else Color(0.42, 0.34, 0.23)
+		var hw := 1.55 if paved else 0.88
+		var road_col := Color(0.17, 0.18, 0.20) if paved else Color(0.42, 0.34, 0.23)
 		var y := 0.028 if paved else 0.024
 		for idx in pts_raw.size() - 1:
 			var a0 := Vector2(pts_raw[idx][0], pts_raw[idx][1]) * TILE
@@ -359,9 +459,34 @@ func _make_roads() -> void:
 				var f := float(k) / steps
 				pts.append(a0 + dir * f + perp * sin(f * PI * 1.5 + wob * 2.5) * sway * sin(f * PI))
 			for k in steps:
-				_add_strip(st, pts[k], pts[k + 1], hw, y, road_col)
+				_add_strip(st, pts[k], pts[k + 1], hw, y, road_col, mw, mh)
 				if paved and k % 2 == 0:
-					_add_strip(st, pts[k].lerp(pts[k + 1], 0.15), pts[k].lerp(pts[k + 1], 0.85), 0.1, y + 0.005, Color(0.76, 0.66, 0.25))
+					_add_strip(st, pts[k].lerp(pts[k + 1], 0.15), pts[k].lerp(pts[k + 1], 0.85), 0.1, y + 0.005, Color(0.76, 0.66, 0.25), mw, mh)
+				if paved and k % 5 == 2:
+					var mid2 := pts[k].lerp(pts[k + 1], 0.5) / TILE
+					var tang := (pts[k + 1] - pts[k]).normalized()
+					var side_p := mid2 + tang.orthogonal() * (1.45 if rng.randf() < 0.5 else -1.45)
+					if side_p.distance_to(c0) > world.grid.build_radius + 4.0 and not world.is_water_pos(side_p):
+						var skip := false
+						for br2 in b_rects:
+							if br2.has_point(side_p):
+								skip = true
+								break
+						for pp in prop_places:
+							if pp.distance_to(side_p) < 4.5:
+								skip = true
+								break
+						if not skip:
+							prop_places.append(side_p)
+							var roll_p := rng.randf()
+							var pkind := "lamp" if roll_p < 0.38 else ("car" if roll_p < 0.68 else ("barrier" if roll_p < 0.86 else "drum"))
+							var tint_pal := [Color(0.52, 0.22, 0.18), Color(0.24, 0.34, 0.44), Color(0.48, 0.44, 0.26), Color(0.32, 0.34, 0.32)]
+							var pnode := Art.create_road_prop(pkind, tint_pal[rng.randi() % tint_pal.size()])
+							pnode.position = Vector3(side_p.x * TILE, 0.0, side_p.y * TILE)
+							pnode.rotation.y = atan2(tang.x, tang.y) + rng.randf_range(-0.22, 0.22)
+							pnode.visible = false
+							add_child(pnode)
+							_road_props.append({"node": pnode, "cell": world.cell_of(side_p)})
 
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
@@ -582,6 +707,37 @@ func _make_overlays() -> void:
 	_wave_marker.visible = false
 	add_child(_wave_marker)
 
+	_aim_reticle = Node3D.new()
+	_aim_reticle_mat = Art.mat(Color(0.42, 0.96, 0.72, 0.9), 1.0, 0.0, true)
+	var ret_ring := MeshInstance3D.new()
+	ret_ring.mesh = Art.ring_mesh(0.42, 0.54, 24)
+	ret_ring.material_override = _aim_reticle_mat
+	_aim_reticle.add_child(ret_ring)
+	for tick_off in [
+		[Vector3(0.7, 0.02, 0.0), Vector3(0.28, 0.03, 0.06)],
+		[Vector3(-0.7, 0.02, 0.0), Vector3(0.28, 0.03, 0.06)],
+		[Vector3(0.0, 0.02, 0.7), Vector3(0.06, 0.03, 0.28)],
+		[Vector3(0.0, 0.02, -0.7), Vector3(0.06, 0.03, 0.28)],
+	]:
+		var tm := MeshInstance3D.new()
+		var tbm := BoxMesh.new()
+		tbm.size = tick_off[1] as Vector3
+		tm.mesh = tbm
+		tm.position = tick_off[0] as Vector3
+		tm.material_override = _aim_reticle_mat
+		_aim_reticle.add_child(tm)
+	_aim_reticle.visible = false
+	add_child(_aim_reticle)
+
+	_aim_line = MeshInstance3D.new()
+	var al_bm := BoxMesh.new()
+	al_bm.size = Vector3(0.045, 0.035, 1.0)
+	_aim_line.mesh = al_bm
+	_aim_line_mat = Art.mat(Color(0.42, 0.96, 0.72, 0.45), 1.0, 0.0, true)
+	_aim_line.material_override = _aim_line_mat
+	_aim_line.visible = false
+	add_child(_aim_line)
+
 func _make_selection_overlay() -> void:
 	var cl := CanvasLayer.new()
 	cl.layer = 0
@@ -636,7 +792,28 @@ func camera_view_rect() -> Rect2:
 	return Rect2(Vector2(min_x, min_z), Vector2(max_x - min_x, max_z - min_z))
 
 func center_on(tile_pos: Vector2) -> void:
+	_follow_cam = false
 	_cam_pivot.position = Vector3(tile_pos.x * TILE, 0.0, tile_pos.y * TILE)
+
+func clear_manual_input() -> void:
+	_firing_held = false
+	_boxing = false
+	_panning = false
+	_rotating = false
+	if world != null:
+		world.manual_move_dir = Vector2.ZERO
+
+func active_controlled() -> Character:
+	if world == null:
+		return null
+	if controlled_id >= 0 and controlled_id < world.chars.size() and world.chars[controlled_id].alive:
+		return world.chars[controlled_id]
+	for ch in world.alive_chars():
+		controlled_id = ch.id
+		if selected.is_empty():
+			selected = [ch.id]
+		return ch
+	return null
 
 func flash(text: String) -> void:
 	_msg = text
@@ -651,12 +828,15 @@ func selected_chars() -> Array[Character]:
 
 func select_only(id: int) -> void:
 	selected = [id]
+	controlled_id = id
 
 func toggle_select(id: int) -> void:
 	if selected.has(id):
 		selected.erase(id)
 	else:
 		selected.append(id)
+	if controlled_id < 0 or controlled_id >= world.chars.size() or not world.chars[controlled_id].alive or selected.size() == 1:
+		controlled_id = id
 
 func set_build_piece(id: String) -> void:
 	demolish = false
@@ -781,6 +961,18 @@ func _on_key(e: InputEventKey) -> void:
 				toggle_select(i)
 			else:
 				select_only(i)
+				if _last_f_key == i and (_t - _last_f_t) <= 0.35:
+					center_on(world.chars[i].pos)
+				_last_f_key = i
+				_last_f_t = _t
+	elif k == KEY_Y and not e.ctrl_pressed and not e.alt_pressed:
+		var ch := active_controlled()
+		if ch != null:
+			if e.shift_pressed:
+				_follow_cam = not _follow_cam
+				flash("Seguir a %s: %s" % [ch.char_name, "Sí" if _follow_cam else "No"])
+			else:
+				center_on(ch.pos)
 	elif k == GameSettings.key_of("demolish"):
 		set_demolish(not demolish)
 	elif k == GameSettings.key_of("upgrade"):
@@ -795,9 +987,15 @@ func _on_key(e: InputEventKey) -> void:
 			_drag_building = false
 			get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("heal"):
+		var healed := false
 		for c in selected_chars():
 			_report(world.cmd_heal(c.id))
+			healed = true
 			break
+		if not healed:
+			var ch := active_controlled()
+			if ch != null:
+				_report(world.cmd_heal(ch.id))
 	elif k == GameSettings.key_of("repair"):
 		repair_damaged_selected()
 	elif k == GameSettings.key_of("hold"):
@@ -817,6 +1015,9 @@ func _on_key(e: InputEventKey) -> void:
 		selected.clear()
 		for c in world.alive_chars():
 			selected.append(c.id)
+		var ch := active_controlled()
+		if ch != null and not selected.is_empty() and not selected.has(controlled_id):
+			controlled_id = selected[0]
 	elif k == KEY_HOME:
 		_base_focus_idx = 0
 		center_on(world.central_pos())
@@ -837,6 +1038,8 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 			if e.pressed:
 				_rotating = e.shift_pressed
 				_panning = not e.shift_pressed
+				if _panning:
+					_follow_cam = false
 			else:
 				_rotating = false
 				_panning = false
@@ -845,12 +1048,19 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 				if build_piece != "" or demolish or upgrade_mode:
 					_drag_building = build_piece != ""
 					_use_build_tool()
-				else:
+				elif e.shift_pressed:
 					_boxing = true
 					_box_double_click = e.double_click
 					_box_screen_start = get_viewport().get_mouse_position()
+				else:
+					_firing_held = true
+					if not input_blocked and not sim_paused:
+						var ch := active_controlled()
+						if ch != null:
+							world.cmd_manual_fire(ch.id, _mouse_tile())
 			else:
 				_drag_building = false
+				_firing_held = false
 				if _boxing:
 					_boxing = false
 					_finish_selection(e.shift_pressed, _box_double_click)
@@ -931,10 +1141,10 @@ func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> v
 		for id in picked:
 			if not selected.has(id):
 				selected.append(id)
-	elif not picked.is_empty() or rect.size.length() >= 10.0:
+	elif not picked.is_empty():
 		selected = picked
-	else:
-		selected = []
+	if not selected.is_empty() and not selected.has(controlled_id):
+		controlled_id = selected[0]
 
 ## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift = atacar en movimiento, Ctrl = encolar orden).
 func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
@@ -948,8 +1158,13 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 	for c in selected_chars():
 		ids.append(c.id)
 	if ids.is_empty():
-		flash("Seleccioná un personaje (clic izquierdo)")
-		return
+		var ch := active_controlled()
+		if ch != null:
+			selected = [ch.id]
+			ids.append(ch.id)
+		else:
+			flash("No hay personajes vivos")
+			return
 	if attack_move:
 		world.cmd_attack_move(ids, t, queue)
 		if queue:
@@ -1026,6 +1241,7 @@ func _process(delta: float) -> void:
 	if world == null:
 		return
 	_t += delta
+	_update_manual_input()
 	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
@@ -1046,8 +1262,20 @@ func _process(delta: float) -> void:
 	_sync_zombies()
 	_update_decals(delta)
 	_update_fx(delta)
+	_update_float_texts(delta)
+	_update_ambient_fx(delta)
 	_update_overlays()
 	_sel_ctrl.queue_redraw()
+	if _hit_pop_cd > 0.0:
+		_hit_pop_cd -= delta
+	if _cam != null:
+		if _shake_amp > 0.005:
+			_cam.h_offset = randf_range(-_shake_amp, _shake_amp)
+			_cam.v_offset = randf_range(-_shake_amp, _shake_amp)
+			_shake_amp = maxf(_shake_amp - delta * 1.4, 0.0)
+		else:
+			_cam.h_offset = 0.0
+			_cam.v_offset = 0.0
 
 func _update_atmosphere(delta: float) -> void:
 	if _sun == null or _we_env == null:
@@ -1062,25 +1290,25 @@ func _update_atmosphere(delta: float) -> void:
 	elif df >= 0.94 or df < 0.06:
 		dusk = 0.65
 
-	var day_sun := Color(0.92, 0.92, 0.88)
-	var night_sun := Color(0.28, 0.38, 0.62)
+	var day_sun := Color(0.95, 0.94, 0.89)
+	var night_sun := Color(0.30, 0.42, 0.68)
 	var base_sun := night_sun if night else day_sun
 	if dusk > 0.05:
 		base_sun = base_sun.lerp(Color(0.98, 0.54, 0.32), dusk * 0.8)
 	var target_sun := base_sun.lerp(Color(0.95, 0.48, 0.38), fury * 0.45 + (0.28 if warn else 0.0))
 
-	var day_amb := Color(0.30, 0.32, 0.35)
-	var night_amb := Color(0.09, 0.12, 0.21)
+	var day_amb := Color(0.32, 0.34, 0.38)
+	var night_amb := Color(0.10, 0.13, 0.22)
 	var target_amb := night_amb if night else day_amb
 
-	var day_fog := Color(0.11, 0.14, 0.17)
-	var night_fog := Color(0.03, 0.045, 0.08)
+	var day_fog := Color(0.15, 0.19, 0.23)
+	var night_fog := Color(0.03, 0.045, 0.085)
 	var base_fog := night_fog if night else day_fog
-	var target_fog := base_fog.lerp(Color(0.16, 0.06, 0.07), fury * 0.5 + (0.25 if warn else 0.0))
+	var target_fog := base_fog.lerp(Color(0.18, 0.06, 0.07), fury * 0.5 + (0.28 if warn else 0.0))
 
-	var target_energy := (0.42 if night else 1.32) - fury * 0.12 + (0.07 * sin(_t * 4.0) if warn else 0.0)
-	var target_amb_energy := 0.52 if night else 0.82
-	var target_fog_density := 0.0046 if night else 0.0028
+	var target_energy := (0.45 if night else 1.38) - fury * 0.12 + (0.07 * sin(_t * 4.0) if warn else 0.0)
+	var target_amb_energy := 0.54 if night else 0.84
+	var target_fog_density := 0.0042 if night else 0.0025
 
 	var k := minf(delta * 2.2, 1.0)
 	_sun.light_color = _sun.light_color.lerp(target_sun, k)
@@ -1090,20 +1318,75 @@ func _update_atmosphere(delta: float) -> void:
 	_we_env.ambient_light_energy = lerpf(_we_env.ambient_light_energy, target_amb_energy, k)
 	_we_env.fog_light_color = _we_env.fog_light_color.lerp(target_fog, k)
 	_we_env.fog_density = lerpf(_we_env.fog_density, target_fog_density, k)
+	if _sky_mat != null:
+		var sky_top := Color(0.03, 0.05, 0.10) if night else Color(0.14, 0.25, 0.42)
+		var sky_hor := Color(0.07, 0.10, 0.16) if night else Color(0.46, 0.54, 0.58)
+		if dusk > 0.05:
+			sky_top = sky_top.lerp(Color(0.28, 0.16, 0.24), dusk * 0.7)
+			sky_hor = sky_hor.lerp(Color(0.88, 0.45, 0.25), dusk * 0.8)
+		if warn or fury > 0.25:
+			sky_hor = sky_hor.lerp(Color(0.55, 0.18, 0.16), fury * 0.35 + (0.3 if warn else 0.0))
+		_sky_mat.sky_top_color = _sky_mat.sky_top_color.lerp(sky_top, k)
+		_sky_mat.sky_horizon_color = _sky_mat.sky_horizon_color.lerp(sky_hor, k)
+		_sky_mat.ground_horizon_color = _sky_mat.sky_horizon_color * 0.72
+
+func _update_manual_input() -> void:
+	var ch := active_controlled()
+	if ch == null:
+		world.set_manual_control(-1, Vector2.ZERO)
+		_firing_held = false
+		return
+	if input_blocked:
+		world.set_manual_control(ch.id, Vector2.ZERO)
+		_firing_held = false
+		return
+	var no_mod := not Input.is_key_pressed(KEY_CTRL) and not Input.is_key_pressed(KEY_ALT)
+	var move_inp := Vector2(
+		float(Input.is_key_pressed(KEY_RIGHT) or (no_mod and Input.is_key_pressed(KEY_D))) - float(Input.is_key_pressed(KEY_LEFT) or (no_mod and Input.is_key_pressed(KEY_A))),
+		float(Input.is_key_pressed(KEY_DOWN) or (no_mod and Input.is_key_pressed(KEY_S))) - float(Input.is_key_pressed(KEY_UP) or (no_mod and Input.is_key_pressed(KEY_W))))
+	var move_dir := Vector2.ZERO
+	if move_inp != Vector2.ZERO:
+		var yaw_b := Basis(Vector3.UP, _cam_yaw)
+		var m3 := yaw_b * Vector3(move_inp.x, 0.0, move_inp.y).normalized()
+		move_dir = Vector2(m3.x, m3.z)
+	world.set_manual_control(ch.id, move_dir)
+	if _firing_held:
+		if sim_paused or build_piece != "" or demolish or upgrade_mode or not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			_firing_held = false
+		else:
+			world.cmd_manual_fire(ch.id, _mouse_tile())
 
 func _update_camera(delta: float) -> void:
-	if not Input.is_key_pressed(KEY_CTRL):
+	if not input_blocked and not Input.is_key_pressed(KEY_CTRL):
 		var rot := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
 		if rot != 0.0:
 			_cam_yaw += rot * 1.8 * delta
 			_cam_pivot.rotation.y = _cam_yaw
-		var pan := Vector2(
-			float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
-			float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
-		if pan != Vector2.ZERO:
-			var yaw_b := Basis(Vector3.UP, _cam_yaw)
-			var move3 := yaw_b * Vector3(pan.x, 0.0, pan.y).normalized()
-			_cam_pivot.position += move3 * (18.0 + _cam_dist * 0.6) * GameSettings.cam_speed * delta
+	if _follow_cam:
+		var ch := active_controlled()
+		if ch != null:
+			var target3 := Vector3(ch.pos.x * TILE, 0.0, ch.pos.y * TILE)
+			_cam_pivot.position = _cam_pivot.position.lerp(target3, minf(delta * 10.0, 1.0))
+	if not input_blocked and not _panning and not _rotating and not _boxing and get_viewport() != null:
+		var win := get_window()
+		if win == null or win.has_focus():
+			var vp := get_viewport().get_visible_rect().size
+			var mp := get_viewport().get_mouse_position()
+			if vp.x > 0.0 and vp.y > 0.0 and mp.x >= 0.0 and mp.y >= 0.0 and mp.x <= vp.x and mp.y <= vp.y:
+				var edge := Vector2.ZERO
+				if mp.x <= EDGE_PAN_PX:
+					edge.x -= 1.0 - clampf(mp.x / EDGE_PAN_PX, 0.0, 1.0) * 0.45
+				elif mp.x >= vp.x - EDGE_PAN_PX:
+					edge.x += 1.0 - clampf((vp.x - mp.x) / EDGE_PAN_PX, 0.0, 1.0) * 0.45
+				if mp.y <= EDGE_PAN_PX:
+					edge.y -= 1.0 - clampf(mp.y / EDGE_PAN_PX, 0.0, 1.0) * 0.45
+				elif mp.y >= vp.y - EDGE_PAN_PX:
+					edge.y += 1.0 - clampf((vp.y - mp.y) / EDGE_PAN_PX, 0.0, 1.0) * 0.45
+				if edge != Vector2.ZERO:
+					_follow_cam = false
+					var yaw_b := Basis(Vector3.UP, _cam_yaw)
+					var move3 := yaw_b * Vector3(edge.x, 0.0, edge.y)
+					_cam_pivot.position += move3 * (22.0 + _cam_dist * 0.65) * GameSettings.cam_speed * delta
 	var max_x := float(world.grid.width) * TILE
 	var max_z := float(world.grid.height) * TILE
 	_cam_pivot.position.x = clampf(_cam_pivot.position.x, 0.0, max_x)
@@ -1235,7 +1518,9 @@ func _sync_pieces() -> void:
 				(pn["flag"] as Node3D).rotation.y = sin(_t * 4.0 + i) * 0.22
 			elif pid == "foco" and pn.has("floodlight"):
 				var flg: OmniLight3D = pn["floodlight"]
-				flg.light_energy = 3.8 if world.is_night() else 0.35
+				flg.light_energy = 4.2 if world.is_night() else 0.35
+				if pn.has("pool"):
+					pn["pool"].visible = world.is_night()
 			elif pid in ["torre_vigia", "torre_vigia_piedra"]:
 				var manned := g.operators.has(i)
 				if pn.has("op_head"):
@@ -1312,6 +1597,8 @@ func _sync_containers() -> void:
 func _sync_sites_and_recruits() -> void:
 	for pl in _poi_labels:
 		pl["node"].visible = world.cell_explored(pl["cell"])
+	for rp in _road_props:
+		rp["node"].visible = world.cell_explored(rp["cell"])
 	var cost_m: int = world.next_outpost_cost().get("materiales", 0)
 	for st in world.sites:
 		var sn: Dictionary = _site_nodes[st["id"]]
@@ -1392,7 +1679,11 @@ func _sync_chars() -> void:
 		var moving := d.length() > 0.004
 		_moving[c.id] = moving
 		var f: Vector2 = _face.get(c.id, Vector2.DOWN)
-		if moving:
+		if c.id == controlled_id and not input_blocked:
+			var aim_d := _mouse_tile() - c.pos
+			if aim_d.length_squared() > 0.004:
+				f = f.lerp(aim_d.normalized(), 0.55).normalized()
+		elif moving:
 			f = f.lerp(d.normalized(), 0.35).normalized()
 		else:
 			var u := world.swarm.nearest_uid(c.pos, 8.0)
@@ -1408,11 +1699,24 @@ func _sync_chars() -> void:
 
 		var phase := _t * 11.0 + float(c.id)
 		var swing := sin(phase) * 0.55 if moving else 0.0
+		var rec: float = float(_char_recoil.get(c.id, 0.0))
+		if rec > 0.0:
+			rec = maxf(rec - get_process_delta_time() * 4.5, 0.0)
+			_char_recoil[c.id] = rec
 		if cn.has("leg_l"):
 			cn["leg_l"].rotation.x = swing
 			cn["leg_r"].rotation.x = -swing
 			cn["arm_l"].rotation.x = -swing * 0.7
+		if cn.has("arm_r"):
+			cn["arm_r"].rotation.x = -rec * 0.72
 		rig.position.y = absf(sin(phase)) * 0.07 if moving else 0.0
+
+		var prev_hp: float = float(_char_prev_hp.get(c.id, c.hp))
+		if c.hp > prev_hp + 2.0:
+			_spawn_float_text(c.pos, "+%d HP" % int(round(c.hp - prev_hp)), Color(0.4, 1.0, 0.55))
+		elif c.hp < prev_hp - 3.0 and world.cell_visible(world.cell_of(c.pos)):
+			_spawn_float_text(c.pos, "-%d" % int(round(prev_hp - c.hp)), Color(1.0, 0.35, 0.3))
+		_char_prev_hp[c.id] = c.hp
 
 		if cn["weapon_id"] != c.weapon and cn.has("weapon_mesh"):
 			cn["weapon_id"] = c.weapon
@@ -1429,10 +1733,11 @@ func _sync_chars() -> void:
 				wm.material_override = Art.mat(Color(0.42, 0.28, 0.15) if is_melee else Color(0.18, 0.18, 0.22), 0.4, 0.6)
 
 		var is_sel := selected.has(c.id)
+		var is_pilot := c.id == controlled_id
 		var is_hold: bool = c.order["type"] == "hold"
-		cn["ring"].visible = is_sel or is_hold
+		cn["ring"].visible = is_sel or is_hold or is_pilot
 		if cn["ring"].visible:
-			cn["ring"].material_override = _ring_hold_mat if is_hold else _ring_sel_mat
+			cn["ring"].material_override = _ring_pilot_mat if is_pilot else (_ring_hold_mat if is_hold else _ring_sel_mat)
 		var ratio := c.hp / c.max_hp
 		_set_hp_bar(cn["hp"], ratio, Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1.0, 0.35, 0.25))
 
@@ -1491,12 +1796,14 @@ func _sync_zombies() -> void:
 		var dir := vel if vel.length_squared() > 0.0001 else (c0 - p)
 		var yaw := atan2(dir.x, dir.y)
 		var phase := _t * (4.0 + sw.speed_mul[i] * 3.0) + float(uid) * 0.7
-		var lurch := sin(phase) * 0.09
+		var hit_t: float = float(_zombie_hit_t.get(uid, 0.0))
+		var lurch := sin(phase) * 0.09 + (0.28 * (hit_t / 0.14) if hit_t > 0.0 else 0.0)
 		var bob := absf(sin(phase)) * 0.06
 		var s: float = sw.scale_of(i)
 		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, lurch).scaled(Vector3(s, s, s))
 		_zombie_mm[k].multimesh.set_instance_transform(slot, Transform3D(basis, Vector3(p.x * TILE, bob, p.y * TILE)))
-		_zombie_mm[k].multimesh.set_instance_color(slot, Color.WHITE)
+		var zcol := Color(2.4, 0.65, 0.5) if hit_t > 0.0 else Color.WHITE
+		_zombie_mm[k].multimesh.set_instance_color(slot, zcol)
 		var max_z_hp := sw.max_hp_of(i)
 		var boss := sw.is_boss(i)
 		if bar_i < _zombie_bars.size() and (boss or (sw.hp[i] < max_z_hp and p.distance_squared_to(cam_c) < 400.0)):
@@ -1534,10 +1841,21 @@ func _update_decals(delta: float) -> void:
 func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 	if kind == "turret":
 		var fcell := world.cell_of(from)
-		var fi := world.grid.idx(fcell.x, fcell.y)
-		var d2 := to - from
-		if d2.length_squared() > 0.001:
-			_turret_aim[fi] = atan2(d2.x, d2.y)
+		if world.grid.in_bounds(fcell.x, fcell.y):
+			var fi := world.grid.idx(fcell.x, fcell.y)
+			var d2 := to - from
+			if d2.length_squared() > 0.001:
+				_turret_aim[fi] = atan2(d2.x, d2.y)
+		if from.distance_to(camera_center()) < 16.0:
+			_shake_amp = maxf(_shake_amp, 0.055)
+	else:
+		for ch in world.alive_chars():
+			if ch.pos.distance_squared_to(from) < 0.2:
+				_char_recoil[ch.id] = 1.0
+				break
+		if kind == "shotgun" and from.distance_to(camera_center()) < 16.0:
+			_shake_amp = maxf(_shake_amp, 0.08)
+
 	var p0 := Vector3(from.x * TILE, 1.15, from.y * TILE)
 	var p1 := Vector3(to.x * TILE, 0.95, to.y * TILE)
 	if kind != "melee":
@@ -1546,7 +1864,7 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 			return
 		var beam := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		var w := 0.09 if kind == "turret" else (0.075 if kind == "rifle" else (0.045 if kind == "bow" else 0.06))
+		var w := 0.095 if kind == "turret" else (0.08 if kind == "rifle" else (0.045 if kind == "bow" else 0.065))
 		bm.size = Vector3(w, w, d)
 		beam.mesh = bm
 		var m := StandardMaterial3D.new()
@@ -1556,29 +1874,46 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.emission_enabled = true
 		m.emission = bcol
-		m.emission_energy_multiplier = 2.6
+		m.emission_energy_multiplier = 3.0
 		beam.material_override = m
 		add_child(beam)
 		beam.global_position = (p0 + p1) * 0.5
 		if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
 			beam.look_at(p1, Vector3.UP)
 		_fx_nodes.append({"node": beam, "mat": m, "t": 0.0, "dur": 0.16 if kind == "bow" else 0.13})
-		if kind != "bow" and p0.distance_to(_cam_pivot.position) < 42.0:
-			var flash_l := OmniLight3D.new()
-			flash_l.light_color = Color(0.65, 0.9, 1.0) if kind == "turret" else Color(1.0, 0.82, 0.45)
-			flash_l.light_energy = 2.6
-			flash_l.omni_range = 5.5
-			flash_l.position = p0
-			add_child(flash_l)
-			_fx_nodes.append({"node": flash_l, "light": flash_l, "t": 0.0, "dur": 0.06})
+		if kind != "bow":
+			var muz := MeshInstance3D.new()
+			var msm := SphereMesh.new()
+			msm.radius = 0.22 if kind == "shotgun" else 0.15
+			msm.height = msm.radius * 2.0
+			muz.mesh = msm
+			var mm := StandardMaterial3D.new()
+			mm.albedo_color = Color(1.0, 0.88, 0.45, 0.95)
+			mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			mm.emission_enabled = true
+			mm.emission = Color(1.0, 0.75, 0.25)
+			mm.emission_energy_multiplier = 3.2
+			muz.material_override = mm
+			muz.position = p0
+			add_child(muz)
+			_fx_nodes.append({"node": muz, "mat": mm, "t": 0.0, "dur": 0.07})
+			if p0.distance_to(_cam_pivot.position) < 42.0:
+				var flash_l := OmniLight3D.new()
+				flash_l.light_color = Color(0.65, 0.9, 1.0) if kind == "turret" else Color(1.0, 0.82, 0.45)
+				flash_l.light_energy = 3.0
+				flash_l.omni_range = 6.5
+				flash_l.position = p0
+				add_child(flash_l)
+				_fx_nodes.append({"node": flash_l, "light": flash_l, "t": 0.0, "dur": 0.07})
 	else:
 		var hit := MeshInstance3D.new()
 		var sm := SphereMesh.new()
-		sm.radius = 0.42
-		sm.height = 0.84
+		sm.radius = 0.44
+		sm.height = 0.88
 		hit.mesh = sm
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1.0, 0.35, 0.25, 0.85)
+		m.albedo_color = Color(1.0, 0.4, 0.25, 0.85)
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		hit.material_override = m
@@ -1587,7 +1922,7 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 		_fx_nodes.append({"node": hit, "mat": m, "t": 0.0, "dur": 0.14})
 
 func _on_trap_triggered(pos2: Vector2) -> void:
-	if _fx_nodes.size() > 140 or not world.cell_visible(world.cell_of(pos2)):
+	if _fx_nodes.size() > 160 or not world.cell_visible(world.cell_of(pos2)):
 		return
 	var p3 := Vector3(pos2.x * TILE, 0.28, pos2.y * TILE)
 	for _k in 2:
@@ -1606,9 +1941,16 @@ func _on_trap_triggered(pos2: Vector2) -> void:
 		var vel := Vector3(randf_range(-1.8, 1.8), randf_range(1.6, 3.0), randf_range(-1.8, 1.8))
 		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.24})
 
-func _on_zombie_hit(pos2: Vector2, _amount: float) -> void:
+func _on_zombie_hit(pos2: Vector2, amount: float) -> void:
 	if not world.cell_visible(world.cell_of(pos2)):
 		return
+	var uid := world.swarm.nearest_uid(pos2, 0.95)
+	if uid >= 0:
+		_zombie_hit_t[uid] = 0.14
+	if amount >= 14.0 or _hit_pop_cd <= 0.0:
+		var dmg_col := Color(1.0, 0.85, 0.25) if amount >= 28.0 else Color(1.0, 0.38, 0.32)
+		_spawn_float_text(pos2, "-%d" % int(round(amount)), dmg_col)
+		_hit_pop_cd = 0.06
 	var p3 := Vector3(pos2.x * TILE, 0.9, pos2.y * TILE)
 	for _k in 3:
 		var sp := MeshInstance3D.new()
@@ -1616,22 +1958,24 @@ func _on_zombie_hit(pos2: Vector2, _amount: float) -> void:
 		bm.size = Vector3(0.14, 0.14, 0.14)
 		sp.mesh = bm
 		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.68, 0.05, 0.05, 0.95)
+		m.albedo_color = Color(0.75, 0.06, 0.06, 0.95)
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		sp.material_override = m
 		sp.position = p3
 		add_child(sp)
-		var vel := Vector3(randf_range(-2.2, 2.2), randf_range(1.2, 3.2), randf_range(-2.2, 2.2))
+		var vel := Vector3(randf_range(-2.4, 2.4), randf_range(1.4, 3.4), randf_range(-2.4, 2.4))
 		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.28})
 
 func _on_piece_fx(cell: Vector2i, id: String, built: bool) -> void:
 	if not world.cell_explored(cell):
 		return
+	if not built and Vector2(cell).distance_to(camera_center()) < 22.0:
+		_shake_amp = maxf(_shake_amp, 0.22)
 	var p3 := Vector3((cell.x + 0.5) * TILE, 0.6, (cell.y + 0.5) * TILE)
 	var col := Color(0.75, 0.65, 0.45, 0.9) if built else Color(0.45, 0.3, 0.18, 0.95)
 	if id == "muro_metal" or id == "torreta":
 		col = Color(0.6, 0.65, 0.7, 0.95)
-	for _k in 5:
+	for _k in 6:
 		var sp := MeshInstance3D.new()
 		var bm := BoxMesh.new()
 		bm.size = Vector3(0.2, 0.2, 0.2)
@@ -1645,6 +1989,76 @@ func _on_piece_fx(cell: Vector2i, id: String, built: bool) -> void:
 		var vel := Vector3(randf_range(-2.6, 2.6), randf_range(1.8, 4.2), randf_range(-2.6, 2.6))
 		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.42})
 
+func _spawn_float_text(pos2: Vector2, txt: String, col: Color) -> void:
+	if _float_texts.size() > 24:
+		var old: Dictionary = _float_texts.pop_front()
+		(old["lbl"] as Node).queue_free()
+	var lbl := Label3D.new()
+	lbl.text = txt
+	lbl.position = Vector3(pos2.x * TILE + randf_range(-0.35, 0.35), 2.15, pos2.y * TILE)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.font_size = 38
+	lbl.pixel_size = 0.015
+	lbl.modulate = col
+	lbl.outline_size = 8
+	add_child(lbl)
+	_float_texts.append({"lbl": lbl, "t": 0.0, "dur": 0.72, "vy": 1.65})
+
+func _update_float_texts(delta: float) -> void:
+	var keep: Array = []
+	for ft in _float_texts:
+		ft["t"] += delta
+		var lbl: Label3D = ft["lbl"]
+		if ft["t"] < ft["dur"]:
+			lbl.position.y += float(ft["vy"]) * delta
+			lbl.modulate.a = clampf(1.0 - ft["t"] / ft["dur"], 0.0, 1.0)
+			keep.append(ft)
+		else:
+			lbl.queue_free()
+	_float_texts = keep
+
+func _update_ambient_fx(delta: float) -> void:
+	for k in _zombie_hit_t.keys():
+		var nt: float = float(_zombie_hit_t[k]) - delta
+		if nt <= 0.0:
+			_zombie_hit_t.erase(k)
+		else:
+			_zombie_hit_t[k] = nt
+	_ember_t -= delta
+	if _ember_t <= 0.0 and _fx_nodes.size() < 120:
+		_ember_t = 0.16
+		var c0 := world.central_pos()
+		var cam_c := camera_center()
+		if c0.distance_to(cam_c) < 28.0:
+			var sp := MeshInstance3D.new()
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.08, 0.08, 0.08)
+			sp.mesh = bm
+			var m := StandardMaterial3D.new()
+			m.albedo_color = Color(1.0, 0.62, 0.18, 0.9)
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.emission_enabled = true
+			m.emission = Color(1.0, 0.45, 0.1)
+			m.emission_energy_multiplier = 2.4
+			sp.material_override = m
+			sp.position = Vector3(c0.x * TILE - 2.5 + randf_range(-0.25, 0.25), 0.55, c0.y * TILE + 1.1 + randf_range(-0.25, 0.25))
+			add_child(sp)
+			_fx_nodes.append({"node": sp, "mat": m, "vel": Vector3(randf_range(-0.3, 0.3), 1.4, randf_range(-0.3, 0.3)), "no_grav": true, "t": 0.0, "dur": 0.75})
+		var ci := world.grid.central_idx
+		if world.grid.hp[ci] / world.grid.max_hp(Grid.CENTRAL_ID) < 0.6:
+			var sm := MeshInstance3D.new()
+			var sbm := BoxMesh.new()
+			sbm.size = Vector3(0.38, 0.38, 0.38)
+			sm.mesh = sbm
+			var smm := StandardMaterial3D.new()
+			smm.albedo_color = Color(0.22, 0.22, 0.24, 0.55)
+			smm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			sm.material_override = smm
+			sm.position = Vector3(c0.x * TILE + randf_range(-0.8, 0.8), 2.1, c0.y * TILE + randf_range(-0.8, 0.8))
+			add_child(sm)
+			_fx_nodes.append({"node": sm, "mat": smm, "vel": Vector3(0.25, 1.5, -0.2), "no_grav": true, "t": 0.0, "dur": 1.1})
+
 func _update_fx(delta: float) -> void:
 	var keep: Array = []
 	for f in _fx_nodes:
@@ -1654,9 +2068,10 @@ func _update_fx(delta: float) -> void:
 			if f.has("mat"):
 				f["mat"].albedo_color.a = ratio
 			if f.has("light"):
-				f["light"].light_energy = 2.6 * ratio
+				f["light"].light_energy = 3.0 * ratio
 			if f.has("vel"):
-				f["vel"].y -= 9.8 * delta
+				if not f.get("no_grav", false):
+					f["vel"].y -= 9.8 * delta
 				f["node"].position += f["vel"] * delta
 			keep.append(f)
 		else:
@@ -1748,6 +2163,7 @@ func _update_overlays() -> void:
 	if show_range:
 		_range_ring.position = Vector3(range_pos.x, 0.06, range_pos.y)
 		_range_ring.scale = Vector3(range_r, 1.0, range_r)
+	_update_aim_overlay(show_radius)
 
 	# Anillos de órdenes de destino/ataque y trazado de camino 3D para seleccionados
 	var ring_idx := 0
@@ -1814,6 +2230,88 @@ func _add_ground_ring(parent: Node3D, pos2: Vector2, radius: float, col: Color, 
 	mi.position = Vector3(pos2.x, 0.045, pos2.y)
 	mi.material_override = Art.mat(col, 1.0, 0.0, true)
 	parent.add_child(mi)
+
+func _aim_has_target(origin: Vector2, aim: Vector2, d_norm: Vector2, occ_range: float, st: Dictionary) -> bool:
+	var pellets := int(st.get("perdigones", 1))
+	var max_r := float(st["alcance"])
+	var sw := world.swarm
+	if max_r <= 1.6 or pellets > 1:
+		var ang_cos := cos(1.22 if max_r <= 1.6 else float(st.get("dispersion", 0.55)))
+		var reach := minf(max_r + 0.4, occ_range + 0.2)
+		for i in sw.count:
+			var v := sw.pos[i] - origin
+			var l := v.length()
+			if l <= reach and (l < 0.05 or v.normalized().dot(d_norm) >= ang_cos) and world.cell_visible(world.cell_of(sw.pos[i])):
+				return true
+		for npc in world.npcs:
+			if npc["alive"] and npc["faction"] == "hostil":
+				var v: Vector2 = npc["pos"] - origin
+				var l := v.length()
+				if l <= reach and (l < 0.05 or v.normalized().dot(d_norm) >= ang_cos):
+					return true
+		return false
+	for i in sw.count:
+		var zp := sw.pos[i]
+		if not world.cell_visible(world.cell_of(zp)):
+			continue
+		var v := zp - origin
+		var proj := v.dot(d_norm)
+		if proj <= 0.05 or proj > occ_range + 0.35:
+			continue
+		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
+		var hit_r := 0.56 * sw.scale_of(i)
+		if (perp <= hit_r and proj <= occ_range) or (zp.distance_to(aim) <= hit_r and proj <= occ_range + 0.4):
+			return true
+	for npc in world.npcs:
+		if not npc["alive"] or npc["faction"] != "hostil":
+			continue
+		var v: Vector2 = npc["pos"] - origin
+		var proj := v.dot(d_norm)
+		if proj <= 0.05 or proj > occ_range + 0.35:
+			continue
+		var perp := absf(v.x * d_norm.y - v.y * d_norm.x)
+		if (perp <= 0.55 and proj <= occ_range) or (npc["pos"].distance_to(aim) <= 0.65 and proj <= occ_range + 0.4):
+			return true
+	return false
+
+func _update_aim_overlay(show_radius: bool) -> void:
+	var ch := active_controlled()
+	if show_radius or input_blocked or ch == null or _cam == null:
+		_aim_reticle.visible = false
+		_aim_line.visible = false
+		return
+	var aim := _mouse_tile()
+	var dir := aim - ch.pos
+	var dist := dir.length()
+	var d_norm: Vector2 = (dir / dist) if dist > 0.001 else (_face.get(ch.id, Vector2.DOWN) as Vector2)
+	var st := world.weapon_stats(ch)
+	var max_r := float(st["alcance"])
+	var occ_r := world._ray_wall_dist(ch.pos, d_norm, max_r)
+	var has_target := _aim_has_target(ch.pos, aim, d_norm, occ_r, st)
+	var in_range := dist <= occ_r + 0.35
+	var col := Color(1.0, 0.32, 0.24, 0.94) if has_target else (Color(0.45, 0.96, 0.72, 0.88) if in_range else Color(1.0, 0.72, 0.28, 0.78))
+	_aim_reticle_mat.albedo_color = col
+	_aim_reticle.visible = true
+	_aim_reticle.position = Vector3(aim.x * TILE, 0.08, aim.y * TILE)
+	_aim_reticle.rotation.y = _t * 0.9 if has_target else 0.0
+
+	var end_d := minf(dist, occ_r)
+	if end_d < 0.25:
+		_aim_line.visible = false
+		return
+	var end_p := ch.pos + d_norm * end_d
+	var p0 := Vector3(ch.pos.x * TILE, 1.05, ch.pos.y * TILE)
+	var p1 := Vector3(end_p.x * TILE, 0.85, end_p.y * TILE)
+	var line_len := p0.distance_to(p1)
+	if line_len < 0.1:
+		_aim_line.visible = false
+		return
+	_aim_line.visible = true
+	_aim_line_mat.albedo_color = Color(col.r, col.g, col.b, 0.52 if has_target else 0.28)
+	_aim_line.global_position = (p0 + p1) * 0.5
+	_aim_line.scale = Vector3(1.0, 1.0, line_len)
+	if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
+		_aim_line.look_at(p1, Vector3.UP)
 
 func _rebuild_build_grid() -> void:
 	if world.grid.bases.is_empty():

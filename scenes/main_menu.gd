@@ -1,5 +1,5 @@
 extends Control
-## Menú principal: continuar, cargar ranuras, nueva partida, récords y opciones.
+## Menú principal con diorama 3D animado en vivo: continuar, ranuras, nueva partida, récords y opciones.
 
 var _slots_panel: PanelContainer
 var _slots_box: VBoxContainer
@@ -8,54 +8,91 @@ var _records_box: VBoxContainer
 var _confirm_panel: PanelContainer
 var _options_panel: OptionsPanel
 
+var _cam_pivot: Node3D
+var _fire_light: OmniLight3D
+var _flame1: Node3D
+var _flame2: Node3D
+var _flag: Node3D
+var _t := 0.0
+
 func _ready() -> void:
 	GameSettings.ensure_loaded()
 	GameSettings.apply_display()
+	theme = GameTheme.build()
 
-	var bg := ColorRect.new()
-	bg.color = Color(0.06, 0.07, 0.06)
-	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
+	_build_3d_backdrop()
+
+	# Degradado sutil izquierdo para legibilidad sobre el diorama 3D
+	var scrim := Panel.new()
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	scrim.offset_right = 490.0
+	var sb_scrim := StyleBoxFlat.new()
+	sb_scrim.bg_color = Color(0.04, 0.055, 0.068, 0.86)
+	sb_scrim.border_color = Color(0.24, 0.34, 0.32, 0.7)
+	sb_scrim.border_width_right = 2
+	scrim.add_theme_stylebox_override("panel", sb_scrim)
+	add_child(scrim)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
+	margin.offset_right = 470.0
+	margin.add_theme_constant_override("margin_left", 36)
+	margin.add_theme_constant_override("margin_right", 28)
+	margin.add_theme_constant_override("margin_top", 36)
+	margin.add_theme_constant_override("margin_bottom", 28)
+	add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	vb.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	vb.grow_vertical = Control.GROW_DIRECTION_BOTH
-	vb.custom_minimum_size = Vector2(400, 0)
-	vb.add_theme_constant_override("separation", 12)
-	add_child(vb)
+	vb.add_theme_constant_override("separation", 10)
+	margin.add_child(vb)
+
+	var badge := Label.new()
+	badge.text = "SUPERVIVENCIA TÁCTICA · RTS 3D"
+	badge.add_theme_font_size_override("font_size", 11)
+	badge.add_theme_color_override("font_color", Color(0.55, 0.88, 0.65))
+	vb.add_child(badge)
 
 	var t := Label.new()
 	t.text = "TD-Z"
-	t.add_theme_font_size_override("font_size", 72)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.add_theme_font_size_override("font_size", 68)
+	t.add_theme_color_override("font_color", Color(0.95, 0.97, 0.95))
 	vb.add_child(t)
 
 	var s := Label.new()
-	s.text = "Defendé tu base. Explorá. Negociá. Sobreviví."
-	s.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	s.modulate = Color(1, 1, 1, 0.72)
+	s.text = "Defendé tu base. Explorá la ciudad. Negociá o combatí."
+	s.add_theme_font_size_override("font_size", 14)
+	s.add_theme_color_override("font_color", Color(0.75, 0.80, 0.82))
+	s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(s)
 
+	var sep := HSeparator.new()
+	vb.add_child(sep)
+
+	var has_save := SaveGame.any_exists()
 	var cont := Button.new()
 	cont.text = "Continuar partida"
-	cont.custom_minimum_size = Vector2(0, 46)
-	cont.disabled = not SaveGame.any_exists()
+	cont.custom_minimum_size = Vector2(0, 48)
+	cont.disabled = not has_save
+	if has_save:
+		GameTheme.accent_button(cont, Color(0.16, 0.34, 0.24, 0.98), Color(0.45, 0.86, 0.58, 1.0))
 	cont.pressed.connect(_continue_latest)
 	vb.add_child(cont)
 
 	var load_b := Button.new()
 	load_b.text = "Cargar ranura"
 	load_b.custom_minimum_size = Vector2(0, 44)
-	load_b.disabled = not SaveGame.any_exists()
+	load_b.disabled = not has_save
 	load_b.pressed.connect(_open_slots)
 	vb.add_child(load_b)
 
 	var play := Button.new()
 	play.text = "Nueva partida"
 	play.custom_minimum_size = Vector2(0, 46)
+	if not has_save:
+		GameTheme.accent_button(play, Color(0.16, 0.34, 0.24, 0.98), Color(0.45, 0.86, 0.58, 1.0))
 	play.pressed.connect(func():
-		if SaveGame.exists(-1):
+		if not SaveGame.read_raw(-1).is_empty():
+			_close_modals()
 			_confirm_panel.visible = true
 		else:
 			_start_new_game())
@@ -71,6 +108,7 @@ func _ready() -> void:
 	opt_b.text = "Opciones y controles"
 	opt_b.custom_minimum_size = Vector2(0, 42)
 	opt_b.pressed.connect(func():
+		_close_modals()
 		_options_panel.refresh()
 		_options_panel.visible = true)
 	vb.add_child(opt_b)
@@ -81,22 +119,176 @@ func _ready() -> void:
 	quit.pressed.connect(func(): get_tree().quit())
 	vb.add_child(quit)
 
+	var spacer := Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb.add_child(spacer)
+
+	var recs := SaveGame.load_records()
+	if not recs.is_empty():
+		var best: Dictionary = recs[0]
+		var rt := int(best.get("time", 0.0))
+		var rcard := PanelContainer.new()
+		rcard.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.08, 0.11, 0.13, 0.9), Color(0.32, 0.45, 0.42, 0.8), 6, 10, 1))
+		var rlbl := Label.new()
+		rlbl.text = "MEJOR MARCA: Día %d · %02d:%02d · %d oleadas · %d bajas" % [
+			int(best.get("day", 1)), rt / 60, rt % 60, int(best.get("waves", 0)), int(best.get("kills", 0))]
+		rlbl.add_theme_font_size_override("font_size", 12)
+		rlbl.add_theme_color_override("font_color", Color(0.95, 0.85, 0.48))
+		rlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rcard.add_child(rlbl)
+		vb.add_child(rcard)
+
 	var tip := Label.new()
-	tip.text = "Dentro de la partida apretá %s para ver la ayuda y %s para el mapa táctico." % [GameSettings.key_name("help"), GameSettings.key_name("tactical_map")]
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.modulate = Color(1, 1, 1, 0.62)
+	tip.text = "Combate: Flechas mover · Mouse apuntar/disparar · Bordes cámara (Dota 2) · %s Ayuda" % GameSettings.key_name("help")
+	tip.add_theme_font_size_override("font_size", 12)
+	tip.add_theme_color_override("font_color", Color(0.64, 0.70, 0.72))
 	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(tip)
 
 	_build_modals()
-	(cont if SaveGame.any_exists() else play).grab_focus()
+	(cont if has_save else play).grab_focus()
+
+func _build_3d_backdrop() -> void:
+	var svc := SubViewportContainer.new()
+	svc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	svc.stretch = true
+	svc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(svc)
+
+	var vp := SubViewport.new()
+	vp.msaa_3d = Viewport.MSAA_4X
+	vp.own_world_3d = true
+	svc.add_child(vp)
+
+	var scene := Node3D.new()
+	vp.add_child(scene)
+
+	var env := Environment.new()
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.05, 0.08, 0.15)
+	sky_mat.sky_horizon_color = Color(0.32, 0.22, 0.24)
+	sky_mat.ground_bottom_color = Color(0.04, 0.05, 0.06)
+	sky_mat.ground_horizon_color = Color(0.22, 0.16, 0.18)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.18, 0.22, 0.30)
+	env.ambient_light_energy = 0.72
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color(0.16, 0.13, 0.16)
+	env.fog_density = 0.018
+	env.glow_enabled = true
+	env.glow_intensity = 0.6
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	var we := WorldEnvironment.new()
+	we.environment = env
+	scene.add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-28.0, 42.0, 0.0)
+	sun.light_color = Color(0.75, 0.62, 0.68)
+	sun.light_energy = 0.72
+	sun.shadow_enabled = true
+	scene.add_child(sun)
+
+	# Suelo de campamento
+	var ground := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(72.0, 72.0)
+	ground.mesh = pm
+	ground.material_override = Art.mat(Color(0.17, 0.22, 0.14), 0.95)
+	scene.add_child(ground)
+
+	var central := Art.create_central(2.0)
+	central["root"].position = Vector3(3.0, 0.0, 0.0)
+	scene.add_child(central["root"])
+	_fire_light = central.get("light", null)
+	_flame1 = central.get("flame1", null)
+	_flame2 = central.get("flame2", null)
+	_flag = central.get("flag", null)
+
+	# Anillo defensivo de muestra
+	for p_info in [
+		["torre_vigia", Vector3(-1.5, 0.0, -3.5), 0.0],
+		["foco", Vector3(6.5, 0.0, 3.2), 0.0],
+		["muro_madera", Vector3(0.5, 0.0, -4.5), 0.0],
+		["muro_madera", Vector3(2.5, 0.0, -4.5), 0.0],
+		["barricada_piedra", Vector3(6.2, 0.0, -2.5), 1.57],
+		["torreta", Vector3(5.8, 0.0, -0.4), 0.0],
+		["huerto", Vector3(0.8, 0.0, 3.8), 0.0],
+	]:
+		var pn := Art.create_piece(str(p_info[0]), 2.0)
+		pn["root"].position = p_info[1] as Vector3
+		pn["root"].rotation.y = float(p_info[2])
+		if pn.has("op_q"):
+			pn["op_q"].visible = false
+		if pn.has("op_head"):
+			pn["op_head"].visible = true
+		scene.add_child(pn["root"])
+
+	# Supervivientes de guardia y coche abandonado
+	var s1 := Art.create_person(Color(0.25, 0.55, 0.9), Color(0.2, 0.12, 0.07), "", false)
+	s1["root"].position = Vector3(1.4, 0.0, 1.5)
+	s1["rig"].rotation.y = 2.4
+	s1["lbl"].visible = false
+	s1["hp"]["root"].visible = false
+	scene.add_child(s1["root"])
+
+	var s2 := Art.create_person(Color(0.9, 0.55, 0.15), Color(0.1, 0.1, 0.12), "", false)
+	s2["root"].position = Vector3(4.6, 0.0, 1.8)
+	s2["rig"].rotation.y = -0.6
+	s2["lbl"].visible = false
+	s2["hp"]["root"].visible = false
+	scene.add_child(s2["root"])
+
+	var car := Art.create_road_prop("car", Color(0.5, 0.22, 0.18))
+	car.position = Vector3(9.0, 0.0, -5.0)
+	car.rotation.y = 0.45
+	scene.add_child(car)
+
+	# Árboles alrededor
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 42
+	for _i in 36:
+		var ang := rng.randf() * TAU
+		var dist := rng.randf_range(9.5, 24.0)
+		var prop := MeshInstance3D.new()
+		prop.mesh = Art.decor_mesh("tree" if rng.randf() < 0.72 else "rock")
+		prop.material_override = Art.vcolor_material()
+		var sc := rng.randf_range(0.9, 1.45)
+		prop.position = Vector3(3.0 + cos(ang) * dist, 0.0, sin(ang) * dist)
+		prop.rotation.y = rng.randf() * TAU
+		prop.scale = Vector3(sc, sc, sc)
+		scene.add_child(prop)
+
+	_cam_pivot = Node3D.new()
+	_cam_pivot.position = Vector3(1.5, 0.8, 0.0)
+	scene.add_child(_cam_pivot)
+	var cam := Camera3D.new()
+	cam.fov = 42.0
+	cam.position = Vector3(0.0, 8.2, 14.5)
+	cam.rotation_degrees = Vector3(-26.0, 0.0, 0.0)
+	cam.current = true
+	_cam_pivot.add_child(cam)
+
+func _process(delta: float) -> void:
+	_t += delta
+	if _cam_pivot != null:
+		_cam_pivot.rotation.y = sin(_t * 0.14) * 0.42 + 0.35
+	if _flag != null:
+		_flag.rotation.y = sin(_t * 3.8) * 0.22
+	if _flame1 != null:
+		_flame1.scale = Vector3(1.0, 1.0 + sin(_t * 11.0) * 0.16, 1.0)
+	if _flame2 != null:
+		_flame2.scale = Vector3(1.0, 1.0 + cos(_t * 14.0) * 0.2, 1.0)
+	if _fire_light != null:
+		_fire_light.light_energy = 3.8 + sin(_t * 13.0) * 0.5
 
 func _panel_style() -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.08, 0.09, 0.11, 0.97)
-	sb.set_corner_radius_all(6)
-	sb.set_content_margin_all(14)
-	return sb
+	return GameTheme.panel_box(Color(0.075, 0.092, 0.11, 0.97), Color(0.28, 0.38, 0.42, 0.95), 8, 16, 1)
 
 func _build_modals() -> void:
 	_slots_panel = PanelContainer.new()
@@ -160,9 +352,9 @@ func _build_modals() -> void:
 
 func _continue_latest() -> void:
 	var slot := -1
-	if not SaveGame.exists(-1):
+	if SaveGame.read_raw(-1).is_empty():
 		for s in SaveGame.SLOT_COUNT:
-			if SaveGame.exists(s):
+			if not SaveGame.read_raw(s).is_empty():
 				slot = s
 				break
 	SaveGame.requested_slot = slot
@@ -174,7 +366,18 @@ func _start_new_game() -> void:
 	SaveGame.requested_slot = -1
 	get_tree().change_scene_to_file("res://scenes/game.tscn")
 
+func _close_modals() -> void:
+	if _slots_panel != null:
+		_slots_panel.visible = false
+	if _records_panel != null:
+		_records_panel.visible = false
+	if _confirm_panel != null:
+		_confirm_panel.visible = false
+	if _options_panel != null:
+		_options_panel.visible = false
+
 func _open_slots() -> void:
+	_close_modals()
 	for ch in _slots_box.get_children():
 		ch.queue_free()
 	var hdr := HBoxContainer.new()
@@ -226,6 +429,7 @@ func _open_slots() -> void:
 	_slots_panel.visible = true
 
 func _open_records() -> void:
+	_close_modals()
 	for ch in _records_box.get_children():
 		ch.queue_free()
 	var hdr := HBoxContainer.new()
