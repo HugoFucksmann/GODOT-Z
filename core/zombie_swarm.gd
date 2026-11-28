@@ -31,11 +31,12 @@ var slow_t := PackedFloat32Array()
 var slow_mul := PackedFloat32Array()
 
 var engage_radius_wave := 2.0            # un zombie de oleada ataca personajes a esta distancia
-var mult_speed := [1.0, 1.0]             # por modo (furia)
+var mult_speed := [1.0, 1.0]             # por modo (furia + noche)
 var mult_dmg := [1.0, 1.0]
 var char_dmg := PackedFloat32Array()     # daño acumulado este tick por personaje
 var kills := 0
 var death_log: Array[Vector2] = []       # posiciones de muertes recientes (la vista las consume)
+var boss_death_log: Array[Vector2] = []  # posiciones de jefes caídos (para soltar botín especial)
 var trap_log: Array[Vector2] = []        # posiciones de trampas activadas este tick
 var trap_kills := 0
 var _next_uid := 1
@@ -48,6 +49,8 @@ var _dmg_char := PackedFloat32Array()
 var _interval := PackedFloat32Array()
 var _max_hp := PackedFloat32Array()
 var _detect := PackedFloat32Array()
+var _scale := PackedFloat32Array()
+var _is_boss := PackedByteArray()
 
 # Hash espacial (un bucket por tile).
 var _cstart := PackedInt32Array()
@@ -66,6 +69,8 @@ func _init(types: Array, seed_value: int = 12345) -> void:
 		_interval.append(t["intervalo_ataque"])
 		_max_hp.append(t["vida"])
 		_detect.append(t["radio_deteccion"])
+		_scale.append(float(t.get("escala", 1.0)))
+		_is_boss.append(1 if t.get("es_jefe", false) else 0)
 
 func add(type_id: String, p: Vector2, m: int = Mode.WAVE, home_pos: Vector2 = Vector2.ZERO, zone: float = 0.0) -> int:
 	var k := type_ids.find(type_id)
@@ -96,6 +101,7 @@ func clear() -> void:
 	for a in [kind, mode, state, uid]:
 		a.clear()
 	death_log.clear()
+	boss_death_log.clear()
 	trap_log.clear()
 	count = 0
 
@@ -107,6 +113,12 @@ func type_id_of(i: int) -> String:
 
 func max_hp_of(i: int) -> float:
 	return _max_hp[kind[i]]
+
+func scale_of(i: int) -> float:
+	return _scale[kind[i]]
+
+func is_boss(i: int) -> bool:
+	return _is_boss[kind[i]] == 1
 
 func _remove(i: int) -> void:
 	var last := count - 1
@@ -147,16 +159,18 @@ func damage_uid(zombie_uid: int, amount: float) -> bool:
 		return true
 	hp[i] -= amount
 	if hp[i] <= 0.0:
-		_log_death(pos[i])
+		_log_death(pos[i], _is_boss[kind[i]] == 1)
 		_remove(i)
 		kills += 1
 		return true
 	return false
 
-func _log_death(p: Vector2) -> void:
+func _log_death(p: Vector2, boss: bool = false) -> void:
 	death_log.append(p)
 	if death_log.size() > 256:
 		death_log.pop_front()
+	if boss:
+		boss_death_log.append(p)
 
 ## Zombie vivo más cercano a `p` dentro de `radius`: devuelve su uid o -1.
 func nearest_uid(p: Vector2, radius: float) -> int:
@@ -181,7 +195,7 @@ func knockback_uid(zombie_uid: int, dir: Vector2, dist: float, grid: Grid) -> vo
 	np.x = clampf(np.x, 0.2, grid.width - 0.2)
 	np.y = clampf(np.y, 0.2, grid.height - 0.2)
 	var ni := int(np.y) * grid.width + int(np.x)
-	if grid.blocks[ni] == 0:
+	if grid.blocks[ni] == 0 and not grid.is_terrain_blocked(ni):
 		pos[i] = np
 
 ## Devuelve hasta `limit` uids dentro de un cono desde `origin` apuntando en `dir`.
@@ -282,19 +296,39 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 				continue
 		i += 1
 
-## Avanza hacia `goal` en línea recta; si el próximo tile es una pieza que bloquea, la golpea.
+## Avanza hacia `goal` intentando rodear terreno bloqueado (agua/pared de edificio).
+## Si el próximo tile es una pieza destructible que bloquea, la golpea.
 ## Devuelve 1 si avanzó, 0 si no avanzó/bloqueado, -1 si murió en una trampa.
 func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> int:
 	var to := goal - p
 	var d := to.length()
 	if d < 0.001:
 		return 0
-	var np := p + to * (minf(sp, d) / d)
+	var dir := to / d
+	var step_len := minf(sp, d)
+	var np := p + dir * step_len
 	var w := grid.width
 	var nx := clampi(int(np.x), 0, w - 1)
 	var ny := clampi(int(np.y), 0, grid.height - 1)
 	var ni := ny * w + nx
 	var old_idx := clampi(int(p.y), 0, grid.height - 1) * w + clampi(int(p.x), 0, w - 1)
+	if ni != old_idx and grid.is_terrain_blocked(ni):
+		# Deslizar por eje libre para bordear agua o muros de edificio.
+		var moved := false
+		for alt in [Vector2(dir.x, 0.0), Vector2(0.0, dir.y)]:
+			if alt.length_squared() < 0.01:
+				continue
+			var cand := p + alt.normalized() * step_len
+			var cx := clampi(int(cand.x), 0, w - 1)
+			var cy := clampi(int(cand.y), 0, grid.height - 1)
+			var ci := cy * w + cx
+			if not grid.is_terrain_blocked(ci) and grid.blocks[ci] == 0:
+				np = cand
+				ni = ci
+				moved = true
+				break
+		if not moved:
+			return 0
 	if ni != old_idx and grid.blocks[ni] == 1:
 		if cooldown[i] <= 0.0:
 			var k := kind[i]
@@ -323,7 +357,7 @@ func _trap_hit(i: int, _k: int, old_idx: int, np: Vector2, w: int, grid: Grid) -
 	if trap_log.size() < 64:
 		trap_log.append(np)
 	if hp[i] <= 0.0:
-		_log_death(pos[i])
+		_log_death(pos[i], _is_boss[kind[i]] == 1)
 		_remove(i)
 		kills += 1
 		trap_kills += 1
@@ -383,6 +417,8 @@ func _separate(grid: Grid) -> void:
 		var np := pos[i] + _disp[i]
 		np.x = clampf(np.x, 0.05, w - 0.05)
 		np.y = clampf(np.y, 0.05, h - 0.05)
-		# No empujar a nadie adentro de una pieza que bloquea.
-		if blocks[int(np.y) * w + int(np.x)] == 0 or blocks[int(pos[i].y) * w + int(pos[i].x)] == 1:
+		var ni := int(np.y) * w + int(np.x)
+		var oi := int(pos[i].y) * w + int(pos[i].x)
+		# No empujar a nadie adentro de una pieza que bloquea ni de terreno bloqueado.
+		if (blocks[ni] == 0 and not grid.is_terrain_blocked(ni)) or blocks[oi] == 1:
 			pos[i] = np

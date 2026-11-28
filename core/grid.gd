@@ -1,12 +1,16 @@
 class_name Grid
 extends RefCounted
-## Estado de la grilla: pieza y vida de cada tile, obras en curso y operadores. Sin Nodes ni input.
+## Estado de la grilla: terreno estático (ríos/puentes/paredes de edificio), pieza y vida de cada tile, obras en curso y operadores. Sin Nodes ni input.
 
 signal cell_changed(i: int)
 signal piece_destroyed(cell: Vector2i, piece_id: String)
 signal central_destroyed
 
 const CENTRAL_ID := "central"
+const TERRAIN_OPEN := 0
+const TERRAIN_WATER := 1
+const TERRAIN_BRIDGE := 2
+const TERRAIN_WALL := 3
 
 var width: int
 var height: int
@@ -14,9 +18,10 @@ var central: Vector2i
 var central_idx: int
 var build_radius: float
 var defs: Dictionary = {}              # id -> definición (piezas.json + central)
+var terrain := PackedByteArray()       # 0 = abierto, 1 = agua, 2 = puente, 3 = pared edificio
 var piece := PackedStringArray()        # id por tile ("" = libre)
 var hp := PackedFloat32Array()
-var blocks := PackedByteArray()         # 1 = bloquea a los zombies
+var blocks := PackedByteArray()         # 1 = bloquea a los zombies (piezas destructibles)
 var blueprints: Dictionary = {}         # idx -> {"id", "progress"}  (decisión 71: no bloquean)
 var upgrades: Dictionary = {}           # idx -> {"id", "progress"}  (mejora en sitio de material)
 var operators: Dictionary = {}          # idx -> id de personaje
@@ -34,6 +39,8 @@ func _init(w: int, h: int, piece_defs: Array, central_def: Dictionary, radio_con
 	c["bloquea"] = true
 	defs[CENTRAL_ID] = c
 	var n := w * h
+	terrain.resize(n)
+	terrain.fill(TERRAIN_OPEN)
 	piece.resize(n)
 	hp.resize(n)
 	blocks.resize(n)
@@ -58,6 +65,20 @@ func cell_of(i: int) -> Vector2i:
 
 func in_bounds(x: int, y: int) -> bool:
 	return x >= 0 and y >= 0 and x < width and y < height
+
+func is_terrain_blocked(i: int) -> bool:
+	var t := terrain[i]
+	return t == TERRAIN_WATER or t == TERRAIN_WALL
+
+func set_terrain(cell: Vector2i, t: int) -> void:
+	if in_bounds(cell.x, cell.y):
+		terrain[idx(cell.x, cell.y)] = t
+
+func has_piece(id: String) -> bool:
+	for p in piece:
+		if p == id:
+			return true
+	return false
 
 func max_hp(id: String) -> float:
 	return float(defs[id]["vida"])
@@ -93,6 +114,8 @@ func can_build(cell: Vector2i, id: String) -> String:
 	if not in_range:
 		return "fuera_de_radio"
 	var i := idx(cell.x, cell.y)
+	if is_terrain_blocked(i):
+		return "terreno_bloqueado"
 	if piece[i] != "" or blueprints.has(i):
 		return "ocupado"
 	return ""
@@ -203,8 +226,10 @@ func trap_slow(i: int) -> float:
 		return 0.0
 	return float(defs[id].get("ralentiza", 0.0))
 
-## Un personaje puede pisar el tile (no hay pieza sólida, o es una puerta).
+## Un personaje puede pisar el tile (no es agua/pared de edificio, ni pieza sólida salvo puerta).
 func walkable_for_characters(i: int) -> bool:
+	if is_terrain_blocked(i):
+		return false
 	var id := piece[i]
 	if id == "":
 		return true

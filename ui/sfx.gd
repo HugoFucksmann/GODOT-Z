@@ -1,12 +1,13 @@
 class_name Sfx
 extends Node
-## Sonido procedural: sintetiza los efectos al arrancar (sin archivos de audio). Cuando haya
-## sonidos reales, se reemplazan los AudioStream de `_streams` por los archivos del pack.
+## Sonido procedural completo + ambiente día/noche y carga opcional de audios en res://assets/audio/.
 
 const RATE := 22050
 
 var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
+var _amb_player: AudioStreamPlayer
+var _amb_night := false
 var _world: World
 var _view: WorldView
 var _groan_t := 3.0
@@ -22,7 +23,10 @@ func setup(w: World, v: WorldView) -> void:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_players.append(p)
+	_amb_player = AudioStreamPlayer.new()
+	add_child(_amb_player)
 	_build_streams()
+	apply_settings()
 	w.shot_kind.connect(func(a, _b, kind):
 		var map_k := {"pistol": "shot", "shotgun": "shotgun", "rifle": "rifle", "turret": "turret", "bow": "bow", "melee": "melee"}
 		_play_at(a, map_k.get(kind, "shot"), -8.0 if kind in ["shotgun", "rifle", "turret"] else (-10.0 if kind == "bow" else -7.0)))
@@ -31,9 +35,34 @@ func setup(w: World, v: WorldView) -> void:
 			_trap_t = 0.18
 			_play_at(pos, "trap", -11.0))
 	w.sfx.connect(func(kind): play(kind, -4.0))
+	w.wave_started.connect(func(_n, _cnt):
+		for i in w.swarm.count:
+			if w.swarm.is_boss(i):
+				play("boss", -2.0)
+				break)
 	w.alert.connect(func(_t, level):
 		if level == 1:
 			play("blip", -12.0))
+	_update_ambient(true)
+
+func apply_settings() -> void:
+	GameSettings.ensure_loaded()
+	muted = GameSettings.muted
+	if _amb_player != null:
+		if muted or GameSettings.master_vol <= 0.01 or GameSettings.ambient_vol <= 0.01:
+			_amb_player.stop()
+		else:
+			var amb_gain := maxf(GameSettings.master_vol * GameSettings.ambient_vol, 0.001)
+			_amb_player.volume_db = linear_to_db(amb_gain) - 18.0
+			if not _amb_player.playing and _streams.has("amb_day"):
+				_update_ambient(true)
+
+func _sfx_gain_db() -> float:
+	GameSettings.ensure_loaded()
+	var g := GameSettings.master_vol * GameSettings.sfx_vol
+	if g <= 0.001:
+		return -80.0
+	return linear_to_db(g)
 
 func _play_at(tile_pos: Vector2, kind: String, base_db: float) -> void:
 	if _view == null:
@@ -48,19 +77,39 @@ func _play_at(tile_pos: Vector2, kind: String, base_db: float) -> void:
 func play(kind: String, vol_db: float = -6.0, pitch: float = 1.0) -> void:
 	if muted or not _streams.has(kind):
 		return
+	var gain_db := _sfx_gain_db()
+	if gain_db <= -75.0:
+		return
 	for p in _players:
 		if not p.playing:
 			p.stream = _streams[kind]
-			p.volume_db = vol_db
+			p.volume_db = vol_db + gain_db
 			p.pitch_scale = pitch * _rng.randf_range(0.94, 1.06)
 			p.play()
 			return
+
+func _update_ambient(force: bool = false) -> void:
+	if _amb_player == null or _world == null:
+		return
+	if muted or GameSettings.master_vol <= 0.01 or GameSettings.ambient_vol <= 0.01:
+		if _amb_player.playing:
+			_amb_player.stop()
+		return
+	var night := _world.is_night()
+	if force or night != _amb_night or not _amb_player.playing:
+		_amb_night = night
+		var key := "amb_night" if night else "amb_day"
+		if _streams.has(key):
+			_amb_player.stream = _streams[key]
+			_amb_player.volume_db = linear_to_db(maxf(GameSettings.master_vol * GameSettings.ambient_vol, 0.001)) - 18.0
+			_amb_player.play()
 
 func _process(delta: float) -> void:
 	if _trap_t > 0.0:
 		_trap_t -= delta
 	if _world == null or _world.is_over:
 		return
+	_update_ambient(false)
 	_groan_t -= delta
 	if _groan_t > 0.0:
 		return
@@ -76,7 +125,7 @@ func _process(delta: float) -> void:
 
 # ------------------------------------------------------------ síntesis
 
-func _wav(duration: float, f: Callable) -> AudioStreamWAV:
+func _wav(duration: float, f: Callable, loop: bool = false) -> AudioStreamWAV:
 	var n := int(duration * RATE)
 	var bytes := PackedByteArray()
 	bytes.resize(n * 2)
@@ -88,11 +137,24 @@ func _wav(duration: float, f: Callable) -> AudioStreamWAV:
 	s.format = AudioStreamWAV.FORMAT_16_BITS
 	s.mix_rate = RATE
 	s.stereo = false
+	if loop:
+		s.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		s.loop_begin = 0
+		s.loop_end = n
 	s.data = bytes
 	return s
 
 func _noise() -> float:
 	return _rng.randf() * 2.0 - 1.0
+
+func _try_load_audio(kind: String) -> AudioStream:
+	for ext in ["ogg", "wav", "mp3"]:
+		var path := "res://assets/audio/%s.%s" % [kind, ext]
+		if ResourceLoader.exists(path):
+			var res := ResourceLoader.load(path)
+			if res is AudioStream:
+				return res
+	return null
 
 func _build_streams() -> void:
 	_streams["shot"] = _wav(0.22, func(t, _d): return _noise() * exp(-t * 26.0) * 0.7 + sin(TAU * 150.0 * t) * exp(-t * 18.0) * 0.5)
@@ -105,6 +167,9 @@ func _build_streams() -> void:
 	_streams["loot"] = _wav(0.25, func(t, _d): return sin(TAU * (520.0 if t < 0.1 else 780.0) * t) * 0.3 * exp(-fmod(t, 0.1) * 18.0))
 	_streams["build"] = _wav(0.3, func(t, _d): return (sin(TAU * 210.0 * t) * 0.5 + _noise() * 0.3) * exp(-fmod(t, 0.15) * 40.0))
 	_streams["upgrade"] = _wav(0.38, func(t, _d): return sin(TAU * (340.0 + 280.0 * t) * t) * 0.32 * exp(-t * 8.0) + _noise() * exp(-t * 30.0) * 0.25)
+	_streams["craft"] = _wav(0.34, func(t, _d): return (sin(TAU * 680.0 * t) * 0.3 + sin(TAU * 920.0 * t) * 0.25 + _noise() * 0.25) * exp(-fmod(t, 0.17) * 24.0))
+	_streams["trade"] = _wav(0.32, func(t, _d): return sin(TAU * (660.0 if t < 0.14 else 880.0) * t) * 0.26 * exp(-fmod(t, 0.14) * 14.0))
+	_streams["boss"] = _wav(1.8, func(t, d): return (sin(TAU * (65.0 + 18.0 * sin(t * 4.0)) * t) * 0.55 + sin(TAU * 130.0 * t) * 0.25 + _noise() * 0.15) * sin(PI * t / d))
 	_streams["heal"] = _wav(0.34, func(t, _d): return (sin(TAU * 440.0 * t) + sin(TAU * 660.0 * t) * 0.5) * 0.24 * exp(-t * 7.5))
 	_streams["death"] = _wav(0.7, func(t, d): return sin(TAU * (260.0 - 180.0 * t / d) * t) * 0.45 * (1.0 - t / d))
 	_streams["wave"] = _wav(1.5, func(t, d): return (sin(TAU * 110.0 * t) + sin(TAU * 165.0 * t) * 0.6 + sin(TAU * 220.0 * t) * 0.3) * 0.25 * minf(t * 8.0, 1.0) * (1.0 - t / d))
@@ -112,3 +177,13 @@ func _build_streams() -> void:
 	_streams["blip"] = _wav(0.12, func(t, _d): return sin(TAU * 700.0 * t) * 0.3 * exp(-t * 25.0))
 	_streams["break"] = _wav(0.35, func(t, d): return (_noise() * 0.7 + sin(TAU * (120.0 - 70.0 * t / d) * t) * 0.5) * exp(-t * 11.0))
 	_streams["groan"] = _wav(0.9, func(t, d): return (sin(TAU * (70.0 + 25.0 * sin(t * 6.0)) * t) * 0.5 + _noise() * 0.12 * sin(t * 9.0)) * sin(PI * t / d))
+	_streams["amb_day"] = _wav(4.0, func(t, d):
+		var env := sin(TAU * t / d)
+		return (_noise() * (0.09 + 0.05 * env) + sin(TAU * 55.0 * t) * 0.14 + sin(TAU * 82.5 * t) * 0.08), true)
+	_streams["amb_night"] = _wav(4.0, func(t, d):
+		var pulse := 0.5 + 0.5 * sin(TAU * 2.0 * t / d)
+		return (_noise() * 0.07 + sin(TAU * 46.0 * t) * 0.18 + sin(TAU * 69.0 * t) * 0.1 * pulse), true)
+	for k in _streams.keys():
+		var custom := _try_load_audio(k)
+		if custom != null:
+			_streams[k] = custom

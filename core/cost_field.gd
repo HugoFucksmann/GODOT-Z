@@ -3,6 +3,7 @@ extends RefCounted
 ## Mapa de costos compartido desde la base central (decisiones 40 y 42), limitado a una ventana
 ## alrededor de la central: fuera de ella no se construye, así que el terreno es abierto.
 ## Tile libre = 1. Pieza que bloquea = 1 + vida / danio_referencia * factor_romper.
+## Terreno bloqueado (agua o paredes de edificio) es infranqueable.
 
 const SQRT2 := 1.4142135
 const DX := [1, -1, 0, 0, 1, 1, -1, -1]
@@ -48,7 +49,10 @@ func recompute(grid: Grid, break_damage_ref: float, factor_romper: float) -> voi
 		var grow := (ly + oy) * gw + ox
 		for lx in w:
 			var gi := grow + lx
-			_tile_cost[ly * w + lx] = 1.0 + hp[gi] * k if blocks[gi] == 1 else 1.0
+			if grid.is_terrain_blocked(gi):
+				_tile_cost[ly * w + lx] = INF
+			else:
+				_tile_cost[ly * w + lx] = 1.0 + hp[gi] * k if blocks[gi] == 1 else 1.0
 	_heap.clear()
 	var src := (grid.central.y - oy) * w + (grid.central.x - ox)
 	dist[src] = 0.0
@@ -68,11 +72,17 @@ func recompute(grid: Grid, break_damage_ref: float, factor_romper: float) -> voi
 			var ny := uy + dy
 			if nx < 0 or ny < 0 or nx >= w or ny >= h:
 				continue
+			var ng := (ny + oy) * gw + nx + ox
+			if grid.is_terrain_blocked(ng):
+				continue
 			var step := 1.0
 			if d >= 4:
-				# Diagonal: sin cortar esquinas ni entrar/salir de una pieza que bloquea.
-				var ng := (ny + oy) * gw + nx + ox
-				if blocks[ug] == 1 or blocks[ng] == 1 or blocks[(uy + oy) * gw + nx + ox] == 1 or blocks[(ny + oy) * gw + ux + ox] == 1:
+				# Diagonal: sin cortar esquinas ni entrar/salir de una pieza que bloquea o terreno bloqueado.
+				var g1 := (uy + oy) * gw + nx + ox
+				var g2 := (ny + oy) * gw + ux + ox
+				if blocks[ug] == 1 or blocks[ng] == 1 or blocks[g1] == 1 or blocks[g2] == 1:
+					continue
+				if grid.is_terrain_blocked(g1) or grid.is_terrain_blocked(g2):
 					continue
 				step = SQRT2
 			var v := ny * w + nx
@@ -107,8 +117,15 @@ func best_neighbor(grid: Grid, x: int, y: int) -> int:
 		var gx := nx + ox
 		var gy := ny + oy
 		var ng := gy * gw + gx
-		if d >= 4 and (blocks[hg] == 1 or blocks[ng] == 1 or blocks[y * gw + gx] == 1 or blocks[gy * gw + x] == 1):
+		if grid.is_terrain_blocked(ng):
 			continue
+		if d >= 4:
+			var g1 := y * gw + gx
+			var g2 := gy * gw + x
+			if blocks[hg] == 1 or blocks[ng] == 1 or blocks[g1] == 1 or blocks[g2] == 1:
+				continue
+			if grid.is_terrain_blocked(g1) or grid.is_terrain_blocked(g2):
+				continue
 		best_d = nd
 		best = ng
 	return best

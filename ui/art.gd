@@ -76,6 +76,15 @@ static func _find_first_mesh_instance(node: Node) -> MeshInstance3D:
 			return m
 	return null
 
+static func _find_anim_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node as AnimationPlayer
+	for ch in node.get_children():
+		var ap := _find_anim_player(ch)
+		if ap != null:
+			return ap
+	return null
+
 static func _try_load_model(category: String, id: String, fit_footprint: Vector2 = Vector2.ZERO) -> Node3D:
 	var cfg := _asset_entry(category, id)
 	var path := str(cfg.get("path", ""))
@@ -308,36 +317,64 @@ static func decor_mesh(kind: String) -> Mesh:
 	_decor_meshes[kind] = m
 	return m
 
-static func zombie_mesh(kind: int) -> Mesh:
-	if _zombie_meshes.has(kind):
-		return _zombie_meshes[kind]
-	var kind_ids := ["caminante", "corredor", "bruto"]
-	var custom := _try_load_mesh("entidades", kind_ids[kind])
+static func zombie_mesh(kind: int, type_id: String = "") -> Mesh:
+	var key := "%d|%s" % [kind, type_id]
+	if _zombie_meshes.has(key):
+		return _zombie_meshes[key]
+	var default_ids := ["caminante", "corredor", "bruto", "acechador", "titan"]
+	var tid := type_id if type_id != "" else (default_ids[kind] if kind < default_ids.size() else "caminante")
+	var custom := _try_load_mesh("entidades", tid)
 	if custom != null:
-		_zombie_meshes[kind] = custom
+		_zombie_meshes[key] = custom
 		return custom
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var skin: Color = [Color(0.5, 0.62, 0.42), Color(0.7, 0.68, 0.38), Color(0.55, 0.38, 0.4)][kind]
-	var cloth: Color = [Color(0.3, 0.3, 0.36), Color(0.45, 0.25, 0.2), Color(0.25, 0.2, 0.22)][kind]
+	var skins := [
+		Color(0.5, 0.62, 0.42),
+		Color(0.7, 0.68, 0.38),
+		Color(0.55, 0.38, 0.4),
+		Color(0.32, 0.35, 0.44),
+		Color(0.38, 0.16, 0.16),
+	]
+	var cloths := [
+		Color(0.3, 0.3, 0.36),
+		Color(0.45, 0.25, 0.2),
+		Color(0.25, 0.2, 0.22),
+		Color(0.14, 0.16, 0.22),
+		Color(0.22, 0.18, 0.18),
+	]
+	var ci := clampi(kind, 0, skins.size() - 1)
+	var skin: Color = skins[ci]
+	var cloth: Color = cloths[ci]
 	var pants := _shade(cloth, 0.55)
-	var w := 0.44 if kind != 2 else 0.64
+	var is_heavy := (tid == "bruto" or tid == "titan" or kind == 2 or kind == 4)
+	var is_boss := (tid == "titan" or kind == 4)
+	var is_stalker := (tid == "acechador" or kind == 3)
+	var w := 0.72 if is_boss else (0.64 if is_heavy else (0.4 if is_stalker else 0.44))
 	# Piernas
-	_add_box(st, Vector3(-0.11, 0.28, 0.0), Vector3(0.14, 0.56, 0.16), pants)
-	_add_box(st, Vector3(0.11, 0.28, 0.0), Vector3(0.14, 0.56, 0.16), pants)
-	# Torso + mancha de sangre
-	_add_box(st, Vector3(0.0, 0.82, 0.0), Vector3(w, 0.58, 0.26), cloth)
-	_add_box(st, Vector3(0.04, 0.82, 0.135), Vector3(w * 0.45, 0.24, 0.02), Color(0.5, 0.05, 0.05))
+	_add_box(st, Vector3(-0.12, 0.28, 0.0), Vector3(0.15 if is_heavy else 0.13, 0.56, 0.16), pants)
+	_add_box(st, Vector3(0.12, 0.28, 0.0), Vector3(0.15 if is_heavy else 0.13, 0.56, 0.16), pants)
+	# Torso + detalle
+	_add_box(st, Vector3(0.0, 0.82, 0.0), Vector3(w, 0.6 if is_boss else 0.58, 0.32 if is_boss else 0.26), cloth)
+	if is_boss:
+		_add_box(st, Vector3(0.0, 0.84, 0.17), Vector3(0.26, 0.26, 0.04), Color(1.0, 0.42, 0.1))
+		_add_box(st, Vector3(-w * 0.46, 1.12, 0.0), Vector3(0.24, 0.24, 0.32), Color(0.28, 0.28, 0.32))
+		_add_box(st, Vector3(w * 0.46, 1.12, 0.0), Vector3(0.24, 0.24, 0.32), Color(0.28, 0.28, 0.32))
+		_add_cyl(st, Vector3(-0.18, 1.42, 0.0), Vector3(-0.28, 1.72, 0.08), 0.06, 0.01, 5, Color(0.75, 0.7, 0.62))
+		_add_cyl(st, Vector3(0.18, 1.42, 0.0), Vector3(0.28, 1.72, 0.08), 0.06, 0.01, 5, Color(0.75, 0.7, 0.62))
+	else:
+		_add_box(st, Vector3(0.04, 0.82, 0.135), Vector3(w * 0.45, 0.24, 0.02), Color(0.5, 0.05, 0.05))
 	# Brazos estirados hacia +Z
-	_add_box(st, Vector3(-w * 0.5 - 0.07, 0.96, 0.22), Vector3(0.13, 0.14, 0.52), skin)
-	_add_box(st, Vector3(w * 0.5 + 0.07, 0.96, 0.22), Vector3(0.13, 0.14, 0.52), skin)
-	# Cabeza y ojos rojos
-	_add_box(st, Vector3(0.0, 1.28, 0.02), Vector3(0.3, 0.3, 0.3), skin)
-	_add_box(st, Vector3(-0.07, 1.30, 0.175), Vector3(0.06, 0.05, 0.02), Color(0.95, 0.12, 0.1))
-	_add_box(st, Vector3(0.07, 1.30, 0.175), Vector3(0.06, 0.05, 0.02), Color(0.95, 0.12, 0.1))
+	_add_box(st, Vector3(-w * 0.5 - 0.07, 0.96, 0.24 if is_stalker else 0.22), Vector3(0.14 if is_heavy else 0.12, 0.14, 0.58 if is_stalker else 0.52), skin)
+	_add_box(st, Vector3(w * 0.5 + 0.07, 0.96, 0.24 if is_stalker else 0.22), Vector3(0.14 if is_heavy else 0.12, 0.14, 0.58 if is_stalker else 0.52), skin)
+	# Cabeza y ojos
+	var eye_col := Color(1.0, 0.65, 0.1) if is_boss else (Color(0.3, 0.95, 0.9) if is_stalker else Color(0.95, 0.12, 0.1))
+	_add_box(st, Vector3(0.0, 1.28, 0.08 if is_stalker else 0.02), Vector3(0.34 if is_boss else 0.3, 0.32 if is_boss else 0.3, 0.3), skin)
+	_add_box(st, Vector3(-0.07, 1.30, 0.235 if is_stalker else 0.175), Vector3(0.065, 0.05, 0.02), eye_col)
+	_add_box(st, Vector3(0.07, 1.30, 0.235 if is_stalker else 0.175), Vector3(0.065, 0.05, 0.02), eye_col)
 	st.generate_normals()
 	var m := st.commit()
-	_zombie_meshes[kind] = m
+	_zombie_meshes[key] = m
 	return m
 
 # ----------------------------------------------------------------- nodos 3D helpers
@@ -600,6 +637,14 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			var fnode := _find_named_node(custom, ["Flag", "Bandera"])
 			if fnode != null:
 				info["flag"] = fnode
+		elif id == "foco":
+			var fl := OmniLight3D.new()
+			fl.position = Vector3(0, 3.1, 0)
+			fl.light_color = Color(1.0, 0.92, 0.72)
+			fl.light_energy = 3.2
+			fl.omni_range = 18.0
+			root.add_child(fl)
+			info["floodlight"] = fl
 		elif id in ["torre_vigia", "torre_vigia_piedra"]:
 			var op_q := Label3D.new()
 			op_q.text = "?"
@@ -611,7 +656,7 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			op_q.outline_size = 8
 			root.add_child(op_q)
 			info["op_q"] = op_q
-		var bar_yc := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id == "puesto" else 2.35))
+		var bar_yc := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
 		var hp_c := _make_hp_bar(tile_size * 0.85, bar_yc)
 		hp_c["root"].visible = false
 		root.add_child(hp_c["root"])
@@ -792,10 +837,32 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			var flag := _box_node(Vector3(0.8, 0.38, 0.05), Color(0.25, 0.55, 0.9), Vector3(0.4, 2.88, 0))
 			root.add_child(flag)
 			info["flag"] = flag
+		"foco":
+			root.add_child(_box_node(Vector3(s * 0.55, 0.22, s * 0.55), Color(0.28, 0.3, 0.34), Vector3(0, 0.11, 0), 0.5, 0.6))
+			root.add_child(_cyl_node(0.08, 0.06, 2.8, Color(0.36, 0.4, 0.44), Vector3(0, 1.5, 0), 8))
+			root.add_child(_box_node(Vector3(0.55, 0.28, 0.36), Color(0.2, 0.22, 0.26), Vector3(0, 2.95, 0), 0.4, 0.7))
+			var bulb := _box_node(Vector3(0.42, 0.14, 0.28), Color(1.0, 0.95, 0.75), Vector3(0, 2.84, 0))
+			bulb.material_override = mat(Color(1.0, 0.95, 0.75), 0.3, 0.0, false, Color(1.0, 0.9, 0.65), 2.4)
+			root.add_child(bulb)
+			var flood := OmniLight3D.new()
+			flood.position = Vector3(0, 2.75, 0)
+			flood.light_color = Color(1.0, 0.92, 0.72)
+			flood.light_energy = 3.2
+			flood.omni_range = 18.0
+			root.add_child(flood)
+			info["floodlight"] = flood
+		"mesa_municion":
+			root.add_child(_box_node(Vector3(s * 0.88, 0.16, s * 0.62), Color(0.32, 0.35, 0.38), Vector3(0, 0.76, 0), 0.5, 0.6))
+			for lx in [-s * 0.36, s * 0.36]:
+				for lz in [-s * 0.22, s * 0.22]:
+					root.add_child(_box_node(Vector3(0.12, 0.72, 0.12), Color(0.24, 0.26, 0.28), Vector3(lx, 0.36, lz), 0.5, 0.6))
+			root.add_child(_box_node(Vector3(0.42, 0.26, 0.32), Color(0.25, 0.38, 0.22), Vector3(-0.35, 0.97, 0.05)))
+			root.add_child(_box_node(Vector3(0.28, 0.32, 0.22), Color(0.75, 0.28, 0.2), Vector3(0.32, 1.0, -0.05), 0.4, 0.7))
+			root.add_child(_box_node(Vector3(0.26, 0.08, 0.22), Color(0.85, 0.72, 0.25), Vector3(0.04, 0.88, 0.14), 0.3, 0.85))
 		_:
 			root.add_child(_box_node(Vector3(s * 0.85, 1.0, s * 0.85), Color.WHITE, Vector3(0, 0.5, 0)))
 
-	var bar_y := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id == "puesto" else 2.35))
+	var bar_y := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
 	var hp := _make_hp_bar(s * 0.85, bar_y)
 	hp["root"].visible = false
 	root.add_child(hp["root"])
@@ -942,7 +1009,11 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 		work_c["mat"].albedo_color = Color(1.0, 0.88, 0.25)
 		work_c["root"].visible = false
 		root.add_child(work_c["root"])
-		return {"root": root, "rig": rig, "weapon_id": "", "ring": ring_c, "hp": hp_c, "lbl": lbl_c, "work": work_c}
+		var out_cp := {"root": root, "rig": rig, "weapon_id": "", "ring": ring_c, "hp": hp_c, "lbl": lbl_c, "work": work_c}
+		var ap := _find_anim_player(custom)
+		if ap != null:
+			out_cp["anim"] = ap
+		return out_cp
 	var skin := Color(0.86, 0.7, 0.58)
 	var pants := _shade(cloth, 0.45)
 
@@ -1011,3 +1082,87 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 		"root": root, "rig": rig, "leg_l": leg_l, "leg_r": leg_r, "arm_l": arm_l, "arm_r": arm_r,
 		"weapon_mesh": weapon_mesh, "weapon_id": "", "ring": ring, "hp": hp, "lbl": lbl, "work": work
 	}
+
+static func faction_color(faction: String) -> Color:
+	match faction:
+		"aliada":
+			return Color(0.28, 0.78, 0.92)
+		"hostil":
+			return Color(0.92, 0.26, 0.24)
+	return Color(0.94, 0.78, 0.34)
+
+static func create_community_camp(comm: Dictionary, tile_size: float) -> Dictionary:
+	var root := Node3D.new()
+	var fcol := faction_color(str(comm.get("faction", "neutral")))
+	# Base del campamento
+	root.add_child(_box_node(Vector3(tile_size * 2.8, 0.14, tile_size * 2.8), Color(0.32, 0.26, 0.19), Vector3(0, 0.07, 0)))
+	# Carpa principal y toldo de facción
+	root.add_child(_box_node(Vector3(2.4, 1.35, 2.2), Color(0.38, 0.34, 0.28), Vector3(-0.7, 0.75, -0.4)))
+	root.add_child(_cyl_node(1.65, 0.08, 0.85, _shade(fcol, 0.72), Vector3(-0.7, 1.82, -0.4), 4))
+	# Cajas de suministros y barricadas perimetrales
+	root.add_child(_box_node(Vector3(0.8, 0.7, 0.8), Color(0.55, 0.38, 0.2), Vector3(1.1, 0.42, 0.6)))
+	root.add_child(_box_node(Vector3(0.7, 0.55, 0.7), Color(0.45, 0.32, 0.18), Vector3(1.4, 0.34, -0.6)))
+	for ang_i in 4:
+		var a := PI * 0.25 + PI * 0.5 * ang_i
+		var bp := Vector3(cos(a) * 2.4, 0.35, sin(a) * 2.4)
+		var bar := _box_node(Vector3(1.4, 0.6, 0.32), Color(0.36, 0.24, 0.14), bp, 0.9)
+		bar.rotation.y = -a + PI * 0.5
+		root.add_child(bar)
+	# Mástil y bandera
+	root.add_child(_cyl_node(0.05, 0.04, 2.4, Color(0.28, 0.2, 0.12), Vector3(0.6, 1.2, -1.0), 6))
+	var flag_mat := mat(fcol, 0.6, 0.0, false, fcol * 0.4, 0.8)
+	var flag := _box_node(Vector3(0.95, 0.46, 0.05), fcol, Vector3(1.06, 2.15, -1.0))
+	flag.material_override = flag_mat
+	root.add_child(flag)
+	# Fogata central del campamento
+	var light := OmniLight3D.new()
+	light.position = Vector3(0.3, 1.0, 0.8)
+	light.light_color = Color(1.0, 0.62, 0.28)
+	light.light_energy = 1.6
+	light.omni_range = 10.0
+	root.add_child(light)
+	var lbl := Label3D.new()
+	lbl.text = str(comm.get("nombre", "Comunidad"))
+	lbl.position = Vector3(0, 3.3, 0)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.font_size = 40
+	lbl.pixel_size = 0.016
+	lbl.modulate = fcol
+	lbl.outline_size = 8
+	root.add_child(lbl)
+	return {"root": root, "flag": flag, "flag_mat": flag_mat, "lbl": lbl, "light": light}
+
+static func create_npc(faction: String, is_raider: bool = false) -> Dictionary:
+	var fcol := faction_color(faction)
+	var cloth := _shade(fcol, 0.62)
+	var hair := Color(0.15, 0.12, 0.1) if is_raider else Color(0.38, 0.26, 0.15)
+	var title := "Saqueador" if is_raider else ("Aliado" if faction == "aliada" else ("Hostil" if faction == "hostil" else "Guardia"))
+	var root := Node3D.new()
+	var rig := Node3D.new()
+	root.add_child(rig)
+	var custom := _try_load_model("entidades", "npc")
+	if custom != null:
+		rig.add_child(custom)
+	else:
+		var skin := Color(0.84, 0.68, 0.56)
+		var pants := _shade(cloth, 0.42)
+		rig.add_child(_box_node(Vector3(0.15, 0.56, 0.16), pants, Vector3(-0.11, 0.28, 0)))
+		rig.add_child(_box_node(Vector3(0.15, 0.56, 0.16), pants, Vector3(0.11, 0.28, 0)))
+		rig.add_child(_box_node(Vector3(0.46, 0.6, 0.26), cloth, Vector3(0, 0.87, 0)))
+		rig.add_child(_box_node(Vector3(0.12, 0.46, 0.13), _shade(cloth, 0.85), Vector3(-0.3, 0.9, 0)))
+		rig.add_child(_box_node(Vector3(0.12, 0.44, 0.13), skin, Vector3(0.3, 0.94, 0.16)))
+		rig.add_child(_box_node(Vector3(0.08, 0.08, 0.68), Color(0.18, 0.18, 0.2), Vector3(0.3, 0.98, 0.46), 0.4, 0.6))
+		rig.add_child(_box_node(Vector3(0.31, 0.31, 0.31), skin, Vector3(0, 1.35, 0)))
+		rig.add_child(_box_node(Vector3(0.34, 0.15, 0.34), hair, Vector3(0, 1.47, -0.02)))
+	var hp := _make_hp_bar(1.0, 1.86)
+	root.add_child(hp["root"])
+	var lbl := Label3D.new()
+	lbl.text = title
+	lbl.position = Vector3(0, 2.08, 0)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.font_size = 30
+	lbl.pixel_size = 0.012
+	lbl.modulate = fcol
+	lbl.outline_size = 6
+	root.add_child(lbl)
+	return {"root": root, "rig": rig, "hp": hp, "lbl": lbl}

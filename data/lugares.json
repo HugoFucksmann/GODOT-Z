@@ -1,5 +1,5 @@
 {
-  "_nota": "Valores provisorios. tabla_botin: pesos relativos (suman 100) por categoria. municion_tipos y armas_tipos: pesos relativos dentro de su categoria. equipo_tipos_por_lugar: reparte la categoria equipo entre capacidad y armadura. densidad_zombies: zombies por cada 100 tiles de la zona. reposicion en segundos.",
+  "_nota": "Catalogo de lugares y tablas de botin. tabla_botin: pesos relativos (suman 100) por categoria. municion_tipos y armas_tipos: pesos relativos dentro de su categoria. equipo_tipos_por_lugar: reparte la categoria equipo entre capacidad y armadura. densidad_zombies: zombies por cada 100 tiles de la zona. reposicion en segundos.",
   "lugares": [
     {"id": "casa",              "contenedores": [2, 4],  "reposicion": 900,  "tabla_botin": {"materiales": 30, "comida": 30, "agua": 20, "medicina": 5,  "municion": 5,  "arma": 5,  "equipo": 5},  "municion_tipos": {"balas_pistola": 100}, "armas_tipos": {"cuerpo_a_cuerpo": 80, "pistola": 20}},
     {"id": "supermercado",      "contenedores": [4, 8],  "reposicion": 900,  "tabla_botin": {"materiales": 10, "comida": 45, "agua": 35, "medicina": 3,  "municion": 0,  "arma": 0,  "equipo": 7}},

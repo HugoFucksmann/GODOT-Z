@@ -5,21 +5,19 @@ Juego: supervivencia y defensa de base con zombies, exploración y construcción
 | Doc | Contenido | Estado |
 |---|---|---|
 | 00_INDICE.md | Mapa de documentos | Activo |
-| 01_VISION.md | Pitch, pilares, plataforma | Borrador avanzado |
-| 02_BUCLE.md | Bucle de juego | Borrador |
-| 03_EXPLORACION.md | Mapa, puntos de interés, botín, riesgo | Borrador |
-| 04_CONSTRUCCION.md | Piezas defensivas y barreras | Borrador |
-| 05_ZOMBIES.md | Movimiento, tipos y oleadas | Borrador |
-| 06_ECONOMIA.md | Recursos, botín y munición | Borrador |
-| 07_PROGRESION.md | Puntaje de progreso, modo furia, puestos | Borrador |
-| 08_UI_UX.md | HUD, controles, pantallas | Borrador |
-| 09_TECNICO.md | Arquitectura y estructura del proyecto | Borrador |
-| 10_ROADMAP.md | MVP e hitos | Borrador |
-| 11_PERSONAJES.md | Estadísticas, defensas de puesto, comida y agua | Borrador |
-| DECISIONES.md | Registro de decisiones y lista maestra de pendientes | Activo |
+| 01_VISION.md | Pitch, pilares, plataforma | Activo |
+| 02_BUCLE.md | Bucle de juego | Activo |
+| 03_EXPLORACION.md | Mapa, puntos de interés, botín, riesgo | Activo |
+| 04_CONSTRUCCION.md | Piezas defensivas y barreras | Activo |
+| 05_ZOMBIES.md | Movimiento, tipos, jefes y oleadas | Activo |
+| 06_ECONOMIA.md | Recursos, botín, fabricación y munición | Activo |
+| 07_PROGRESION.md | Puntaje de progreso, modo furia, puestos | Activo |
+| 08_UI_UX.md | HUD, controles, opciones, pantallas | Activo |
+| 09_TECNICO.md | Arquitectura y estructura del proyecto | Activo |
+| 10_ROADMAP.md | Hitos completados y futuras extensiones | Activo |
+| 11_PERSONAJES.md | Estadísticas, defensas de puesto, comida y agua | Activo |
+| DECISIONES.md | Registro de decisiones y evolución del proyecto | Activo |
 
-Orden de trabajo: 01 → 02 → 11 → 06 → 05 y 04 → 03 → resto.
+Orden de lectura recomendado: 01 → 02 → 11 → 06 → 05 y 04 → 03 → resto.
 
-Todos los documentos están en borrador. Siguiente: contenido (catálogos, mapa fijo) y el prototipo del hito 0.
-
-Los pendientes se mantienen solo en `DECISIONES.md`; los demás documentos lo referencian.
+La documentación refleja el diseño completo del juego implementado (`core/`, `data/`, `adapters/`, `ui/`, `scenes/`). Las decisiones históricas y futuras extensiones se mantienen en `DECISIONES.md` y `10_ROADMAP.md`.

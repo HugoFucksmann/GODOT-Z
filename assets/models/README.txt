@@ -11,7 +11,9 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
      muro_madera.glb, muro_piedra.glb, muro_metal.glb,
      puerta_madera.glb, puerta_metal.glb,
      trampa_pinchos.glb, trampa_metal.glb, alambre_puas.glb,
-     torre_vigia.glb, torreta.glb, huerto.glb, pozo.glb
+     torre_vigia.glb, torre_vigia_piedra.glb,
+     torreta.glb, torreta_pesada.glb, foco.glb,
+     huerto.glb, pozo.glb, mesa_municion.glb
 
    - edificios/:
      casa.glb, supermercado.glb, hospital.glb, farmacia.glb,
@@ -19,7 +21,8 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
      almacen.glb, deposito_militar.glb
 
    - entidades/:
-     superviviente.glb, recluta.glb, caminante.glb, corredor.glb, bruto.glb
+     superviviente.glb, recluta.glb, npc.glb,
+     caminante.glb, corredor.glb, bruto.glb, acechador.glb, titan.glb
 
    - props/:
      caja.glb, cuerpo.glb, bandera_sitio.glb,
@@ -33,7 +36,11 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
      u `offset` de ese ID en `data/assets.json`.
 
 3. Nombres de nodos opcionales (para animaciones automáticas):
-   - En `torreta.glb`: si hay un nodo hijo llamado `Head` o `Torreta`, rota hacia el zombie.
+   - En `torreta.glb` / `torreta_pesada.glb`: si hay un nodo hijo llamado `Head` o `Torreta`, rota hacia el zombie.
    - En `central.glb` / `puesto.glb`: un nodo `Flag` o `Bandera` ondea al viento.
    - En edificios: un nodo `Techo` o `Roof` se vuelve semitransparente al entrar personajes.
    - En zombies y árboles/rocas (MultiMesh): se extrae el Mesh del primer `MeshInstance3D`.
+
+4. Audios externos opcionales (`res://assets/audio/`):
+   - Podés sobrescribir cualquier sonido procedural colocando `.ogg`, `.wav` o `.mp3` en `res://assets/audio/` con el ID correspondiente:
+     `shot`, `shotgun`, `rifle`, `turret`, `bow`, `melee`, `trap`, `loot`, `build`, `upgrade`, `craft`, `trade`, `boss`, `heal`, `death`, `wave`, `recruit`, `blip`, `break`, `groan`, `amb_day`, `amb_night`.

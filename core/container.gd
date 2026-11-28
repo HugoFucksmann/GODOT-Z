@@ -9,6 +9,7 @@ var resources: Dictionary = {}         # materiales, comida, agua, medicina
 var ammo: Dictionary = {}
 var items: Array = []                  # ids de armas/equipo
 var restock_in := -1.0                 # segundos para reponerse (-1 = no se repone, ej. cuerpos)
+var reanimate_in := -1.0               # segundos para reanimarse si es cuerpo (-1 = desactivado)
 var is_body := false
 var body_name := ""
 

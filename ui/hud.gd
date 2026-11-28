@@ -1,14 +1,18 @@
 class_name Hud
 extends CanvasLayer
-## HUD: retratos, reservas, oleada, barra de construcción, minimapa, equipo, avisos y pantallas.
-## Solo lee el estado del core y emite comandos a través de la vista.
+## HUD: retratos, reservas, día/noche, oleada, barra de construcción, minimapa, mapa táctico,
+## comunidades IA, equipo/fabricación, opciones, slots y pantallas de pausa/derrota.
 
 signal resume_requested
 signal menu_requested
 signal restart_requested
 signal save_requested
+signal save_slot_requested(slot: int)
+signal load_slot_requested(slot: int)
+signal options_changed
 
 const MINI := 184.0
+const TACT_SIZE := 600.0
 
 var world: World
 var view: WorldView
@@ -17,6 +21,7 @@ var active_pause := false         # pausa activa
 
 var _root: Control
 var _res_label: Label
+var _day_label: Label
 var _wave_label: Label
 var _time_label: Label
 var _flash_label: Label
@@ -37,10 +42,20 @@ var _mini_tex: ImageTexture
 var _mini_img: Image
 var _mini_version := -1
 var _mini_tip: Label
+var _tact_panel: PanelContainer
+var _tact_canvas: Control
+var _tact_tip: Label
+var _comm_panel: PanelContainer
+var _comm_box: VBoxContainer
+var _comm_idx := -1
 var _equip_panel: PanelContainer
 var _equip_box: VBoxContainer
 var _equip_sig := ""
 var _help_panel: PanelContainer
+var _help_lbl: Label
+var _options_panel: OptionsPanel
+var _slots_panel: PanelContainer
+var _slots_box: VBoxContainer
 var _menu_overlay: Control
 var _pause_label: Label
 var _defeat_overlay: Control
@@ -54,18 +69,64 @@ func setup(w: World, v: WorldView) -> void:
 	_build()
 	world.alert.connect(_on_alert)
 	world.defeated.connect(_on_defeated)
-	view.equipment_toggled.connect(func(): _equip_panel.visible = not _equip_panel.visible)
-	view.help_toggled.connect(func(): _help_panel.visible = not _help_panel.visible)
+	world.community_updated.connect(func(idx: int):
+		if _comm_panel.visible and idx == _comm_idx:
+			_refresh_community())
+	view.equipment_toggled.connect(func():
+		_equip_panel.visible = not _equip_panel.visible
+		if _equip_panel.visible:
+			_equip_sig = "")
+	view.help_toggled.connect(func():
+		_help_panel.visible = not _help_panel.visible
+		if _help_panel.visible:
+			_help_lbl.text = _build_help_text())
 	view.build_menu_toggled.connect(func():
 		_build_panel.visible = not _build_panel.visible
 		if _build_panel.visible:
 			_refresh_build_catalog())
+	view.tactical_map_toggled.connect(_toggle_tactical_map)
+	view.community_clicked.connect(_open_community)
 	view.hotbar_changed.connect(_sync_hotbar)
 	_sync_hotbar()
 
+func has_blocking_modal() -> bool:
+	return _build_panel.visible or _equip_panel.visible or _help_panel.visible \
+		or _tact_panel.visible or _comm_panel.visible or _options_panel.visible or _slots_panel.visible
+
+func close_top_modal() -> bool:
+	if _options_panel.visible:
+		_options_panel.visible = false
+		return true
+	if _slots_panel.visible:
+		_slots_panel.visible = false
+		return true
+	if _tact_panel.visible:
+		_tact_panel.visible = false
+		return true
+	if _comm_panel.visible:
+		_comm_panel.visible = false
+		return true
+	if _build_panel.visible:
+		_build_panel.visible = false
+		return true
+	if _equip_panel.visible:
+		_equip_panel.visible = false
+		return true
+	if _help_panel.visible:
+		_help_panel.visible = false
+		return true
+	return false
+
+func _toggle_tactical_map() -> void:
+	_tact_panel.visible = not _tact_panel.visible
+	if _tact_panel.visible:
+		if world.fog_version != _mini_version:
+			_update_mini_texture()
+		_tact_canvas.queue_redraw()
+
 # ------------------------------------------------------------ construcción de nodos
 
-func _panel_style(alpha: float = 0.82) -> StyleBoxFlat:
+func _panel_style(alpha: float = 0.84) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.08, 0.09, 0.1, alpha)
 	sb.set_corner_radius_all(4)
@@ -84,10 +145,12 @@ func _build() -> void:
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_root.add_child(top)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 24)
+	hb.add_theme_constant_override("separation", 18)
 	top.add_child(hb)
 	_res_label = Label.new()
 	hb.add_child(_res_label)
+	_day_label = Label.new()
+	hb.add_child(_day_label)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hb.add_child(sp)
@@ -114,7 +177,7 @@ func _build() -> void:
 	# Retratos
 	_portraits = VBoxContainer.new()
 	_portraits.position = Vector2(8, 48)
-	_portraits.custom_minimum_size = Vector2(240, 0)
+	_portraits.custom_minimum_size = Vector2(246, 0)
 	_portraits.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_portraits)
 
@@ -128,7 +191,7 @@ func _build() -> void:
 	_alerts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_alerts)
 
-	# Barra rápida de construcción (7D2D hotbar configurable 1-9 + menú de piezas)
+	# Barra rápida de construcción (hotbar configurable 1-9 + acciones tácticas)
 	var bar := PanelContainer.new()
 	bar.add_theme_stylebox_override("panel", _panel_style())
 	bar.anchor_top = 1.0
@@ -138,10 +201,11 @@ func _build() -> void:
 	bar.offset_bottom = -6.0
 	_root.add_child(bar)
 	var bb := HBoxContainer.new()
+	bb.add_theme_constant_override("separation", 3)
 	bar.add_child(bb)
 	var cat_btn := Button.new()
 	cat_btn.text = "G Piezas"
-	cat_btn.custom_minimum_size = Vector2(66, 46)
+	cat_btn.custom_minimum_size = Vector2(58, 44)
 	cat_btn.add_theme_font_size_override("font_size", 11)
 	cat_btn.tooltip_text = "Abrir menú completo de construcción (G o Tab)"
 	cat_btn.pressed.connect(func():
@@ -152,7 +216,7 @@ func _build() -> void:
 	for slot in 9:
 		var b := Button.new()
 		b.toggle_mode = true
-		b.custom_minimum_size = Vector2(66, 46)
+		b.custom_minimum_size = Vector2(56, 44)
 		b.add_theme_font_size_override("font_size", 10)
 		b.pressed.connect(_on_hotbar_pressed.bind(slot))
 		bb.add_child(b)
@@ -160,51 +224,65 @@ func _build() -> void:
 	_upgrade_btn = Button.new()
 	_upgrade_btn.toggle_mode = true
 	_upgrade_btn.text = "U Mejorar"
-	_upgrade_btn.custom_minimum_size = Vector2(68, 46)
-	_upgrade_btn.add_theme_font_size_override("font_size", 11)
+	_upgrade_btn.custom_minimum_size = Vector2(62, 44)
+	_upgrade_btn.add_theme_font_size_override("font_size", 10)
 	_upgrade_btn.tooltip_text = "Mejorar bloque/barricada/puerta/trampa en sitio (Madera -> Hormigón -> Metal)"
 	_upgrade_btn.pressed.connect(func(): view.set_upgrade_mode(not view.upgrade_mode))
 	bb.add_child(_upgrade_btn)
 	_demolish_btn = Button.new()
 	_demolish_btn.toggle_mode = true
 	_demolish_btn.text = "X Demoler"
-	_demolish_btn.custom_minimum_size = Vector2(68, 46)
-	_demolish_btn.add_theme_font_size_override("font_size", 11)
+	_demolish_btn.custom_minimum_size = Vector2(62, 44)
+	_demolish_btn.add_theme_font_size_override("font_size", 10)
 	_demolish_btn.tooltip_text = "Demoler pieza (devuelve 50% de materiales según vida, 100% en obra)"
 	_demolish_btn.pressed.connect(func(): view.set_demolish(not view.demolish))
 	bb.add_child(_demolish_btn)
 	var rep := Button.new()
 	rep.text = "V Reparar"
-	rep.custom_minimum_size = Vector2(66, 46)
-	rep.add_theme_font_size_override("font_size", 11)
+	rep.custom_minimum_size = Vector2(58, 44)
+	rep.add_theme_font_size_override("font_size", 10)
 	rep.tooltip_text = "Reparar en cadena todas las piezas dañadas de la base (V)"
 	rep.pressed.connect(func(): view.repair_damaged_selected())
 	bb.add_child(rep)
 	var hold_b := Button.new()
 	hold_b.text = "K Guardia"
-	hold_b.custom_minimum_size = Vector2(66, 46)
-	hold_b.add_theme_font_size_override("font_size", 11)
+	hold_b.custom_minimum_size = Vector2(58, 44)
+	hold_b.add_theme_font_size_override("font_size", 10)
 	hold_b.tooltip_text = "Mantener posición sin retroceder / bajar de torre (K)"
 	hold_b.pressed.connect(func(): view.hold_selected())
 	bb.add_child(hold_b)
 	var base_b := Button.new()
 	base_b.text = "B Base"
-	base_b.custom_minimum_size = Vector2(54, 46)
-	base_b.add_theme_font_size_override("font_size", 11)
+	base_b.custom_minimum_size = Vector2(48, 44)
+	base_b.add_theme_font_size_override("font_size", 10)
 	base_b.tooltip_text = "Alternar cámara entre Base Central y Puestos Avanzados (B)"
 	base_b.pressed.connect(func(): view.cycle_base_focus())
 	bb.add_child(base_b)
 	var eq := Button.new()
 	eq.text = "E Equipo"
-	eq.custom_minimum_size = Vector2(60, 46)
-	eq.add_theme_font_size_override("font_size", 11)
-	eq.pressed.connect(func(): _equip_panel.visible = not _equip_panel.visible)
+	eq.custom_minimum_size = Vector2(54, 44)
+	eq.add_theme_font_size_override("font_size", 10)
+	eq.tooltip_text = "Equipo, inventario y Banco de munición (E)"
+	eq.pressed.connect(func():
+		_equip_panel.visible = not _equip_panel.visible
+		if _equip_panel.visible:
+			_equip_sig = "")
 	bb.add_child(eq)
+	var map_b := Button.new()
+	map_b.text = "T Mapa"
+	map_b.custom_minimum_size = Vector2(50, 44)
+	map_b.add_theme_font_size_override("font_size", 10)
+	map_b.tooltip_text = "Abrir mapa táctico completo (T)"
+	map_b.pressed.connect(_toggle_tactical_map)
+	bb.add_child(map_b)
 	var hp := Button.new()
 	hp.text = "H Ayuda"
-	hp.custom_minimum_size = Vector2(60, 46)
-	hp.add_theme_font_size_override("font_size", 11)
-	hp.pressed.connect(func(): _help_panel.visible = not _help_panel.visible)
+	hp.custom_minimum_size = Vector2(52, 44)
+	hp.add_theme_font_size_override("font_size", 10)
+	hp.pressed.connect(func():
+		_help_panel.visible = not _help_panel.visible
+		if _help_panel.visible:
+			_help_lbl.text = _build_help_text())
 	bb.add_child(hp)
 
 	_info_label = Label.new()
@@ -285,7 +363,7 @@ func _build() -> void:
 	var bhdr := HBoxContainer.new()
 	bvb.add_child(bhdr)
 	var btitle := Label.new()
-	btitle.text = "MENÚ DE CONSTRUCCIÓN (G / Tab) — 3 materiales y barra rápida 1-9"
+	btitle.text = "MENÚ DE CONSTRUCCIÓN (G / Tab) — 3 materiales, focos y banco de munición"
 	btitle.add_theme_font_size_override("font_size", 18)
 	btitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bhdr.add_child(btitle)
@@ -313,16 +391,74 @@ func _build() -> void:
 	bsc.add_child(_build_list)
 	_root.add_child(_build_panel)
 
-	# Equipo
+	# Mapa táctico completo (T)
+	_tact_panel = PanelContainer.new()
+	_tact_panel.add_theme_stylebox_override("panel", _panel_style(0.96))
+	_tact_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_tact_panel.custom_minimum_size = Vector2(TACT_SIZE + 28, TACT_SIZE + 84)
+	_tact_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_tact_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_tact_panel.visible = false
+	var tvb := VBoxContainer.new()
+	tvb.add_theme_constant_override("separation", 6)
+	_tact_panel.add_child(tvb)
+	var thdr := HBoxContainer.new()
+	tvb.add_child(thdr)
+	var ttitle := Label.new()
+	ttitle.text = "MAPA TÁCTICO (T para cerrar · clic para mover cámara)"
+	ttitle.add_theme_font_size_override("font_size", 16)
+	ttitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	thdr.add_child(ttitle)
+	_tact_tip = Label.new()
+	_tact_tip.add_theme_color_override("font_color", Color(0.95, 0.9, 0.6))
+	thdr.add_child(_tact_tip)
+	var tclose := Button.new()
+	tclose.text = "Cerrar"
+	tclose.pressed.connect(func(): _tact_panel.visible = false)
+	thdr.add_child(tclose)
+	_tact_canvas = Control.new()
+	_tact_canvas.custom_minimum_size = Vector2(TACT_SIZE, TACT_SIZE)
+	_tact_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+	_tact_canvas.draw.connect(_draw_tactical_map)
+	_tact_canvas.gui_input.connect(_on_tactical_input)
+	_tact_canvas.mouse_exited.connect(func(): _tact_tip.text = "")
+	tvb.add_child(_tact_canvas)
+	var tleg := Label.new()
+	tleg.text = "Edificios dorados: botín listo · Edificios grises: vacíos · Cuadro amarillo: Base · Celeste: Puestos · Verde/Ámbar/Rojo: Comunidades"
+	tleg.add_theme_font_size_override("font_size", 11)
+	tleg.add_theme_color_override("font_color", Color(0.8, 0.84, 0.86))
+	tvb.add_child(tleg)
+	_root.add_child(_tact_panel)
+
+	# Panel de Comunidad IA (comercio y diplomacia)
+	_comm_panel = PanelContainer.new()
+	_comm_panel.add_theme_stylebox_override("panel", _panel_style(0.95))
+	_comm_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_comm_panel.custom_minimum_size = Vector2(520, 360)
+	_comm_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_comm_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_comm_panel.visible = false
+	_comm_box = VBoxContainer.new()
+	_comm_box.add_theme_constant_override("separation", 8)
+	_comm_panel.add_child(_comm_box)
+	_root.add_child(_comm_panel)
+
+	# Equipo y fabricación de munición
 	_equip_panel = PanelContainer.new()
-	_equip_panel.add_theme_stylebox_override("panel", _panel_style(0.94))
+	_equip_panel.add_theme_stylebox_override("panel", _panel_style(0.95))
 	_equip_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_equip_panel.custom_minimum_size = Vector2(460, 0)
+	_equip_panel.custom_minimum_size = Vector2(580, 480)
 	_equip_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_equip_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_equip_panel.visible = false
+	var esc := ScrollContainer.new()
+	esc.custom_minimum_size = Vector2(560, 460)
+	esc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_equip_panel.add_child(esc)
 	_equip_box = VBoxContainer.new()
-	_equip_panel.add_child(_equip_box)
+	_equip_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_equip_box.add_theme_constant_override("separation", 6)
+	esc.add_child(_equip_box)
 	_root.add_child(_equip_panel)
 
 	# Ayuda
@@ -332,18 +468,52 @@ func _build() -> void:
 	_help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var hl := Label.new()
-	hl.text = HELP_TEXT
+	hl.text = _build_help_text()
 	hl.add_theme_font_size_override("font_size", 14)
+	_help_lbl = hl
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(760, 460)
+	sc.custom_minimum_size = Vector2(780, 480)
 	sc.add_child(hl)
 	_help_panel.add_child(sc)
 	_help_panel.visible = false
 	_root.add_child(_help_panel)
 
-	_menu_overlay = _make_overlay("PAUSA", [["Continuar", func(): resume_requested.emit()], ["Guardar partida", func(): save_requested.emit()], ["Guardar y volver al menú", func(): menu_requested.emit()]])
+	# Slots de guardado/carga
+	_slots_panel = PanelContainer.new()
+	_slots_panel.add_theme_stylebox_override("panel", _panel_style(0.96))
+	_slots_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_slots_panel.custom_minimum_size = Vector2(520, 320)
+	_slots_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_slots_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_slots_panel.visible = false
+	_slots_box = VBoxContainer.new()
+	_slots_box.add_theme_constant_override("separation", 8)
+	_slots_panel.add_child(_slots_box)
+	_root.add_child(_slots_panel)
+
+	# Opciones
+	_options_panel = OptionsPanel.new()
+	_options_panel.visible = false
+	_options_panel.settings_changed.connect(func():
+		options_changed.emit()
+		if _help_panel.visible:
+			_help_lbl.text = _build_help_text())
+	_root.add_child(_options_panel)
+
+	_menu_overlay = _make_overlay("PAUSA", [
+		["Continuar", func(): resume_requested.emit()],
+		["Guardar rápido", func(): save_requested.emit()],
+		["Guardar / Cargar Slots", _open_slots_panel],
+		["Opciones y controles", func():
+			_options_panel.refresh()
+			_options_panel.visible = true],
+		["Guardar y volver al menú", func(): menu_requested.emit()],
+	])
 	_pause_label = _menu_overlay.get_meta("body")
-	_defeat_overlay = _make_overlay("DERROTA", [["Reintentar", func(): restart_requested.emit()], ["Menú principal", func(): menu_requested.emit()]])
+	_defeat_overlay = _make_overlay("DERROTA", [
+		["Reintentar", func(): restart_requested.emit()],
+		["Menú principal", func(): menu_requested.emit()],
+	])
 	_defeat_label = _defeat_overlay.get_meta("body")
 
 func _top_center(l: Label, y: float) -> void:
@@ -355,49 +525,58 @@ func _top_center(l: Label, y: float) -> void:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-const HELP_TEXT := """CÓMO JUGAR
+func _build_help_text() -> String:
+	return """CÓMO JUGAR A TD-Z
 
-Objetivo: sobrevivir lo más posible. Cada tanto llega una oleada de zombies desde un sector anunciado a tu BASE (la tienda con fogata; cuadrado amarillo en el minimapa).
-Si cae la base o mueren todos tus personajes, perdés.
+Objetivo: sobrevivir el mayor número de días y oleadas defendiendo tu BASE CENTRAL.
+Si cae la base central o mueren todos tus personajes, termina la partida.
 
 Mouse
-  Clic izquierdo: seleccionar un personaje (o arrastrar para varios)
-  Doble clic en personaje: seleccionar a todos los visibles · Doble clic en retrato: centrar cámara
-  Clic derecho: dar una orden según lo que hay bajo el cursor:
-      suelo = mover · Shift+clic derecho = avanzar atacando (ataca zombies en el camino)
-      zombie = atacar · caja/cuerpo = saquear · superviviente = reclutarlo (25 materiales)
-      pieza dañada = reparar (gasta materiales) · torre de vigía = ocuparla (protege al operador)
-      obra en curso = ayudar a construir · bandera azul = fundar puesto avanzado (sin zombies)
-  Rueda: zoom · botón del medio o WASD/flechas: mover cámara · Q/R o Shift+botón del medio: rotar cámara 3D · 0: resetear ángulo
+  Clic izquierdo: seleccionar personaje (o arrastrar recuadro) · Doble clic en personaje: todos los visibles
+  Doble clic en retrato: centrar cámara
+  Clic derecho contextual:
+      suelo = mover · Shift+clic derecho = avanzar atacando · Ctrl+clic derecho = ENCOLAR orden
+      zombie / saqueador hostil = atacar · caja o cuerpo = saquear · superviviente = reclutar
+      campamento aliado/neutral = abrir comercio y diplomacia
+      pieza dañada = reparar · torre de vigía = ocupar puesto · obra = construir · bandera azul = fundar puesto
+  Rueda: zoom · botón del medio o WASD/flechas: mover cámara · Q/R o Shift+medio: rotar 3D · 0: resetear vista
 
-Construir (dentro del círculo celeste, estilo 7 Days to Die)
-  G / Tab: abrir menú completo de piezas (bloques y barricadas de madera, hormigón y metal, puertas, trampas, defensas y producción)
-  1-9: barra rápida (se actualiza con tus últimas piezas usadas o podés fijar cada slot desde el menú G)
-  Clic izquierdo con pieza elegida: construir (con silueta 3D verde/roja); clic derecho o Esc cancela
-  U: mejorar piezas en sitio (Madera -> Hormigón -> Metal, Pinchos -> Acero, Torre -> Atalaya, Torreta -> Pesada)
-  X: demoler (devuelve 50% de materiales según vida, 100% si es obra sin terminar) · V: reparar piezas dañadas en cadena
-  Las puertas las cruzan tus personajes, no los zombies. El alambre de púas ralentiza zombies.
+Construcción y Defensa (estilo 7 Days to Die)
+  %s / Tab: abrir menú completo (bloques, barricadas, puertas, trampas, torres, focos y Banco de munición)
+  1-9: barra rápida · Clic izquierdo construye · Clic derecho o Esc cancela
+  %s: mejorar piezas (Madera -> Hormigón -> Metal, Pinchos -> Acero, Torre -> Atalaya, Torreta -> Pesada)
+  %s: demoler (devuelve 50%% o 100%% en obra) · %s: reparar dañadas en cadena
+  Foco de luz: ilumina tu perímetro durante la noche y mantiene visibilidad alrededor.
+  Banco de munición: construilo en Producción para fabricar balas, cartuchos y flechas desde %s Equipo.
 
-Supervivencia
-  Los materiales, la comida, el agua y la medicina salen de SAQUEAR los edificios del mapa
-  (las cajas amarillas). Llevá el botín de vuelta a la base para depositarlo.
-  Sin comida o agua tus personajes pierden vida. Huerto y pozo producen en la base.
-  Cada personaje lleva su munición; en la base se recarga sola (mirá el stock en E Equipo).
+Ciclo Día/Noche, Jefes y Comunidades
+  De noche baja la visibilidad y los zombies son más rápidos y peligrosos. Los cuerpos caídos se reaniman si no los saqueás.
+  Desde la oleada 4 aparecen jefes TITÁN acompañados de valioso botín al caer.
+  Visitá comunidades cercanas para comerciar, hacer regalos (ganar relación y reclutar aliados) o combatir saqueadores hostiles.
 
-Teclas
-  Espacio: pausa activa (podés dar órdenes) · Esc: menú (guardar) · Ctrl+S: guardar · +/-: velocidad · M: sonido
-  F1-F6: elegir personaje · Ctrl+A: todos · Ctrl+1-9: guardar grupo · Alt+1-9: llamarlo · C: curar al seleccionado (o '+' en retrato)
-  K: mantener posición (guardia sin huir / bajar de torre) · B: alternar entre Base Central y Puestos (Home: Central)
-  G/Tab: menú de piezas · U: mejorar · E: equipo · 0: resetear cámara 3D · H: esta ayuda
-
-(H para cerrar)"""
+Atajos configurables (modificalos en Opciones)
+  %s: pausa activa · %s: mapa táctico · %s: cambiar base (Home: Central) · %s: guardia
+  %s: curar · %s: silencio · Ctrl+S: guardar · +/-: velocidad · Ctrl+A: todos · F1-F6 · Ctrl/Alt+1-9 grupos
+""" % [
+		GameSettings.key_name("build_menu"),
+		GameSettings.key_name("upgrade"),
+		GameSettings.key_name("demolish"),
+		GameSettings.key_name("repair"),
+		GameSettings.key_name("equip"),
+		GameSettings.key_name("pause"),
+		GameSettings.key_name("tactical_map"),
+		GameSettings.key_name("cycle_base"),
+		GameSettings.key_name("hold"),
+		GameSettings.key_name("heal"),
+		GameSettings.key_name("mute"),
+	]
 
 func _make_overlay(title: String, buttons: Array) -> Control:
 	var o := Control.new()
 	o.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	o.visible = false
 	var dim := ColorRect.new()
-	dim.color = Color(0, 0, 0, 0.6)
+	dim.color = Color(0, 0, 0, 0.65)
 	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	o.add_child(dim)
 	var pc := PanelContainer.new()
@@ -406,7 +585,7 @@ func _make_overlay(title: String, buttons: Array) -> Control:
 	pc.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	pc.grow_vertical = Control.GROW_DIRECTION_BOTH
 	var vb := VBoxContainer.new()
-	vb.custom_minimum_size = Vector2(320, 0)
+	vb.custom_minimum_size = Vector2(360, 0)
 	vb.add_theme_constant_override("separation", 10)
 	pc.add_child(vb)
 	var t := Label.new()
@@ -441,6 +620,10 @@ func _piece_tooltip(d: Dictionary) -> String:
 		s += "\nDaño por zombie: %d (no bloquea)" % d["danio_por_paso"]
 	if d.has("ralentiza"):
 		s += "\nRalentiza zombies %d%%" % int(d["ralentiza"] * 100)
+	if d.has("radio_luz"):
+		s += "\nIlumina radio %d durante la noche" % int(d["radio_luz"])
+	if d.get("desbloquea_craft_municion", false):
+		s += "\nPermite fabricar munición en el menú Equipo (E)"
 	if d.has("produce"):
 		s += "\nProduce %s cada %ds" % [d["produce"].keys()[0], d["intervalo_produccion"]]
 	return s
@@ -452,7 +635,7 @@ func _on_alert(text: String, level: int) -> void:
 	l.text = text
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	l.custom_minimum_size = Vector2(300, 0)
-	l.add_theme_color_override("font_color", [Color(0.85, 0.9, 0.85), Color(1, 0.85, 0.35), Color(1, 0.4, 0.35)][level])
+	l.add_theme_color_override("font_color", [Color(0.85, 0.9, 0.85), Color(1, 0.85, 0.35), Color(1, 0.4, 0.35)][clampi(level, 0, 2)])
 	l.add_theme_color_override("font_outline_color", Color.BLACK)
 	l.add_theme_constant_override("outline_size", 5)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -464,12 +647,24 @@ func _on_alert(text: String, level: int) -> void:
 
 func _stats_summary() -> String:
 	var secs := int(world.game_time)
-	return "Tiempo: %02d:%02d · Oleadas: %d · Abatidos: %d (%d por trampas)\nExplorado: %.1f%% · Puestos: %d · Puntaje: %d" % [
-		secs / 60, secs % 60, world.wave_n, world.swarm.kills, world.swarm.trap_kills, world.explored_percent(), world.founded_count(), int(round(world.progress()))]
+	return "Día %d (%s) · Tiempo: %02d:%02d · Oleadas: %d\nAbatidos: %d (%d por trampas) · Explorado: %.1f%% · Puestos: %d · Puntaje: %d" % [
+		world.day_number(), world.clock_string(), secs / 60, secs % 60, world.wave_n, world.swarm.kills, world.swarm.trap_kills, world.explored_percent(), world.founded_count(), int(round(world.progress()))]
 
 func _on_defeated(reason: String) -> void:
 	_defeat_label.text = "%s\n\n%s" % [reason, _stats_summary()]
 	_defeat_overlay.visible = true
+	call_deferred("_append_defeat_records", reason)
+
+func _append_defeat_records(reason: String) -> void:
+	var recs := SaveGame.load_records()
+	if recs.is_empty():
+		return
+	var txt := "%s\n\n%s\n\nMejores récords:" % [reason, _stats_summary()]
+	for k in mini(recs.size(), 3):
+		var rc: Dictionary = recs[k]
+		var rt := int(rc.get("time", 0.0))
+		txt += "\n#%d — Día %d · %02d:%02d · %d oleadas · %d abatidos" % [k + 1, int(rc.get("day", 1)), rt / 60, rt % 60, int(rc.get("waves", 0)), int(rc.get("kills", 0))]
+	_defeat_label.text = txt
 
 # ------------------------------------------------------------ actualización
 
@@ -477,12 +672,20 @@ func _process(delta: float) -> void:
 	if world == null:
 		return
 	var r: Dictionary = world.reserve
-	_res_label.text = "Materiales %d    Comida %d    Agua %d    Medicina %d" % [r.get("materiales", 0), r.get("comida", 0), r.get("agua", 0), r.get("medicina", 0)]
+	_res_label.text = "Mat %d   Com %d   Agua %d   Med %d" % [r.get("materiales", 0), r.get("comida", 0), r.get("agua", 0), r.get("medicina", 0)]
 	_res_label.add_theme_color_override("font_color", Color(1, 0.4, 0.35) if world.is_starving() else Color.WHITE)
+	var night := world.is_night()
+	_day_label.text = "Día %d · %s [%s]" % [world.day_number(), world.clock_string(), "Noche" if night else "Día"]
+	_day_label.add_theme_color_override("font_color", Color(0.6, 0.78, 1.0) if night else Color(1.0, 0.88, 0.45))
+
+	var hide_dir := bool(world.bal["oleadas"].get("ocultar_direccion", false))
 	var cd := int(ceil(world.wave_countdown()))
 	var warn := world.wave_countdown() <= world.warning_time()
 	if warn:
-		_wave_label.text = "¡¡ Oleada %d (%s) en %02d:%02d !!" % [world.wave_n + 1, world.wave_direction_name(), cd / 60, cd % 60]
+		if hide_dir:
+			_wave_label.text = "¡¡ Oleada %d en %02d:%02d !!" % [world.wave_n + 1, cd / 60, cd % 60]
+		else:
+			_wave_label.text = "¡¡ Oleada %d (%s) en %02d:%02d !!" % [world.wave_n + 1, world.wave_direction_name(), cd / 60, cd % 60]
 	else:
 		_wave_label.text = "Oleada %d en %02d:%02d" % [world.wave_n + 1, cd / 60, cd % 60]
 	_wave_label.add_theme_color_override("font_color", Color(1, 0.4, 0.3) if warn else Color.WHITE)
@@ -490,9 +693,9 @@ func _process(delta: float) -> void:
 	var spd_v: Variant = get_parent().get("speed") if get_parent() != null else null
 	var spd := float(spd_v) if spd_v != null else 1.0
 	var spd_txt := "%.1f" % spd if spd < 1.0 else "%d" % int(round(spd))
-	_time_label.text = "Expl %d%%   Pts %d   Tiempo %02d:%02d   Furia %d   Vel x%s" % [
+	_time_label.text = "Expl %d%%   Pts %d   %02d:%02d   Furia %d   x%s" % [
 		int(world.explored_percent()), int(round(world.progress())), secs / 60, secs % 60, world.fury_level(), spd_txt]
-	_pause_tag.visible = active_pause and not paused_menu
+	_pause_tag.visible = active_pause and not paused_menu and world.active_pause_allowed()
 	_flash_label.text = view.current_flash()
 	_menu_overlay.visible = paused_menu and not world.is_over
 	if _menu_overlay.visible:
@@ -500,7 +703,7 @@ func _process(delta: float) -> void:
 	if _help_t > 0.0:
 		_help_t -= delta
 		if _flash_label.text == "":
-			_flash_label.text = "Apretá H para ver cómo se juega"
+			_flash_label.text = "Apretá %s para ver cómo se juega · %s mapa táctico" % [GameSettings.key_name("help"), GameSettings.key_name("tactical_map")]
 	_hint_label.text = _hint()
 	_update_portraits()
 	_update_buttons()
@@ -510,6 +713,8 @@ func _process(delta: float) -> void:
 	if world.fog_version != _mini_version:
 		_update_mini_texture()
 	_mini.queue_redraw()
+	if _tact_panel.visible:
+		_tact_canvas.queue_redraw()
 
 ## Sugerencia contextual de qué hacer ahora.
 func _hint() -> String:
@@ -517,14 +722,16 @@ func _hint() -> String:
 	if world.is_starving():
 		return "Objetivo: ¡sin comida o agua! Saqueá supermercados o construí un huerto y un pozo (menú G)."
 	if world.wave_countdown() <= world.warning_time():
-		return "Objetivo: oleada inminente. Volvé a la base, reparás muros (V) y ocupá la torre."
+		return "Objetivo: oleada inminente. Volvé a la base, repará muros (V) y ocupá la torre."
+	if world.is_night():
+		return "Objetivo: es de noche. Mantené a tu grupo cerca de la base o construí un Foco de luz (G -> Defensas)."
 	if r.get("materiales", 0) < 20:
 		return "Objetivo: pocos materiales. Saqueá las cajas amarillas de las casas y talleres, y volvé a la base."
 	if world.alive_chars().size() < 3 and world.recruits.any(func(x): return not x["taken"]):
 		return "Objetivo: hay supervivientes en el mapa; reclutalos con clic derecho (25 materiales)."
 	if world.founded_count() == 0 and world.explored_percent() > 6.0:
 		return "Objetivo: fundá un puesto avanzado en una bandera azul (clic derecho, zona sin zombies)."
-	return "Objetivo: reforzá la base con bloques (madera/hormigón/metal), trampas y torres (G/1-9)."
+	return "Objetivo: reforzá defensas (G), visitá comunidades en el mapa (T) o armá un Banco de munición."
 
 func _update_alerts(delta: float) -> void:
 	for it in _alert_items.duplicate():
@@ -546,11 +753,14 @@ func _update_portraits() -> void:
 			wname = c.weapon
 			var def: Dictionary = world.items[c.weapon]["def"]
 			if def.has("municion"):
-				ammo_txt = "  (%d)" % c.ammo.get(def["municion"], 0)
-		var order: String = {"idle": "", "hold": "en guardia", "move": "moviéndose", "attack_move": "avanzando", "attack": "atacando", "loot": "saqueando", "build": "construyendo",
-			"upgrade": "mejorando", "repair": "reparando", "operate": "en el puesto", "recruit": "reclutando", "found": "fundando"}.get(c.order["type"], "")
-		p["name"].text = "F%d %s%s" % [i + 1, c.char_name, "  (muerto)" if not c.alive else ""]
-		p["info"].text = "%s%s%s" % [wname, ammo_txt, ("  · " + order) if order != "" else ""]
+				ammo_txt = " (%d)" % c.ammo.get(def["municion"], 0)
+		var arm_red := int(round(world.armor_reduction(c) * 100.0))
+		var arm_txt := " · -%d%%" % arm_red if arm_red > 0 else ""
+		var order: String = {"idle": "", "hold": "guardia", "move": "moviendo", "attack_move": "avanzando", "attack": "atacando", "attack_npc": "combate", "loot": "saqueando", "build": "obra",
+			"upgrade": "mejorando", "repair": "reparando", "operate": "torre", "recruit": "reclutando", "found": "fundando"}.get(c.order["type"], "")
+		var q_txt := " (+%d)" % c.order_queue.size() if not c.order_queue.is_empty() else ""
+		p["name"].text = "F%d %s%s" % [i + 1, c.char_name, " (muerto)" if not c.alive else ""]
+		p["info"].text = "%s%s%s · Def %d%s%s" % [wname, ammo_txt, arm_txt, c.manejo_defensas, (" · " + order) if order != "" else "", q_txt]
 		p["bar"].max_value = c.max_hp
 		p["bar"].value = c.hp
 		var hb: Button = p["heal"]
@@ -566,7 +776,7 @@ func _update_portraits() -> void:
 
 func _add_portrait(i: int) -> void:
 	var box := PanelContainer.new()
-	box.custom_minimum_size = Vector2(240, 0)
+	box.custom_minimum_size = Vector2(246, 0)
 	box.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and world.chars[i].alive:
 			if e.double_click:
@@ -605,7 +815,7 @@ func _add_portrait(i: int) -> void:
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(bar)
 	var info := Label.new()
-	info.add_theme_font_size_override("font_size", 12)
+	info.add_theme_font_size_override("font_size", 11)
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(info)
 	_portraits.add_child(box)
@@ -614,7 +824,7 @@ func _add_portrait(i: int) -> void:
 func _short_piece_name(d: Dictionary) -> String:
 	var n: String = d["nombre"]
 	n = n.replace("Torreta automatica", "Torreta").replace("Torreta pesada", "Torr. pes.").replace("Atalaya de hormigon", "Atalaya").replace("Barricada de ", "Barr. ").replace("Muro de ", "Muro ").replace("Puerta de ", "Puerta ").replace("Pinchos de ", "Pin. ")
-	n = n.replace("hormigon", "horm.").replace("madera", "mad.").replace("Alambre de puas", "Alambre")
+	n = n.replace("hormigon", "horm.").replace("madera", "mad.").replace("Alambre de puas", "Alambre").replace("Banco de municion", "Munición").replace("Foco de luz", "Foco")
 	return n
 
 func _sync_hotbar() -> void:
@@ -626,7 +836,7 @@ func _sync_hotbar() -> void:
 		b.visible = true
 		var pid := view.hotbar[slot]
 		var d: Dictionary = world.grid.defs[pid]
-		b.text = "%d %s\n%d mat · %ds" % [slot + 1, _short_piece_name(d), d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+		b.text = "%d %s\n%d · %ds" % [slot + 1, _short_piece_name(d), d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
 		b.tooltip_text = _piece_tooltip(d)
 	if _build_panel.visible:
 		_refresh_build_catalog()
@@ -663,6 +873,10 @@ func _refresh_build_catalog() -> void:
 			stats += "  ·  Daño %d" % d["danio_por_paso"]
 		if d.has("ralentiza"):
 			stats += " · Ralentiza %d%%" % int(d["ralentiza"] * 100)
+		if d.has("radio_luz"):
+			stats += "  ·  Luz radio %d" % int(d["radio_luz"])
+		if d.get("desbloquea_craft_municion", false):
+			stats += "  ·  Desbloquea fabricación de munición"
 		if d.has("produce"):
 			stats += "  ·  Produce %s" % d["produce"].keys()[0]
 		var info_l := Label.new()
@@ -718,6 +932,8 @@ func _update_info() -> void:
 	for k in c.ammo:
 		loot.append("%d %s" % [c.ammo[k], k])
 	var txt := "%s · Vida %d/%d · Mochila %.1f/%d" % [c.char_name, c.hp, c.max_hp, world.carried_weight(c), world.capacity(c)]
+	if not c.order_queue.is_empty():
+		txt += " · %d en cola" % c.order_queue.size()
 	if sel.size() > 1:
 		txt += "  (+%d seleccionados)" % (sel.size() - 1)
 	if not loot.is_empty():
@@ -734,32 +950,112 @@ func _item_label(id: String) -> String:
 			return "%s (-%d%% daño)" % [id, int(d["reduccion_danio"] * 100)]
 	return "%s (+%d capacidad)" % [id, d["bonus_capacidad"]]
 
+# ------------------------------------------------------------ equipo, inventario y fabricación
+
 func _update_equipment() -> void:
 	if not _equip_panel.visible:
 		return
 	var sel := view.selected_chars()
 	var r := world.reserve
-	var ammo_sig := "%d/%d/%d/%d" % [r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0)]
-	var sig := "%s|%s|%s|%s" % [str(world.inventory), str(view.selected), ammo_sig, str(sel.map(func(c): return [c.weapon, c.armor, c.pack]))]
+	var bench := world.has_ammo_bench()
+	var ammo_sig := "%d/%d/%d/%d/%d/%s" % [r.get("materiales", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0), str(bench)]
+	var sel_inv := str(sel[0].loot) + str(sel[0].ammo) if not sel.is_empty() else ""
+	var sig := "%s|%s|%s|%s|%s" % [str(world.inventory), str(view.selected), ammo_sig, sel_inv, str(world.alive_chars().map(func(c): return [c.weapon, c.armor, c.pack]))]
 	if sig == _equip_sig:
 		return
 	_equip_sig = sig
 	for ch in _equip_box.get_children():
 		ch.queue_free()
+
+	var hdr := HBoxContainer.new()
+	_equip_box.add_child(hdr)
 	var t := Label.new()
-	t.text = "EQUIPO Y MUNICIÓN (E para cerrar)"
-	t.add_theme_font_size_override("font_size", 20)
-	_equip_box.add_child(t)
+	t.text = "EQUIPO, MOCHILA Y MUNICIÓN"
+	t.add_theme_font_size_override("font_size", 18)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(t)
+	var cls := Button.new()
+	cls.text = "Cerrar"
+	cls.pressed.connect(func(): _equip_panel.visible = false)
+	hdr.add_child(cls)
+
 	var al := Label.new()
-	al.text = "Stock en base — Pistola: %d · Escopeta: %d · Rifle: %d · Flechas: %d" % [r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0)]
+	al.text = "Reserva — Mat: %d · Pistola: %d · Escopeta: %d · Rifle: %d · Flechas: %d" % [r.get("materiales", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0)]
 	al.add_theme_font_size_override("font_size", 12)
 	al.add_theme_color_override("font_color", Color(0.85, 0.92, 0.65))
 	_equip_box.add_child(al)
+
 	for c in world.alive_chars():
-		var l := Label.new()
-		l.text = "%s — arma: %s · armadura: %s · mochila: %s\n   domina: %s" % [c.char_name, c.weapon if c.weapon != "" else "ninguna", c.armor if c.armor != "" else "ninguna", c.pack if c.pack != "" else "ninguna", ", ".join(c.dominated)]
-		l.add_theme_font_size_override("font_size", 13)
-		_equip_box.add_child(l)
+		var cbox := VBoxContainer.new()
+		var cl := Label.new()
+		cl.text = "%s (Def %d · domina: %s)" % [c.char_name, c.manejo_defensas, ", ".join(c.dominated)]
+		cl.add_theme_font_size_override("font_size", 13)
+		cl.add_theme_color_override("font_color", WorldView.CHAR_COLORS[c.id % 6])
+		cbox.add_child(cl)
+		var slot_row := HBoxContainer.new()
+		slot_row.add_theme_constant_override("separation", 6)
+		cbox.add_child(slot_row)
+		for spair in [["arma", c.weapon], ["armadura", c.armor], ["mochila", c.pack]]:
+			var sl_k: String = spair[0]
+			var sl_v: String = spair[1]
+			var sl_lbl := Label.new()
+			sl_lbl.text = "%s: %s" % [sl_k, sl_v if sl_v != "" else "—"]
+			sl_lbl.add_theme_font_size_override("font_size", 11)
+			slot_row.add_child(sl_lbl)
+			if sl_v != "":
+				var ub := Button.new()
+				ub.text = "Quitar"
+				ub.add_theme_font_size_override("font_size", 10)
+				ub.pressed.connect(func(): view._report(world.cmd_unequip(c.id, sl_k)))
+				slot_row.add_child(ub)
+		_equip_box.add_child(cbox)
+
+	if not sel.is_empty():
+		var sc: Character = sel[0]
+		if not sc.loot.is_empty() or not sc.ammo.is_empty():
+			var d_hdr := Label.new()
+			d_hdr.text = "Mochila de %s (soltar para hacer espacio):" % sc.char_name
+			d_hdr.add_theme_font_size_override("font_size", 12)
+			d_hdr.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
+			_equip_box.add_child(d_hdr)
+			var drow := HBoxContainer.new()
+			drow.add_theme_constant_override("separation", 6)
+			_equip_box.add_child(drow)
+			for k in sc.loot:
+				var db := Button.new()
+				db.text = "Soltar %d %s" % [sc.loot[k], k]
+				db.add_theme_font_size_override("font_size", 11)
+				db.pressed.connect(func(): world.cmd_drop_loot(sc.id, k, int(sc.loot.get(k, 1))))
+				drow.add_child(db)
+			for k in sc.ammo:
+				var db := Button.new()
+				db.text = "Soltar %d %s" % [sc.ammo[k], k]
+				db.add_theme_font_size_override("font_size", 11)
+				db.pressed.connect(func(): world.cmd_drop_loot(sc.id, k, int(sc.ammo.get(k, 1))))
+				drow.add_child(db)
+
+	var c_hdr := Label.new()
+	c_hdr.text = "\nBanco de munición (%s)" % ("LISTO para fabricar" if bench else "requiere construir 'Banco de munición' en G -> Producción")
+	c_hdr.add_theme_font_size_override("font_size", 13)
+	c_hdr.add_theme_color_override("font_color", Color(0.45, 0.95, 0.55) if bench else Color(0.95, 0.72, 0.35))
+	_equip_box.add_child(c_hdr)
+	for rec in world.data["equipo"].get("recetas_municion", []):
+		var rrow := HBoxContainer.new()
+		rrow.add_theme_constant_override("separation", 8)
+		var rl := Label.new()
+		rl.text = "%s x%d  (%d materiales)" % [rec["nombre"], int(rec["cantidad"]), int(rec["costo"].get("materiales", 0))]
+		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rl.add_theme_font_size_override("font_size", 12)
+		rrow.add_child(rl)
+		var rb := Button.new()
+		rb.text = "Fabricar"
+		rb.custom_minimum_size = Vector2(88, 26)
+		rb.disabled = not bench or not world.can_afford(rec["costo"])
+		var rec_id := str(rec["id"])
+		rb.pressed.connect(func(): view._report(world.cmd_craft_ammo(rec_id)))
+		rrow.add_child(rb)
+		_equip_box.add_child(rrow)
+
 	var h := Label.new()
 	h.text = "\nInventario común (equipar en: %s)" % (sel[0].char_name if not sel.is_empty() else "— seleccioná un personaje —")
 	_equip_box.add_child(h)
@@ -784,7 +1080,174 @@ func _update_equipment() -> void:
 					view.flash("No domina ese tipo de arma" if err == "no_domina" else err))
 		_equip_box.add_child(b)
 
-# ------------------------------------------------------------ minimapa
+# ------------------------------------------------------------ comunidades IA (comercio y diplomacia)
+
+func _open_community(comm_idx: int) -> void:
+	if comm_idx < 0 or comm_idx >= world.communities.size():
+		return
+	_comm_idx = comm_idx
+	_refresh_community()
+	_comm_panel.visible = true
+
+func _comm_in_range(comm: Dictionary) -> bool:
+	var reach := float(world.bal.get("comunidades_ia", {}).get("alcance_interaccion", 6.0)) + float(comm["radio"])
+	for c in world.alive_chars():
+		if c.pos.distance_to(comm["pos"]) <= reach:
+			return true
+	return false
+
+func _format_cost(d: Dictionary) -> String:
+	var parts := []
+	for k in d:
+		parts.append("%d %s" % [int(d[k]), str(k).replace("balas_", "balas ")])
+	return ", ".join(parts)
+
+func _refresh_community() -> void:
+	for ch in _comm_box.get_children():
+		ch.queue_free()
+	if _comm_idx < 0 or _comm_idx >= world.communities.size():
+		return
+	var comm: Dictionary = world.communities[_comm_idx]
+	var hdr := HBoxContainer.new()
+	_comm_box.add_child(hdr)
+	var tl := Label.new()
+	var fac := str(comm["faction"])
+	tl.text = "%s  [%s]" % [comm["nombre"], "DESMANTELADO" if not comm["alive"] else fac.to_upper()]
+	tl.add_theme_font_size_override("font_size", 18)
+	tl.add_theme_color_override("font_color", Art.faction_color(fac) if comm["alive"] else Color(0.6, 0.6, 0.6))
+	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(tl)
+	var cls := Button.new()
+	cls.text = "Cerrar"
+	cls.pressed.connect(func(): _comm_panel.visible = false)
+	hdr.add_child(cls)
+
+	var in_range := _comm_in_range(comm)
+	var info := Label.new()
+	info.text = "Relación: %d/100 · %s" % [int(comm["rel"]), "Personaje en alcance de intercambio" if in_range else "Acercá un personaje al campamento para comerciar o reclutar"]
+	info.add_theme_color_override("font_color", Color(0.5, 0.95, 0.55) if in_range else Color(1.0, 0.8, 0.45))
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_comm_box.add_child(info)
+
+	if not in_range and comm["alive"]:
+		var go_b := Button.new()
+		go_b.text = "Enviar seleccionado al campamento"
+		go_b.disabled = view.selected_chars().is_empty()
+		go_b.pressed.connect(func():
+			var ids := []
+			for c in view.selected_chars():
+				ids.append(c.id)
+			if not ids.is_empty():
+				world.cmd_move(ids, comm["pos"] + Vector2(0.0, float(comm["radio"]) + 2.5))
+				_comm_panel.visible = false
+				view.flash("En camino a " + comm["nombre"]))
+		_comm_box.add_child(go_b)
+
+	if comm["alive"] and fac != "hostil":
+		var oh := Label.new()
+		oh.text = "Ofertas de trueque (suben +5 relación):"
+		oh.add_theme_font_size_override("font_size", 13)
+		_comm_box.add_child(oh)
+		var offers: Array = comm.get("ofertas", [])
+		for oi in offers.size():
+			var of: Dictionary = offers[oi]
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			var ol := Label.new()
+			ol.text = "Entregar: %s   ->   Recibir: %s" % [_format_cost(of["dar"]), _format_cost(of["recibir"])]
+			ol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ol.add_theme_font_size_override("font_size", 12)
+			row.add_child(ol)
+			var ob := Button.new()
+			ob.text = "Intercambiar"
+			ob.disabled = not in_range or not world.can_afford(of["dar"])
+			var offer_i := oi
+			ob.pressed.connect(func():
+				var err := world.cmd_trade(_comm_idx, offer_i)
+				if err != "":
+					view._report(err)
+				_refresh_community())
+			row.add_child(ob)
+			_comm_box.add_child(row)
+
+		var act_row := HBoxContainer.new()
+		act_row.add_theme_constant_override("separation", 8)
+		_comm_box.add_child(act_row)
+		var gift_b := Button.new()
+		gift_b.text = "Regalar 15 materiales (+25 relación)"
+		gift_b.disabled = not in_range or not world.can_afford({"materiales": 15})
+		gift_b.pressed.connect(func():
+			var err := world.cmd_gift_community(_comm_idx)
+			if err != "":
+				view._report(err)
+			_refresh_community())
+		act_row.add_child(gift_b)
+
+		if fac == "aliada" and not bool(comm.get("recruited", false)):
+			var rec_cost: Dictionary = world.bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"materiales": 20, "comida": 6})
+			var rec_b := Button.new()
+			rec_b.text = "Reclutar aliado (%s)" % _format_cost(rec_cost)
+			rec_b.disabled = not in_range or not world.can_afford(rec_cost)
+			rec_b.pressed.connect(func():
+				var err := world.cmd_recruit_community(_comm_idx)
+				if err != "":
+					view._report(err)
+				_refresh_community())
+			act_row.add_child(rec_b)
+
+# ------------------------------------------------------------ slots guardar/cargar
+
+func _open_slots_panel() -> void:
+	_refresh_slots_panel()
+	_slots_panel.visible = true
+
+func _refresh_slots_panel() -> void:
+	for ch in _slots_box.get_children():
+		ch.queue_free()
+	var hdr := HBoxContainer.new()
+	_slots_box.add_child(hdr)
+	var t := Label.new()
+	t.text = "RANURAS DE GUARDADO"
+	t.add_theme_font_size_override("font_size", 18)
+	t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(t)
+	var cb := Button.new()
+	cb.text = "Cerrar"
+	cb.pressed.connect(func(): _slots_panel.visible = false)
+	hdr.add_child(cb)
+
+	var slots: Array[int] = [-1, 0, 1, 2]
+	for s in slots:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var sum := SaveGame.slot_summary(s)
+		var sname := "Guardado rápido / Auto" if s < 0 else "Ranura %d" % (s + 1)
+		var desc := "Vacía"
+		if not sum.is_empty():
+			var secs := int(sum["time"])
+			desc = "%02d:%02d · Oleada %d · %d bajas (%s)" % [secs / 60, secs % 60, int(sum["wave_n"]), int(sum["kills"]), str(sum["saved_at"])]
+		var lbl := Label.new()
+		lbl.text = "%s\n%s" % [sname, desc]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.add_theme_font_size_override("font_size", 12)
+		row.add_child(lbl)
+		var sb := Button.new()
+		sb.text = "Guardar"
+		sb.custom_minimum_size = Vector2(82, 34)
+		var sl := s
+		sb.pressed.connect(func():
+			save_slot_requested.emit(sl)
+			call_deferred("_refresh_slots_panel"))
+		row.add_child(sb)
+		var lb := Button.new()
+		lb.text = "Cargar"
+		lb.custom_minimum_size = Vector2(82, 34)
+		lb.disabled = sum.is_empty()
+		lb.pressed.connect(func(): load_slot_requested.emit(sl))
+		row.add_child(lb)
+		_slots_box.add_child(row)
+
+# ------------------------------------------------------------ minimapa y mapa táctico
 
 func _update_mini_texture() -> void:
 	_mini_version = world.fog_version
@@ -804,9 +1267,9 @@ func _update_mini_texture() -> void:
 	_mini_img.set_data(world.grid.width, world.grid.height, false, Image.FORMAT_RGBA8, data)
 	_mini_tex.update(_mini_img)
 
-func _draw_minimap() -> void:
-	var s := MINI / float(world.grid.width)
-	_mini.draw_texture_rect(_mini_tex, Rect2(Vector2.ZERO, Vector2(MINI, MINI)), false)
+func _draw_map_layers(ctrl: Control, px_size: float, detailed: bool) -> void:
+	var s := px_size / float(world.grid.width)
+	ctrl.draw_texture_rect(_mini_tex, Rect2(Vector2.ZERO, Vector2(px_size, px_size)), false)
 	var mapa: Dictionary = world.data["mapa"]
 	for rv in mapa.get("rios", []):
 		var rpts: Array = rv["puntos"]
@@ -814,7 +1277,11 @@ func _draw_minimap() -> void:
 			var a := Vector2(rpts[k][0], rpts[k][1])
 			var b := Vector2(rpts[k + 1][0], rpts[k + 1][1])
 			if world.cell_explored(world.cell_of(a)) or world.cell_explored(world.cell_of(b)) or world.cell_explored(world.cell_of((a + b) * 0.5)):
-				_mini.draw_line(a * s, b * s, Color(0.18, 0.42, 0.62, 0.85), maxf(2.0, float(rv.get("ancho", 4.0)) * s))
+				ctrl.draw_line(a * s, b * s, Color(0.18, 0.44, 0.68, 0.9), maxf(2.0, float(rv.get("ancho", 4.0)) * s))
+	for br in mapa.get("puentes", []):
+		var bp := Vector2(br["pos"][0], br["pos"][1])
+		if world.cell_explored(world.cell_of(bp)):
+			ctrl.draw_rect(Rect2(bp * s - Vector2(3.5 * s, 2.0 * s), Vector2(7.0 * s, 4.0 * s)), Color(0.62, 0.55, 0.44))
 	for rd in mapa.get("carreteras", []):
 		var pts: Array = rd["puntos"]
 		var paved := str(rd.get("tipo", "tierra")) == "asfalto"
@@ -823,40 +1290,95 @@ func _draw_minimap() -> void:
 			var a := Vector2(pts[k][0], pts[k][1])
 			var b := Vector2(pts[k + 1][0], pts[k + 1][1])
 			if world.cell_explored(world.cell_of(a)) or world.cell_explored(world.cell_of(b)) or world.cell_explored(world.cell_of((a + b) * 0.5)):
-				_mini.draw_line(a * s, b * s, rcol, 1.5 if paved else 1.0)
-	for b in world.buildings:
+				ctrl.draw_line(a * s, b * s, rcol, (2.2 if paved else 1.4) if detailed else (1.5 if paved else 1.0))
+
+	var b_full := {}
+	if detailed:
+		for cid in world.containers:
+			var cont: LootContainer = world.containers[cid]
+			if not cont.is_body and not cont.is_empty():
+				for bi in world.buildings.size():
+					if (world.buildings[bi]["rect"] as Rect2i).has_point(world.cell_of(cont.pos)):
+						b_full[bi] = true
+						break
+	for bi in world.buildings.size():
+		var b: Dictionary = world.buildings[bi]
 		var r: Rect2i = b["rect"]
 		if world.cell_explored(Vector2i(r.get_center())):
-			_mini.draw_rect(Rect2(Vector2(r.position) * s, Vector2(r.size) * s), Color(0.55, 0.48, 0.36))
+			var bcol := Color(0.55, 0.48, 0.36)
+			if detailed:
+				bcol = Color(0.84, 0.7, 0.26) if b_full.has(bi) else Color(0.42, 0.43, 0.46)
+			ctrl.draw_rect(Rect2(Vector2(r.position) * s, Vector2(r.size) * s), bcol)
+
+	if detailed:
+		var font := ThemeDB.fallback_font
+		for pt in mapa.get("puntos", []):
+			if pt.has("nombre"):
+				var p2 := Vector2(pt["pos"][0], pt["pos"][1])
+				if world.cell_explored(world.cell_of(p2)):
+					ctrl.draw_string(font, p2 * s + Vector2(-36, -8), str(pt["nombre"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.95, 0.9, 0.7))
+
 	for st in world.sites:
 		if world.cell_explored(world.world_cell(st["pos"])):
 			var sp: Vector2 = st["pos"] * s
 			if st["founded"]:
-				_mini.draw_rect(Rect2(sp - Vector2(2.5, 2.5), Vector2(5, 5)), Color(0.3, 0.7, 1.0))
+				var sz := 8.0 if detailed else 5.0
+				ctrl.draw_rect(Rect2(sp - Vector2(sz * 0.5, sz * 0.5), Vector2(sz, sz)), Color(0.3, 0.7, 1.0))
 			else:
-				_mini.draw_circle(sp, 2.2, Color(0.45, 0.85, 1.0))
+				ctrl.draw_circle(sp, 4.0 if detailed else 2.2, Color(0.45, 0.85, 1.0))
+
+	for comm in world.communities:
+		if world.cell_explored(world.cell_of(comm["pos"])):
+			var cp: Vector2 = comm["pos"] * s
+			var fcol := Art.faction_color(comm["faction"]) if comm["alive"] else Color(0.5, 0.5, 0.5)
+			var csz := 9.0 if detailed else 4.8
+			ctrl.draw_rect(Rect2(cp - Vector2(csz * 0.5, csz * 0.5), Vector2(csz, csz)), fcol)
+			if detailed:
+				ctrl.draw_string(ThemeDB.fallback_font, cp + Vector2(-42, -9), comm["nombre"], HORIZONTAL_ALIGNMENT_LEFT, -1, 11, fcol)
+
 	for rc in world.recruits:
 		if not rc["taken"] and world.cell_visible(world.cell_of(rc["pos"])):
-			_mini.draw_circle(rc["pos"] * s, 2.2, Color(0.45, 1.0, 0.55))
+			ctrl.draw_circle(rc["pos"] * s, 4.0 if detailed else 2.2, Color(0.45, 1.0, 0.55))
+
 	var sw := world.swarm
 	for i in sw.count:
 		if world.cell_visible(world.cell_of(sw.pos[i])):
-			_mini.draw_rect(Rect2(sw.pos[i] * s - Vector2(1, 1), Vector2(2, 2)), Color(1, 0.3, 0.3))
-	_mini.draw_rect(Rect2(world.central_pos() * s - Vector2(3, 3), Vector2(6, 6)), Color(1, 0.85, 0.2))
-	if world.wave_countdown() <= world.warning_time():
+			var boss := sw.is_boss(i)
+			var zsz := (6.0 if boss else 3.0) if detailed else (3.5 if boss else 2.0)
+			var zcol := Color(1.0, 0.75, 0.15) if boss else Color(1, 0.3, 0.3)
+			ctrl.draw_rect(Rect2(sw.pos[i] * s - Vector2(zsz * 0.5, zsz * 0.5), Vector2(zsz, zsz)), zcol)
+
+	var bsz := 10.0 if detailed else 6.0
+	ctrl.draw_rect(Rect2(world.central_pos() * s - Vector2(bsz * 0.5, bsz * 0.5), Vector2(bsz, bsz)), Color(1, 0.85, 0.2))
+	var hide_dir := bool(world.bal["oleadas"].get("ocultar_direccion", false))
+	if not hide_dir and world.wave_countdown() <= world.warning_time():
 		var wp: Vector2 = world.wave_origin_pos() * s
 		var cp: Vector2 = world.central_pos() * s
-		_mini.draw_line(wp, wp.lerp(cp, 0.35), Color(1.0, 0.25, 0.2, 0.9), 2.0)
-		_mini.draw_circle(wp, 3.2, Color(1.0, 0.22, 0.2))
+		ctrl.draw_line(wp, wp.lerp(cp, 0.35), Color(1.0, 0.25, 0.2, 0.9), 3.0 if detailed else 2.0)
+		ctrl.draw_circle(wp, 5.5 if detailed else 3.2, Color(1.0, 0.22, 0.2))
+
 	for c in world.alive_chars():
-		_mini.draw_circle(c.pos * s, 2.5, WorldView.CHAR_COLORS[c.id % 6])
+		var col := WorldView.CHAR_COLORS[c.id % 6]
+		ctrl.draw_circle(c.pos * s, 4.5 if detailed else 2.5, col)
+		if detailed:
+			ctrl.draw_string(ThemeDB.fallback_font, c.pos * s + Vector2(6, 4), "F%d" % (c.id + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, col)
+
 	var vr := view.camera_view_rect()
-	_mini.draw_rect(Rect2(vr.position * s, vr.size * s), Color(1, 1, 1, 0.8), false, 1.0)
-	_mini.draw_rect(Rect2(Vector2.ZERO, Vector2(MINI, MINI)), Color(1, 1, 1, 0.5), false, 1.0)
+	ctrl.draw_rect(Rect2(vr.position * s, vr.size * s), Color(1, 1, 1, 0.85), false, 1.5 if detailed else 1.0)
+	ctrl.draw_rect(Rect2(Vector2.ZERO, Vector2(px_size, px_size)), Color(1, 1, 1, 0.5), false, 1.0)
+
+func _draw_minimap() -> void:
+	_draw_map_layers(_mini, MINI, false)
+
+func _draw_tactical_map() -> void:
+	_draw_map_layers(_tact_canvas, TACT_SIZE, true)
 
 func _mini_hover_label(tile_p: Vector2) -> String:
 	if tile_p.distance_to(world.central_pos()) < 10.0:
 		return "Base Central"
+	for comm in world.communities:
+		if world.cell_explored(world.cell_of(comm["pos"])) and tile_p.distance_to(comm["pos"]) < 10.0:
+			return "%s (%s)" % [comm["nombre"], comm["faction"] if comm["alive"] else "desmantelado"]
 	for st in world.sites:
 		if world.cell_explored(world.world_cell(st["pos"])) and tile_p.distance_to(st["pos"]) < 8.0:
 			return ("Puesto: " if st["founded"] else "Sitio: ") + st["nombre"]
@@ -874,3 +1396,11 @@ func _on_mini_input(e: InputEvent) -> void:
 		or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
 	if down:
 		view.center_on(e.position / MINI * world.grid.width)
+
+func _on_tactical_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		_tact_tip.text = _mini_hover_label(e.position / TACT_SIZE * world.grid.width)
+	var down: bool = (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) \
+		or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
+	if down:
+		view.center_on(e.position / TACT_SIZE * world.grid.width)

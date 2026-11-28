@@ -1,5 +1,5 @@
 extends Node
-## Partida: crea o carga el mundo, avanza los ticks, pausa activa, menú de pausa y guardado.
+## Partida: crea o carga el mundo, aplica opciones, avanza los ticks, pausa activa, menú de pausa, slots y récords.
 
 const AUTOSAVE_EVERY := 60.0
 
@@ -15,34 +15,63 @@ var _accum := 0.0
 var _autosave_t := AUTOSAVE_EVERY
 
 func _ready() -> void:
+	GameSettings.ensure_loaded()
+	GameSettings.apply_display()
 	data = DataLoader.load_all()
+	var saved_raw: Dictionary = {}
 	if SaveGame.load_requested:
 		SaveGame.load_requested = false
-		world = SaveGame.load_world(data)
+		saved_raw = SaveGame.read_raw(SaveGame.requested_slot)
+		if not saved_raw.is_empty():
+			world = WorldSave.from_dict(data, saved_raw)
 	if world == null:
 		world = World.new(data, randi())
+	GameSettings.apply_to_world(world)
+
 	view = WorldView.new()
 	add_child(view)
 	view.setup(world)
+	if not saved_raw.is_empty() and saved_raw.has("ui") and saved_raw["ui"] is Dictionary:
+		view.apply_ui_state(saved_raw["ui"])
+
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(world, view)
+
 	sfx = Sfx.new()
 	add_child(sfx)
 	sfx.setup(world, view)
+
 	hud.resume_requested.connect(func(): _set_menu(false))
 	hud.menu_requested.connect(_to_menu)
 	hud.restart_requested.connect(func():
-		SaveGame.delete()
+		SaveGame.delete(-1)
+		SaveGame.load_requested = false
+		SaveGame.requested_slot = -1
 		get_tree().reload_current_scene())
 	hud.save_requested.connect(func(): _save("Partida guardada"))
-	paused = data["balance"]["jugador"]["inicio_pausado"]
-	world.defeated.connect(func(_r): SaveGame.delete())
+	hud.save_slot_requested.connect(func(slot: int):
+		var lbl := "guardado rápido" if slot < 0 else "Ranura %d" % (slot + 1)
+		_save("Guardado en " + lbl, slot))
+	hud.load_slot_requested.connect(func(slot: int):
+		SaveGame.requested_slot = slot
+		SaveGame.load_requested = true
+		get_tree().reload_current_scene())
+	hud.options_changed.connect(func():
+		GameSettings.apply_to_world(world)
+		view.apply_settings()
+		sfx.apply_settings())
 
-func _save(msg: String) -> void:
-	if world.is_over:
+	paused = bool(data["balance"]["jugador"]["inicio_pausado"]) and world.active_pause_allowed()
+	world.defeated.connect(func(reason: String):
+		SaveGame.record_run(world, reason)
+		SaveGame.delete(-1))
+
+func _save(msg: String, slot: int = -1) -> void:
+	if world == null or world.is_over:
 		return
-	if SaveGame.save(world):
+	var ui_st := view.get_ui_state() if view != null else {}
+	if SaveGame.save(world, ui_st, slot) and msg != "":
 		view.flash(msg)
 
 func _to_menu() -> void:
@@ -55,14 +84,23 @@ func _set_menu(open: bool) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
-		if e.keycode == KEY_SPACE and not menu_open:
-			paused = not paused
+		if e.keycode == GameSettings.key_of("pause") and not menu_open:
+			if world.active_pause_allowed():
+				paused = not paused
+			else:
+				view.flash("La pausa activa está desactivada en Opciones")
 		elif e.keycode == KEY_ESCAPE:
-			_set_menu(not menu_open)
+			if hud != null and hud.close_top_modal():
+				get_viewport().set_input_as_handled()
+			else:
+				_set_menu(not menu_open)
 		elif e.keycode == KEY_S and e.ctrl_pressed:
 			_save("Partida guardada")
-		elif e.keycode == KEY_M:
+		elif e.keycode == GameSettings.key_of("mute"):
 			sfx.muted = not sfx.muted
+			GameSettings.muted = sfx.muted
+			GameSettings.save_cfg()
+			sfx.apply_settings()
 			view.flash("Sonido " + ("apagado" if sfx.muted else "encendido"))
 		elif e.keycode == KEY_EQUAL or e.keycode == KEY_KP_ADD:
 			speed = minf(speed * 2.0, 4.0)
@@ -72,6 +110,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			view.flash("Velocidad x%s" % str(speed))
 
 func _process(delta: float) -> void:
+	if not world.active_pause_allowed():
+		paused = false
 	hud.active_pause = paused
 	if paused or menu_open or world.is_over:
 		return

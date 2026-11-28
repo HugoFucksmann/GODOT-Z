@@ -44,13 +44,12 @@ No hay condición de victoria: se trata de sobrevivir lo más posible. La dificu
 - Modo furia: con el tiempo de juego, los zombies se vuelven más rápidos y fuertes.
 - Zombies: presentes en todo el mapa + oleadas periódicas hacia la base central, anunciadas con tiempo.
 - Hambre y sed simples: si la reserva común de comida o agua baja de un umbral, los personajes pierden vida.
-
-## Futuro (post-MVP)
-- Otras comunidades controladas 100% por la máquina, con su propia base. Algunas comercian con vos, otras te atacan y otras son agresivas solo si te acercás. Dan más dinámica al juego; se hacen según complejidad.
+- Ciclo día/noche: menor visibilidad durante la noche (mitigable con focos) y zombies nocturnos más rápidos y peligrosos.
+- Otras comunidades controladas por la máquina, con su propia base y guardias: facciones aliadas, neutrales y hostiles para comerciar, mejorar relación, reclutar o defenderse de incursiones.
 
 ## Referencias
 - 7 Days to Die: construcción defensiva y presión de oleadas.
 - Baldur's Gate: control RTS con pausa activa y grupo de personajes.
 
-## Por definir
-Ver la lista maestra en `DECISIONES.md`.
+## Extensiones a futuro
+Ver `10_ROADMAP.md` y `DECISIONES.md`.

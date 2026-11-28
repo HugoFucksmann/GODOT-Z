@@ -1,15 +1,14 @@
 class_name WorldSave
 extends RefCounted
-## Serializa el estado del core a un Dictionary compatible con JSON y lo restaura.
-## Las órdenes en curso se descartan al cargar (los personajes quedan quietos), salvo ocupar un puesto.
+## Serializa el estado del core (y opcionalmente estado UI) a un Dictionary compatible con JSON y lo restaura.
 
-const VERSION := 1
+const VERSION := 2
 
 static func _v2(v: Vector2) -> Array:
 	return [v.x, v.y]
 
 static func _fv(a: Array) -> Vector2:
-	return Vector2(a[0], a[1])
+	return Vector2(float(a[0]), float(a[1]))
 
 static func _ints(d: Dictionary) -> Dictionary:
 	var out := {}
@@ -17,7 +16,19 @@ static func _ints(d: Dictionary) -> Dictionary:
 		out[k] = int(d[k])
 	return out
 
-static func to_dict(w: World) -> Dictionary:
+static func _serialize_order(o: Dictionary) -> Dictionary:
+	var out := o.duplicate()
+	if out.has("dest") and out["dest"] is Vector2:
+		out["dest"] = _v2(out["dest"])
+	return out
+
+static func _deserialize_order(o: Dictionary) -> Dictionary:
+	var out := o.duplicate()
+	if out.has("dest") and out["dest"] is Array:
+		out["dest"] = _fv(out["dest"])
+	return out
+
+static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 	var g := w.grid
 	var pieces := []
 	for i in g.piece.size():
@@ -34,17 +45,26 @@ static func to_dict(w: World) -> Dictionary:
 		ops.append([i, g.operators[i]])
 	var chars := []
 	for c in w.chars:
-		var order := {"type": "idle"}
-		if c.order["type"] == "operate":
-			order = {"type": "operate", "i": c.order["i"]}
-		chars.append({"id": c.id, "name": c.char_name, "pos": _v2(c.pos), "max_hp": c.max_hp, "hp": c.hp, "alive": c.alive,
-			"dom": c.dominated, "manejo": c.manejo_defensas, "weapon": c.weapon, "armor": c.armor, "pack": c.pack,
-			"ammo": c.ammo, "loot": c.loot, "order": order})
+		var q := []
+		for qo in c.order_queue:
+			q.append(_serialize_order(qo))
+		chars.append({
+			"id": c.id, "name": c.char_name, "pos": _v2(c.pos),
+			"max_hp": c.max_hp, "hp": c.hp, "alive": c.alive,
+			"dom": c.dominated, "manejo": c.manejo_defensas,
+			"weapon": c.weapon, "armor": c.armor, "pack": c.pack,
+			"ammo": c.ammo, "loot": c.loot,
+			"order": _serialize_order(c.order), "queue": q,
+		})
 	var conts := []
 	for id in w.containers:
 		var c: LootContainer = w.containers[id]
-		conts.append({"id": c.id, "pos": _v2(c.pos), "lugar": c.lugar, "res": c.resources, "ammo": c.ammo, "items": c.items,
-			"restock": c.restock_in, "body": c.is_body, "bname": c.body_name})
+		conts.append({
+			"id": c.id, "pos": _v2(c.pos), "lugar": c.lugar,
+			"res": c.resources, "ammo": c.ammo, "items": c.items,
+			"restock": c.restock_in, "reanim": c.reanimate_in,
+			"body": c.is_body, "bname": c.body_name,
+		})
 	var rec := []
 	for r in w.recruits:
 		rec.append({"id": r["id"], "pos": _v2(r["pos"]), "taken": r["taken"], "stats": r["stats"]})
@@ -59,15 +79,36 @@ static func to_dict(w: World) -> Dictionary:
 	var sites := []
 	for s in w.sites:
 		sites.append(s["founded"])
-	return {
-		"v": VERSION, "seed": w.seed_value, "time": w.game_time, "wave_n": w.wave_n, "next_wave_t": w.next_wave_t,
-		"wave_angle": w.next_wave_angle, "wave_warned": w.wave_warned, "last_wave_size": w.last_wave_size,
+	var comms := []
+	for cm in w.communities:
+		comms.append({
+			"idx": cm["idx"], "id": cm["id"], "nombre": cm["nombre"], "faction": cm["faction"],
+			"pos": _v2(cm["pos"]), "radio": cm["radio"], "hp": cm["hp"], "max_hp": cm["max_hp"],
+			"alive": cm["alive"], "rel": cm["rel"], "ofertas": cm["ofertas"], "botin": cm["botin"],
+			"recruited": cm["recruited"], "raid_t": cm["raid_t"],
+		})
+	var npcs_arr := []
+	for n in w.npcs:
+		npcs_arr.append({
+			"id": n["id"], "cid": n["cid"], "pos": _v2(n["pos"]), "home": _v2(n["home"]),
+			"hp": n["hp"], "max_hp": n["max_hp"], "alive": n["alive"], "faction": n["faction"],
+			"dmg": n["dmg"], "range": n["range"], "cd": n["cd"], "is_raider": n["is_raider"],
+		})
+	var out := {
+		"v": VERSION, "seed": w.seed_value, "time": w.game_time, "day_time": w.day_time, "was_night": w._was_night,
+		"wave_n": w.wave_n, "next_wave_t": w.next_wave_t, "wave_angle": w.next_wave_angle,
+		"wave_warned": w.wave_warned, "last_wave_size": w.last_wave_size,
 		"reserve": w.reserve, "inventory": w.inventory, "explored": Marshalls.raw_to_base64(w.explored),
 		"pieces": pieces, "blueprints": bps, "upgrades": ups, "operators": ops,
-		"chars": chars, "containers": conts, "next_container": w._next_container_id, "recruits": rec, "buildings": blds,
-		"zombies": zs, "next_uid": sw._next_uid, "kills": sw.kills, "trap_kills": sw.trap_kills, "sites": sites,
-		"food_acc": w._food_acc, "water_acc": w._water_acc,
+		"chars": chars, "containers": conts, "next_container": w._next_container_id,
+		"recruits": rec, "buildings": blds,
+		"communities": comms, "npcs": npcs_arr, "next_npc": w._next_npc_id,
+		"zombies": zs, "next_uid": sw._next_uid, "kills": sw.kills, "trap_kills": sw.trap_kills,
+		"sites": sites, "food_acc": w._food_acc, "water_acc": w._water_acc,
 	}
+	if not ui_state.is_empty():
+		out["ui"] = ui_state
+	return out
 
 ## Crea un World a partir de un guardado.
 static func from_dict(data: Dictionary, d: Dictionary) -> World:
@@ -78,10 +119,10 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	for p in d["pieces"]:
 		var i := int(p[0])
 		if i == g.central_idx:
-			g.hp[i] = p[2]
+			g.hp[i] = float(p[2])
 			continue
 		g._put(i, p[1])
-		g.hp[i] = p[2]
+		g.hp[i] = float(p[2])
 	for b in d["blueprints"]:
 		g.blueprints[int(b[0])] = {"id": b[1], "progress": float(b[2])}
 	for u in d.get("upgrades", []):
@@ -90,18 +131,26 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		g.operators[int(o[0])] = int(o[1])
 	g.version += 1
 	g.cell_changed.emit(0)
-	for k in w.sites.size():
-		w.sites[k]["founded"] = bool(d["sites"][k])
+	var saved_sites: Array = d.get("sites", [])
+	for k in mini(w.sites.size(), saved_sites.size()):
+		w.sites[k]["founded"] = bool(saved_sites[k])
 		if w.sites[k]["founded"]:
 			g.add_base(w.world_cell(w.sites[k]["pos"]), w.bal["bases"]["puesto"]["radio_construccion"])
+	w.buildings.clear()
+	w._rasterize_rivers_and_bridges()
+	for b in d.get("buildings", []):
+		var rect := Rect2i(int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+		w.buildings.append({"rect": rect, "lugar": b[4]})
+		w._mark_building_walls(rect)
+	w._sync_nav_terrain()
 	for cd in d["chars"]:
 		var c := Character.new()
 		c.id = int(cd["id"])
 		c.char_name = cd["name"]
 		c.pos = _fv(cd["pos"])
-		c.max_hp = cd["max_hp"]
-		c.hp = cd["hp"]
-		c.alive = cd["alive"]
+		c.max_hp = float(cd["max_hp"])
+		c.hp = float(cd["hp"])
+		c.alive = bool(cd["alive"])
 		c.dominated = cd["dom"]
 		c.manejo_defensas = int(cd["manejo"])
 		c.weapon = cd["weapon"]
@@ -109,8 +158,12 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.pack = cd["pack"]
 		c.ammo = _ints(cd["ammo"])
 		c.loot = _ints(cd["loot"])
-		if cd["order"]["type"] == "operate":
-			c.order = {"type": "operate", "i": int(cd["order"]["i"])}
+		var ord: Dictionary = _deserialize_order(cd.get("order", {"type": "idle"}))
+		c.set_order(ord, true)
+		for qo in cd.get("queue", []):
+			c.order_queue.append(_deserialize_order(qo))
+		if c.alive and ord.get("type", "") in ["move", "attack_move"] and ord.has("dest"):
+			w._plan(c, ord["dest"])
 		w.chars.append(c)
 		w._deposit_t[c.id] = World.DEPOSIT_EVERY
 	w.containers.clear()
@@ -122,40 +175,60 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.resources = _ints(cd["res"])
 		c.ammo = _ints(cd["ammo"])
 		c.items = cd["items"]
-		c.restock_in = cd["restock"]
-		c.is_body = cd["body"]
+		c.restock_in = float(cd["restock"])
+		c.reanimate_in = float(cd.get("reanim", -1.0))
+		c.is_body = bool(cd["body"])
 		c.body_name = cd["bname"]
 		w.containers[c.id] = c
 	w._next_container_id = int(d["next_container"])
 	w.recruits.clear()
 	for r in d["recruits"]:
 		var st: Dictionary = r["stats"]
-		w.recruits.append({"id": int(r["id"]), "pos": _fv(r["pos"]), "taken": r["taken"],
+		w.recruits.append({"id": int(r["id"]), "pos": _fv(r["pos"]), "taken": bool(r["taken"]),
 			"stats": {"vida": int(st["vida"]), "armas": st["armas"], "manejo": int(st["manejo"])}})
-	w.buildings.clear()
-	for b in d["buildings"]:
-		w.buildings.append({"rect": Rect2i(int(b[0]), int(b[1]), int(b[2]), int(b[3])), "lugar": b[4]})
+	w.communities.clear()
+	if d.has("communities"):
+		for cm in d["communities"]:
+			w.communities.append({
+				"idx": int(cm["idx"]), "id": str(cm["id"]), "nombre": str(cm["nombre"]), "faction": str(cm["faction"]),
+				"pos": _fv(cm["pos"]), "radio": float(cm["radio"]), "hp": float(cm["hp"]), "max_hp": float(cm["max_hp"]),
+				"alive": bool(cm["alive"]), "rel": int(cm["rel"]), "ofertas": cm.get("ofertas", []),
+				"botin": _ints(cm.get("botin", {})), "recruited": bool(cm.get("recruited", false)),
+				"raid_t": float(cm.get("raid_t", 200.0)),
+			})
+		w.npcs.clear()
+		for n in d.get("npcs", []):
+			w.npcs.append({
+				"id": int(n["id"]), "cid": int(n["cid"]), "pos": _fv(n["pos"]), "home": _fv(n["home"]),
+				"hp": float(n["hp"]), "max_hp": float(n["max_hp"]), "alive": bool(n["alive"]), "faction": str(n["faction"]),
+				"dmg": float(n["dmg"]), "range": float(n["range"]), "cd": float(n["cd"]), "is_raider": bool(n.get("is_raider", false)),
+			})
+		w._next_npc_id = int(d.get("next_npc", 1))
+	else:
+		w._build_communities()
 	w.swarm.clear()
 	for z in d["zombies"]:
-		var u := w.swarm.add(z[1], Vector2(z[4], z[5]), int(z[2]), Vector2(z[7], z[8]), float(z[9]))
+		var u := w.swarm.add(z[1], Vector2(float(z[4]), float(z[5])), int(z[2]), Vector2(float(z[7]), float(z[8])), float(z[9]))
 		var i := w.swarm.index_of(u)
 		w.swarm.uid[i] = int(z[0])
 		w.swarm.state[i] = int(z[3])
-		w.swarm.hp[i] = z[6]
+		w.swarm.hp[i] = float(z[6])
 	w.swarm._next_uid = int(d["next_uid"])
 	w.swarm.kills = int(d["kills"])
 	w.swarm.trap_kills = int(d.get("trap_kills", 0))
 	w.reserve = _ints(d["reserve"])
 	w.inventory = d["inventory"]
 	w.explored = Marshalls.base64_to_raw(d["explored"])
-	w.game_time = d["time"]
+	w.game_time = float(d["time"])
+	w.day_time = float(d.get("day_time", w.day_time))
+	w._was_night = bool(d.get("was_night", w.is_night()))
 	w.wave_n = int(d["wave_n"])
-	w.next_wave_t = d["next_wave_t"]
+	w.next_wave_t = float(d["next_wave_t"])
 	w.next_wave_angle = float(d.get("wave_angle", w.next_wave_angle))
-	w.wave_warned = d["wave_warned"]
+	w.wave_warned = bool(d["wave_warned"])
 	w.last_wave_size = int(d["last_wave_size"])
-	w._food_acc = d["food_acc"]
-	w._water_acc = d["water_acc"]
+	w._food_acc = float(d["food_acc"])
+	w._water_acc = float(d["water_acc"])
 	w._recompute_field()
 	w._update_fog()
 	return w

@@ -6,12 +6,13 @@ extends Node3D
 signal equipment_toggled
 signal help_toggled
 signal build_menu_toggled
+signal tactical_map_toggled
+signal community_clicked(comm_idx: int)
 signal hotbar_changed
 signal order_failed(text: String)
 
 const TILE := 2.0
 const CHAR_SCALE := 1.0
-const KIND_SCALE := [1.0, 0.92, 1.38]
 const CHAR_COLORS := [Color(0.25, 0.55, 0.9), Color(0.9, 0.55, 0.15), Color(0.65, 0.4, 0.85), Color(0.3, 0.75, 0.5), Color(0.9, 0.35, 0.45), Color(0.85, 0.8, 0.3)]
 const HAIR_COLORS := [Color(0.2, 0.12, 0.07), Color(0.55, 0.35, 0.12), Color(0.1, 0.1, 0.12), Color(0.7, 0.6, 0.3), Color(0.35, 0.15, 0.1), Color(0.5, 0.5, 0.5)]
 const BUILD_ORDER := ["barricada", "muro_madera", "muro_piedra", "muro_metal", "puerta_madera", "trampa_pinchos", "alambre_puas", "torre_vigia", "torreta"]
@@ -107,7 +108,10 @@ var _blueprint_nodes: Dictionary = {}
 var _container_nodes: Dictionary = {}
 var _site_nodes: Dictionary = {}
 var _recruit_nodes: Dictionary = {}
+var _community_nodes: Array = []
+var _npc_nodes: Dictionary = {}
 var _char_nodes: Array = []
+var _drag_building := false
 
 var _radius_root: Node3D
 var _radius_version := -1
@@ -164,6 +168,7 @@ func setup(w: World) -> void:
 	_make_zombies_mm()
 	_make_decals_mm()
 	_make_sites_and_recruits()
+	_make_communities()
 	_make_overlays()
 	_make_selection_overlay()
 	world.shot_kind.connect(_on_shot_kind)
@@ -172,9 +177,56 @@ func setup(w: World) -> void:
 	world.piece_built.connect(_on_piece_fx.bind(true))
 	world.piece_broken.connect(_on_piece_fx.bind(false))
 	selected = [0]
+	apply_settings()
 	_update_fog_texture()
 	_sync_pieces()
 	_sync_chars()
+
+func apply_settings() -> void:
+	GameSettings.ensure_loaded()
+	if _sun != null:
+		_sun.shadow_enabled = GameSettings.shadows
+
+func get_ui_state() -> Dictionary:
+	var gr := {}
+	for k in _groups:
+		gr[str(k)] = _groups[k]
+	return {
+		"hotbar": hotbar.duplicate(),
+		"groups": gr,
+		"cam_pos": [_cam_pivot.position.x / TILE, _cam_pivot.position.z / TILE] if _cam_pivot != null else [128.0, 128.0],
+		"cam_yaw": _cam_yaw,
+		"cam_dist": _cam_dist,
+	}
+
+func apply_ui_state(st: Dictionary) -> void:
+	if st.is_empty():
+		return
+	var hb: Array = st.get("hotbar", [])
+	if not hb.is_empty():
+		var valid: Array[String] = []
+		for pid in hb:
+			if world.grid.defs.has(str(pid)):
+				valid.append(str(pid))
+		if not valid.is_empty():
+			hotbar = valid
+			hotbar_changed.emit()
+	var gr: Variant = st.get("groups", {})
+	if gr is Dictionary:
+		_groups.clear()
+		for k in gr:
+			_groups[int(k)] = gr[k]
+	var cp: Variant = st.get("cam_pos", [])
+	if cp is Array and cp.size() >= 2:
+		center_on(Vector2(float(cp[0]), float(cp[1])))
+	if st.has("cam_yaw"):
+		_cam_yaw = float(st["cam_yaw"])
+		if _cam_pivot != null:
+			_cam_pivot.rotation.y = _cam_yaw
+	if st.has("cam_dist"):
+		_cam_dist = clampf(float(st["cam_dist"]), 10.0, 96.0)
+		if _cam != null:
+			_cam.position.z = _cam_dist
 
 func _init_shared_mats() -> void:
 	_ring_sel_mat = Art.mat(Color(0.35, 1.0, 0.5, 0.88), 1.0, 0.0, true)
@@ -412,11 +464,13 @@ func _make_decor() -> void:
 		_decor_mm[kind] = mmi
 
 func _make_zombies_mm() -> void:
-	for k in 3:
+	_zombie_mm.clear()
+	var sw := world.swarm
+	for k in sw.type_ids.size():
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = Art.zombie_mesh(k)
+		mm.mesh = Art.zombie_mesh(k, sw.type_ids[k])
 		mm.instance_count = MAX_ZOMBIES_PER_KIND
 		mm.visible_instance_count = 0
 		var mmi := MultiMeshInstance3D.new()
@@ -454,6 +508,14 @@ func _make_sites_and_recruits() -> void:
 		rn["root"].position = Vector3(r["pos"].x * TILE, 0.0, r["pos"].y * TILE)
 		add_child(rn["root"])
 		_recruit_nodes[r["id"]] = rn
+
+func _make_communities() -> void:
+	_community_nodes.clear()
+	for comm in world.communities:
+		var cn := Art.create_community_camp(comm, TILE)
+		cn["root"].position = Vector3(comm["pos"].x * TILE, 0.0, comm["pos"].y * TILE)
+		add_child(cn["root"])
+		_community_nodes.append(cn)
 
 func _make_overlays() -> void:
 	_radius_root = Node3D.new()
@@ -708,8 +770,8 @@ func _on_key(e: InputEventKey) -> void:
 			if _groups.has(i):
 				selected.clear()
 				for id in _groups[i]:
-					if world.chars[id].alive:
-						selected.append(id)
+					if int(id) < world.chars.size() and world.chars[int(id)].alive:
+						selected.append(int(id))
 		elif i < hotbar.size():
 			set_build_piece(hotbar[i])
 	elif k >= KEY_F1 and k <= KEY_F6:
@@ -719,34 +781,37 @@ func _on_key(e: InputEventKey) -> void:
 				toggle_select(i)
 			else:
 				select_only(i)
-	elif k == KEY_X:
+	elif k == GameSettings.key_of("demolish"):
 		set_demolish(not demolish)
-	elif k == KEY_U:
+	elif k == GameSettings.key_of("upgrade"):
 		set_upgrade_mode(not upgrade_mode)
-	elif k == KEY_G or k == KEY_TAB:
+	elif k == GameSettings.key_of("build_menu") or k == KEY_TAB:
 		build_menu_toggled.emit()
 	elif k == KEY_ESCAPE:
 		if build_piece != "" or demolish or upgrade_mode:
 			build_piece = ""
 			demolish = false
 			upgrade_mode = false
+			_drag_building = false
 			get_viewport().set_input_as_handled()
-	elif k == KEY_C:
+	elif k == GameSettings.key_of("heal"):
 		for c in selected_chars():
 			_report(world.cmd_heal(c.id))
 			break
-	elif k == KEY_V:
+	elif k == GameSettings.key_of("repair"):
 		repair_damaged_selected()
-	elif k == KEY_K:
+	elif k == GameSettings.key_of("hold"):
 		hold_selected()
 	elif k == KEY_0:
 		_cam_yaw = 0.0
 		_cam_pitch = -54.0
 		_cam_pivot.rotation.y = _cam_yaw
 		_cam_arm.rotation_degrees.x = _cam_pitch
-	elif k == KEY_E:
+	elif k == GameSettings.key_of("equip"):
 		equipment_toggled.emit()
-	elif k == KEY_H:
+	elif k == GameSettings.key_of("tactical_map"):
+		tactical_map_toggled.emit()
+	elif k == GameSettings.key_of("help"):
 		help_toggled.emit()
 	elif k == KEY_A and e.ctrl_pressed:
 		selected.clear()
@@ -755,7 +820,7 @@ func _on_key(e: InputEventKey) -> void:
 	elif k == KEY_HOME:
 		_base_focus_idx = 0
 		center_on(world.central_pos())
-	elif k == KEY_B:
+	elif k == GameSettings.key_of("cycle_base"):
 		cycle_base_focus()
 
 func _on_mouse_button(e: InputEventMouseButton) -> void:
@@ -778,35 +843,43 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_LEFT:
 			if e.pressed:
 				if build_piece != "" or demolish or upgrade_mode:
+					_drag_building = build_piece != ""
 					_use_build_tool()
 				else:
 					_boxing = true
 					_box_double_click = e.double_click
 					_box_screen_start = get_viewport().get_mouse_position()
-			elif _boxing:
-				_boxing = false
-				_finish_selection(e.shift_pressed, _box_double_click)
-				_box_double_click = false
+			else:
+				_drag_building = false
+				if _boxing:
+					_boxing = false
+					_finish_selection(e.shift_pressed, _box_double_click)
+					_box_double_click = false
 		MOUSE_BUTTON_RIGHT:
 			if e.pressed:
 				if build_piece != "" or demolish or upgrade_mode:
 					build_piece = ""
 					demolish = false
 					upgrade_mode = false
+					_drag_building = false
 				else:
-					_context_order(_mouse_tile(), e.shift_pressed)
+					_context_order(_mouse_tile(), e.shift_pressed, e.ctrl_pressed)
 
 func _report(err: String) -> void:
 	if err == "":
 		return
 	var texts := {
 		"sin_materiales": "Faltan materiales", "fuera_de_radio": "Fuera del radio de construcción", "ocupado": "Tile ocupado",
+		"terreno_bloqueado": "No se puede construir sobre agua o muros del mapa",
 		"fuera_del_mapa": "Fuera del mapa", "sin_personaje": "Seleccioná un personaje para construir esto",
 		"sin_medicina": "No hay medicina", "vida_completa": "Ya tiene la vida completa", "no_es_de_puesto": "No es una defensa de puesto",
 		"ya_reclutado": "Ya está reclutado", "no_domina": "No domina ese tipo de arma",
 		"ya_fundado": "Ya hay un puesto ahí", "limite_puestos": "Alcanzaste el máximo de puestos",
 		"sin_danios": "No hay estructuras dañadas", "sin_pieza": "No hay ninguna estructura ahí",
 		"ya_mejorando": "Esa pieza ya se está mejorando", "nivel_maximo": "Ya está en su nivel máximo",
+		"requiere_banco": "Necesitás construir un Banco de munición",
+		"muy_lejos": "Acercá un personaje al campamento para interactuar",
+		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
 	}
 	flash(texts.get(err, err))
 
@@ -863,8 +936,14 @@ func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> v
 	else:
 		selected = []
 
-## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift+clic derecho = atacar en movimiento).
-func _context_order(t: Vector2, attack_move: bool = false) -> void:
+## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift = atacar en movimiento, Ctrl = encolar orden).
+func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
+	var mp := get_viewport().get_mouse_position()
+	for comm in world.communities:
+		if comm["alive"] and comm["faction"] != "hostil":
+			if _screen_pos(comm["pos"], 1.0).distance_to(mp) < 42.0 or comm["pos"].distance_to(t) < 2.8:
+				community_clicked.emit(comm["idx"])
+				return
 	var ids: Array = []
 	for c in selected_chars():
 		ids.append(c.id)
@@ -872,9 +951,10 @@ func _context_order(t: Vector2, attack_move: bool = false) -> void:
 		flash("Seleccioná un personaje (clic izquierdo)")
 		return
 	if attack_move:
-		world.cmd_attack_move(ids, t)
+		world.cmd_attack_move(ids, t, queue)
+		if queue:
+			flash("Orden encolada")
 		return
-	var mp := get_viewport().get_mouse_position()
 	var cell := world.cell_of(t)
 	var sw := world.swarm
 	var best_z := -1
@@ -893,13 +973,21 @@ func _context_order(t: Vector2, attack_move: bool = false) -> void:
 				bd = d2
 				best_z = sw.uid[i]
 	if best_z >= 0:
-		world.cmd_attack(ids, best_z)
+		world.cmd_attack(ids, best_z, queue)
 		return
+	for npc in world.npcs:
+		if npc["alive"] and world.cell_visible(world.cell_of(npc["pos"])):
+			if _screen_pos(npc["pos"], 0.85).distance_to(mp) < 32.0 or npc["pos"].distance_to(t) < 1.1:
+				if npc["faction"] == "hostil" or attack_move:
+					world.cmd_attack_npc(ids, npc["id"], queue)
+				else:
+					community_clicked.emit(npc["cid"])
+				return
 	for cid in world.containers:
 		var c: LootContainer = world.containers[cid]
 		if c.is_body or world.cell_visible(world.cell_of(c.pos)):
 			if _screen_pos(c.pos, 0.4).distance_to(mp) < 30.0 or c.pos.distance_to(t) < 0.95:
-				world.cmd_loot(ids, cid)
+				world.cmd_loot(ids, cid, queue)
 				return
 	for r in world.recruits:
 		if not r["taken"] and (_screen_pos(r["pos"], 0.85).distance_to(mp) < 32.0 or r["pos"].distance_to(t) < 1.0):
@@ -907,15 +995,15 @@ func _context_order(t: Vector2, attack_move: bool = false) -> void:
 			return
 	for st in world.sites:
 		if not st["founded"] and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
-			_report(world.cmd_found(ids, st["id"]))
+			_report(world.cmd_found(ids, st["id"], queue))
 			return
 	var g := world.grid
 	var i := g.idx(cell.x, cell.y)
 	if g.blueprints.has(i):
-		world.cmd_help_build(ids, cell)
+		world.cmd_help_build(ids, cell, queue)
 		return
 	if g.upgrades.has(i):
-		world.cmd_help_upgrade(ids, cell)
+		world.cmd_help_upgrade(ids, cell, queue)
 		return
 	var pid := g.piece[i]
 	if pid != "" and i != g.central_idx:
@@ -923,12 +1011,14 @@ func _context_order(t: Vector2, attack_move: bool = false) -> void:
 			_report(world.cmd_operate(ids[0], cell))
 			return
 		if g.hp[i] < g.max_hp(pid):
-			world.cmd_repair(ids, cell)
+			world.cmd_repair(ids, cell, false, queue)
 			return
 	if pid == Grid.CENTRAL_ID and g.hp[i] < g.max_hp(pid):
-		world.cmd_repair(ids, cell)
+		world.cmd_repair(ids, cell, false, queue)
 		return
-	world.cmd_move(ids, t)
+	world.cmd_move(ids, t, queue)
+	if queue:
+		flash("Punto de ruta encolado")
 
 # ------------------------------------------------------------------ actualización 3D por frame
 
@@ -939,7 +1029,7 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
-	if build_piece != "" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
+	if _drag_building and build_piece != "" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
 		world.cmd_build([], _hover, build_piece)
 	if _msg_t > 0.0:
 		_msg_t -= delta
@@ -951,6 +1041,7 @@ func _process(delta: float) -> void:
 	_sync_pieces()
 	_sync_containers()
 	_sync_sites_and_recruits()
+	_sync_communities_and_npcs()
 	_sync_chars()
 	_sync_zombies()
 	_update_decals(delta)
@@ -963,12 +1054,42 @@ func _update_atmosphere(delta: float) -> void:
 		return
 	var warn := world.wave_countdown() <= world.warning_time()
 	var fury := float(mini(world.fury_level(), 4)) / 4.0
-	var target_sun := Color(0.84, 0.88, 0.96).lerp(Color(0.95, 0.58, 0.45), fury * 0.65 + (0.35 if warn else 0.0))
-	var target_fog := Color(0.06, 0.08, 0.11).lerp(Color(0.16, 0.07, 0.08), fury * 0.65 + (0.3 if warn else 0.0))
-	var target_energy := 1.25 - fury * 0.18 + (0.08 * sin(_t * 4.0) if warn else 0.0)
-	_sun.light_color = _sun.light_color.lerp(target_sun, minf(delta * 2.5, 1.0))
-	_sun.light_energy = lerpf(_sun.light_energy, target_energy, minf(delta * 2.5, 1.0))
-	_we_env.fog_light_color = _we_env.fog_light_color.lerp(target_fog, minf(delta * 2.5, 1.0))
+	var night := world.is_night()
+	var df := world.day_fraction()
+	var dusk := 0.0
+	if df >= 0.56 and df < 0.7:
+		dusk = sin(((df - 0.56) / 0.14) * PI)
+	elif df >= 0.94 or df < 0.06:
+		dusk = 0.65
+
+	var day_sun := Color(0.92, 0.92, 0.88)
+	var night_sun := Color(0.28, 0.38, 0.62)
+	var base_sun := night_sun if night else day_sun
+	if dusk > 0.05:
+		base_sun = base_sun.lerp(Color(0.98, 0.54, 0.32), dusk * 0.8)
+	var target_sun := base_sun.lerp(Color(0.95, 0.48, 0.38), fury * 0.45 + (0.28 if warn else 0.0))
+
+	var day_amb := Color(0.30, 0.32, 0.35)
+	var night_amb := Color(0.09, 0.12, 0.21)
+	var target_amb := night_amb if night else day_amb
+
+	var day_fog := Color(0.11, 0.14, 0.17)
+	var night_fog := Color(0.03, 0.045, 0.08)
+	var base_fog := night_fog if night else day_fog
+	var target_fog := base_fog.lerp(Color(0.16, 0.06, 0.07), fury * 0.5 + (0.25 if warn else 0.0))
+
+	var target_energy := (0.42 if night else 1.32) - fury * 0.12 + (0.07 * sin(_t * 4.0) if warn else 0.0)
+	var target_amb_energy := 0.52 if night else 0.82
+	var target_fog_density := 0.0046 if night else 0.0028
+
+	var k := minf(delta * 2.2, 1.0)
+	_sun.light_color = _sun.light_color.lerp(target_sun, k)
+	_sun.light_energy = lerpf(_sun.light_energy, target_energy, k)
+	_sun.rotation_degrees.x = lerpf(_sun.rotation_degrees.x, -38.0 - 24.0 * sin(df * PI), k)
+	_we_env.ambient_light_color = _we_env.ambient_light_color.lerp(target_amb, k)
+	_we_env.ambient_light_energy = lerpf(_we_env.ambient_light_energy, target_amb_energy, k)
+	_we_env.fog_light_color = _we_env.fog_light_color.lerp(target_fog, k)
+	_we_env.fog_density = lerpf(_we_env.fog_density, target_fog_density, k)
 
 func _update_camera(delta: float) -> void:
 	if not Input.is_key_pressed(KEY_CTRL):
@@ -982,7 +1103,7 @@ func _update_camera(delta: float) -> void:
 		if pan != Vector2.ZERO:
 			var yaw_b := Basis(Vector3.UP, _cam_yaw)
 			var move3 := yaw_b * Vector3(pan.x, 0.0, pan.y).normalized()
-			_cam_pivot.position += move3 * (18.0 + _cam_dist * 0.6) * delta
+			_cam_pivot.position += move3 * (18.0 + _cam_dist * 0.6) * GameSettings.cam_speed * delta
 	var max_x := float(world.grid.width) * TILE
 	var max_z := float(world.grid.height) * TILE
 	_cam_pivot.position.x = clampf(_cam_pivot.position.x, 0.0, max_x)
@@ -1103,7 +1224,8 @@ func _sync_pieces() -> void:
 				var fl := 1.0 + sin(_t * 11.0) * 0.16
 				pn["flame1"].scale = Vector3(1.0, fl, 1.0)
 				pn["flame2"].scale = Vector3(1.0, 1.0 + cos(_t * 14.0) * 0.2, 1.0)
-				pn["light"].light_energy = 2.6 + sin(_t * 13.0) * 0.35
+				var base_e := 4.1 if world.is_night() else 2.2
+				pn["light"].light_energy = base_e + sin(_t * 13.0) * 0.4
 		else:
 			hp["root"].visible = near_cam and ratio < 0.999
 			if hp["root"].visible:
@@ -1111,6 +1233,9 @@ func _sync_pieces() -> void:
 				_set_hp_bar(hp, ratio, col)
 			if pid == "puesto" and pn.has("flag"):
 				(pn["flag"] as Node3D).rotation.y = sin(_t * 4.0 + i) * 0.22
+			elif pid == "foco" and pn.has("floodlight"):
+				var flg: OmniLight3D = pn["floodlight"]
+				flg.light_energy = 3.8 if world.is_night() else 0.35
 			elif pid in ["torre_vigia", "torre_vigia_piedra"]:
 				var manned := g.operators.has(i)
 				if pn.has("op_head"):
@@ -1199,6 +1324,53 @@ func _sync_sites_and_recruits() -> void:
 	for r in world.recruits:
 		var rn: Dictionary = _recruit_nodes[r["id"]]
 		rn["root"].visible = not r["taken"] and world.cell_visible(world.cell_of(r["pos"]))
+
+func _sync_communities_and_npcs() -> void:
+	for k in world.communities.size():
+		if k >= _community_nodes.size():
+			break
+		var comm: Dictionary = world.communities[k]
+		var cn: Dictionary = _community_nodes[k]
+		var vis := world.cell_explored(world.cell_of(comm["pos"]))
+		cn["root"].visible = vis
+		if vis:
+			var fcol := Art.faction_color(comm["faction"])
+			if not comm["alive"]:
+				fcol = Color(0.5, 0.5, 0.5)
+			cn["lbl"].modulate = fcol
+			var tag := "(Desmantelado)" if not comm["alive"] else ("[%s]" % str(comm["faction"]).capitalize())
+			cn["lbl"].text = "%s %s" % [comm["nombre"], tag]
+			cn["flag"].visible = comm["alive"]
+			if comm["alive"]:
+				cn["flag"].rotation.y = sin(_t * 3.5 + k) * 0.2
+				cn["flag_mat"].albedo_color = fcol
+				cn["flag_mat"].emission = fcol * 0.4
+			cn["light"].light_energy = (2.8 if world.is_night() else 1.2) if comm["alive"] else 0.0
+	var active_ids := {}
+	for npc in world.npcs:
+		if not npc["alive"]:
+			continue
+		var nid: int = npc["id"]
+		active_ids[nid] = true
+		if not _npc_nodes.has(nid):
+			var nn := Art.create_npc(npc["faction"], npc["is_raider"])
+			add_child(nn["root"])
+			_npc_nodes[nid] = nn
+		var node_d: Dictionary = _npc_nodes[nid]
+		var vis := world.cell_visible(world.cell_of(npc["pos"]))
+		node_d["root"].visible = vis
+		if vis:
+			node_d["root"].position = Vector3(npc["pos"].x * TILE, 0.0, npc["pos"].y * TILE)
+			var fcol := Art.faction_color(npc["faction"])
+			node_d["lbl"].modulate = fcol
+			var r_hp := float(npc["hp"]) / maxf(float(npc["max_hp"]), 1.0)
+			node_d["hp"]["root"].visible = r_hp < 0.999
+			if node_d["hp"]["root"].visible:
+				_set_hp_bar(node_d["hp"], r_hp, fcol)
+	for nid in _npc_nodes.keys():
+		if not active_ids.has(nid):
+			_npc_nodes[nid]["root"].queue_free()
+			_npc_nodes.erase(nid)
 
 func _sync_chars() -> void:
 	while _char_nodes.size() < world.chars.size():
@@ -1294,7 +1466,10 @@ func _sync_chars() -> void:
 
 func _sync_zombies() -> void:
 	var sw := world.swarm
-	var counts: Array[int] = [0, 0, 0]
+	var n_kinds := _zombie_mm.size()
+	var counts: Array[int] = []
+	counts.resize(n_kinds)
+	counts.fill(0)
 	var c0 := world.central_pos()
 	var bar_i := 0
 	var cam_c := camera_center()
@@ -1303,6 +1478,8 @@ func _sync_zombies() -> void:
 		if not world.cell_visible(world.cell_of(p)):
 			continue
 		var k := sw.kind[i]
+		if k < 0 or k >= n_kinds:
+			continue
 		var slot: int = counts[k]
 		if slot >= MAX_ZOMBIES_PER_KIND:
 			continue
@@ -1316,18 +1493,19 @@ func _sync_zombies() -> void:
 		var phase := _t * (4.0 + sw.speed_mul[i] * 3.0) + float(uid) * 0.7
 		var lurch := sin(phase) * 0.09
 		var bob := absf(sin(phase)) * 0.06
-		var s: float = KIND_SCALE[k]
+		var s: float = sw.scale_of(i)
 		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, lurch).scaled(Vector3(s, s, s))
 		_zombie_mm[k].multimesh.set_instance_transform(slot, Transform3D(basis, Vector3(p.x * TILE, bob, p.y * TILE)))
 		_zombie_mm[k].multimesh.set_instance_color(slot, Color.WHITE)
 		var max_z_hp := sw.max_hp_of(i)
-		if bar_i < _zombie_bars.size() and sw.hp[i] < max_z_hp and p.distance_squared_to(cam_c) < 400.0:
+		var boss := sw.is_boss(i)
+		if bar_i < _zombie_bars.size() and (boss or (sw.hp[i] < max_z_hp and p.distance_squared_to(cam_c) < 400.0)):
 			var zb: Dictionary = _zombie_bars[bar_i]
 			zb["root"].visible = true
-			zb["root"].position = Vector3(p.x * TILE, 1.65 * s, p.y * TILE)
-			_set_hp_bar(zb, sw.hp[i] / max_z_hp, Color(0.95, 0.25, 0.2))
+			zb["root"].position = Vector3(p.x * TILE, 1.68 * s, p.y * TILE)
+			_set_hp_bar(zb, sw.hp[i] / max_z_hp, Color(1.0, 0.72, 0.15) if boss else Color(0.95, 0.25, 0.2))
 			bar_i += 1
-	for k in 3:
+	for k in n_kinds:
 		_zombie_mm[k].multimesh.visible_instance_count = counts[k]
 	for b in range(bar_i, _zombie_bars.size()):
 		_zombie_bars[b]["root"].visible = false
@@ -1602,7 +1780,8 @@ func _update_overlays() -> void:
 	for k in range(ring_idx, _target_rings.size()):
 		_target_rings[k].visible = false
 
-	var show_warn := world.wave_countdown() <= world.warning_time()
+	var hide_dir := bool(world.bal["oleadas"].get("ocultar_direccion", false))
+	var show_warn := not hide_dir and world.wave_countdown() <= world.warning_time()
 	_wave_marker.visible = show_warn
 	if show_warn:
 		var c0 := world.central_pos()

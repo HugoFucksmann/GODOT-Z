@@ -1,64 +1,53 @@
-# Economía (borrador)
+# Economía
 
 ## Principios
-- Los recursos salen del saqueo, salvo comida y agua, que también se pueden producir en la base (decisiones 27 y 28).
+- Los recursos salen del saqueo, del trueque con comunidades aliadas/neutrales, de la producción en base (comida y agua) y de la fabricación de munición en el **Banco de munición**.
 - Materiales, comida, agua y medicina viven en una **reserva común** de la comunidad (decisión 30).
-- La munición es **personal**: cada personaje lleva la suya (decisión 36).
-- Lo simple primero: pocos recursos, sin almacenes ni cadenas de producción.
-- La reserva común y el stock de munición son únicos y se acceden desde cualquier base (central o puesto); no hay logística entre bases.
+- La munición es **personal**: cada personaje lleva la suya (decisión 36), con un stock común en base para reabastecer.
+- La reserva común y el stock de munición son únicos y se acceden desde cualquier base (central o puesto); no hay logística manual entre bases.
 
 ## Recursos
 | Recurso | Para qué sirve | Dónde vive | Fuente |
 |---|---|---|---|
-| Materiales | Construir y reparar | Reserva común | Solo saqueo |
-| Comida | Evita pérdida de vida | Reserva común | Producción en base + saqueo |
-| Agua | Evita pérdida de vida | Reserva común | Producción en base + saqueo |
-| Medicina | Curar a un personaje | Reserva común | Solo saqueo |
-| Munición (por tipo de arma) | Disparar armas a distancia | Cada personaje; en la base hay un stock para reponer | Solo saqueo |
+| Materiales | Construir, reparar, fabricar munición y comerciar | Reserva común | Saqueo + trueque |
+| Comida | Evita pérdida de vida | Reserva común | Producción en base + saqueo + trueque |
+| Agua | Evita pérdida de vida | Reserva común | Producción en base + saqueo + trueque |
+| Medicina | Curar a un personaje | Reserva común | Saqueo + trueque |
+| Munición (por tipo de arma) | Disparar armas a distancia | Cada personaje; stock común en base | Saqueo + trueque + Banco de munición |
 
-- Tipos de munición: uno por tipo de arma a distancia (por ejemplo pistola, escopeta, rifle, flechas). Las armas cuerpo a cuerpo no usan.
-- Las armas y armaduras no son recursos: son ítems que se equipan. El equipo sobrante se guarda en un inventario común de la comunidad (no hay edificio de almacenamiento).
+- Tipos de munición: `balas_pistola`, `cartuchos`, `balas_rifle` y `flechas`. Las armas cuerpo a cuerpo no usan.
+- Las armas y armaduras son ítems equipables. El equipo sobrante se guarda en el inventario común de la comunidad y puede equiparse, desequiparse o soltarse desde el panel del personaje.
 
 ## Capacidad de carga
 - Cada personaje tiene una capacidad de carga con un valor base igual para todos (configurable en `data/`).
 - El equipamiento la aumenta (mochilas, cartucheras, chalecos, etc.).
 - Munición y botín comparten esa capacidad, así que llevar más balas es llevar menos botín.
-- Cada ítem pesa según `data/`. La armadura puesta también cuenta (decisión 79).
+- Cada ítem pesa según `data/`. La armadura puesta también cuenta (decisión 79). Si un personaje queda sobrecargado, puede soltar carga en el mundo para recuperar movilidad o espacio.
 
-Alternativa si se prefiere: una capacidad separada solo para munición.
-
-## Flujo del botín y la munición
-1. **Saquear:** un personaje abre un contenedor (ciudad, base militar, cuerpo) y lo que toma pasa a su mochila. La munición recogida se puede usar al instante. El contenido sale por probabilidad según el tipo de lugar y los lugares se reponen con el tiempo (decisión 48; ver `03_EXPLORACION.md`).
+## Flujo del botín, trueque y munición
+1. **Saquear:** un personaje abre un contenedor (edificio, caja de jefe Titán, cuerpo, campamento hostil) y lo que toma pasa a su mochila. La munición recogida se puede usar al instante. El contenido sale por probabilidad según el tipo de lugar y los lugares se reponen con el tiempo (decisión 48; ver `03_EXPLORACION.md`).
 2. **Depositar:** al entrar en la zona de una base (alrededor de la central o de un puesto, decisiones 53 y 55), los recursos de la mochila (incluida la munición) pasan a la reserva común y el equipo al inventario común.
-3. **Reabastecer (decisión 39):** dentro de una base, cada personaje recarga solo la munición de los tipos de sus armas, hasta su capacidad, con lo que haya en el stock. Así no hay que repartir balas a mano.
-4. **Gastar:**
-   - Construir y reparar consume materiales de la reserva.
+3. **Reabastecer (decisión 39):** dentro de una base, cada personaje recarga automáticamente solo la munición del tipo de su arma equipada, hasta su capacidad disponible, desde el stock común.
+4. **Fabricar y comerciar:**
+   - Con un **Banco de munición** (`mesa_municion`) operativo en una base y un personaje cerca, es posible fabricar munición a partir de materiales según `recetas_municion` en `data/equipo.json`.
+   - Al acercarse a una comunidad aliada o neutral se puede intercambiar recursos y entregar regalos para mejorar la relación y habilitar el reclutamiento.
+5. **Gastar:**
+   - Construir, mejorar y reparar consume materiales de la reserva.
    - Curar consume medicina de la reserva.
    - Comida y agua se consumen de forma continua de la reserva, esté donde esté el personaje.
    - Disparar consume la munición que lleva el propio personaje.
-- Cuando un personaje muere, su munición queda en el cuerpo con el resto de lo que llevaba.
+- Cuando un personaje muere, su munición y equipo quedan en el cuerpo hasta que otro lo saquee (o se reanime si pasa `reanimacion_cuerpo_seg`).
 
-## Munición
+## Munición y defensas
 - Cada disparo consume munición del tipo del arma, tomada de lo que lleva el personaje.
-- Sin munición de ese tipo, el arma no dispara y el personaje pasa a su ataque básico.
-- Todos los personajes tienen un ataque básico sin munición (puños o cuchillo), para no quedar indefensos (decisión 46).
-- Lejos de la base, un personaje solo cuenta con la munición que llevó o encontró. Eso da riesgo a explorar.
-- **Torres y defensas de la base no consumen munición por ahora** (decisión 37). Su costo es de materiales. Cada pieza declara `consumo_municion` en `data/` (0 al inicio). Si más adelante consumen, será una munición propia, distinta de la de las armas de los personajes.
+- Sin munición de ese tipo, el arma no dispara y el personaje pasa a su ataque básico (`punos`).
+- Todos los personajes tienen un ataque básico sin munición, para no quedar indefensos (decisión 46).
+- Lejos de la base, un personaje solo cuenta con la munición que llevó o encontró.
+- **Torres y torretas:** por defecto en `data/piezas.json` tienen `consumo_municion: 0` (solo cuestan materiales de construcción/reparación), pero el sistema soporta configurar `consumo_municion` > 0 con recarga desde el stock común de la base.
 
 ## Curación
 - La medicina cura a un personaje a la vez, el que elijas (decisión 38).
 - No hay regeneración automática ni curación de grupo.
-- La medicina sale solo del saqueo. Si resulta escasa, se puede repartir más en ciudades y hospitales.
 
-## Presión y riesgo
-La munición y la medicina empujan a salir: defender y explorar gastan, saquear repone. El riesgo es la espiral de muerte (sin munición ni medicina caen los defensores y no queda quién saquee). Válvulas disponibles, a ajustar con pruebas:
-1. Ataque básico sin munición siempre disponible.
-2. Defensas de la base que no usan munición (muros, trampas y torres por ahora).
-3. Repartir la munición y la medicina en el mapa: abundante en bases militares y ciudades según el caso.
-4. Si las pruebas lo piden: fabricar munición a partir de materiales (excepción a la decisión 28).
-
-## Valores en `data/`
-Capacidad base, bonus de cada equipo, peso de cada ítem, costos de construcción y reparación, costo de fundar cada puesto avanzado, consumo de munición por disparo y por pieza, efecto de la medicina, tablas de botín por tipo de lugar (ver `03_EXPLORACION.md`), intervalo de reposición, umbrales de hambre y sed, costo de reclutar.
-
-## Por definir
-Ver la lista maestra en `DECISIONES.md`.
+## Referencias
+Todos los valores de peso, recetas, costos, botín y consumo se configuran en `data/balance.json`, `data/equipo.json`, `data/piezas.json` y `data/lugares.json`. Ver `DECISIONES.md`.

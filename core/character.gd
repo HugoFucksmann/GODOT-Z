@@ -17,8 +17,9 @@ var pack := ""                         # ítem de capacidad equipado
 var ammo: Dictionary = {}              # id munición -> cantidad
 var loot: Dictionary = {}              # recurso -> cantidad (botín en la mochila)
 
-# Órdenes: {"type": "idle|move|attack|loot|build|repair|operate|recruit", ...}
+# Órdenes: {"type": "idle|hold|move|attack_move|attack|loot|build|upgrade|repair|operate|recruit|found|attack_npc", ...}
 var order: Dictionary = {"type": "idle"}
+var order_queue: Array = []
 var path := PackedVector2Array()
 var path_i := 0
 var repath_t := 0.0
@@ -29,12 +30,20 @@ var last_hit_t := -100.0
 var retreat_t := 0.0
 
 func is_idle() -> bool:
-	return order["type"] == "idle"
+	return order["type"] == "idle" and order_queue.is_empty()
 
-func set_order(o: Dictionary) -> void:
+func set_order(o: Dictionary, clear_queue: bool = true) -> void:
 	order = o
+	if clear_queue:
+		order_queue.clear()
 	path = PackedVector2Array()
 	path_i = 0
 	repath_t = 0.0
 	work = 0.0
 	repair_acc = 0.0
+
+func enqueue_order(o: Dictionary) -> void:
+	if order["type"] == "idle":
+		set_order(o, false)
+	else:
+		order_queue.append(o)

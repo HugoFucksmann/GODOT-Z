@@ -1,39 +1,18 @@
-# Roadmap (borrador)
+# Roadmap — Estado del Juego Completo
 
-Desarrollo para PC (decisión 61). Se arranca por lo más riesgoso y cada hito deja algo jugable y testeable sin abrir escenas (ver `09_TECNICO.md`).
+Desarrollo para PC en Godot 4.7 (Forward Plus), manteniendo el core desacoplado de la interfaz y testeable headless (`tests/run_tests.gd`).
 
-## Alcance del MVP
-**Entra**
-- Grilla, base central con vida, piezas básicas (muro, puerta, barricada, trampa, torre, huerto, pozo), reparación.
-- 3 tipos de zombie, oleadas con presupuesto de amenaza y aviso, modo furia sin techo, derrota.
-- Comunidad de hasta 6 personajes (se arranca con 2), control RTS, pausa activa, combate con ataque básico y armas con munición.
-- Reserva común, mochila, hambre y sed, medicina.
-- Un mapa fijo con fog of war, ciudades y bases militares, botín por probabilidad con reposición, reclutas, cuerpos saqueables.
-- Puestos avanzados, puntaje de progreso, zombies del mapa con densidad por zona.
-- HUD completo y guardado.
-
-**No entra (post-MVP)**
-- Otras comunidades controladas por la máquina (decisión 11).
-- Mapa generado por partida, multijugador y mobile.
-- Jefes, saltadores y trepadores.
-- Fabricación de munición, ciclo día/noche, reanimación de cuerpos.
-
-## Hitos
-| # | Hito | Listo cuando |
+## Hitos completados (Juego Completo)
+| # | Hito | Estado |
 |---|---|---|
-| 0 | **Prototipo de pathfinding:** grilla, mapa de costos desde la central, muchos zombies, construir y destruir recalcula | Se sostiene la cantidad de zombies objetivo a la tasa de cuadros objetivo en PC (valores a fijar en el prototipo) |
-| 1 | **Núcleo defensivo:** base central, piezas básicas, 3 tipos de zombie, oleadas con aviso, derrota | Se puede defender una base contra oleadas crecientes, sin exploración |
-| 2 | **Personajes y control:** 2 personajes, selección y órdenes, combate, munición, pausa activa, retratos | Se defiende la base controlando y alternando entre personajes |
-| 3 | **Supervivencia y economía:** reserva común, hambre y sed, piezas de comida y agua, reparación, medicina | La base se sostiene con materiales y recursos propios |
-| 4 | **Exploración:** mapa fijo, fog, lugares con botín, mochila y depósito, reposición, reclutas, cuerpos | Se sale a saquear, se vuelve a tiempo de la oleada y se suma gente |
-| 5 | **Expansión y presión:** puestos avanzados, puntaje de progreso, modo furia, zombies del mapa | La dificultad sube sin techo y expandirse tiene costo y riesgo |
-| 6 | **Calibración y cierre:** balance, atajos, pantallas, guardado | Una partida completa es estable, equilibrada y se puede guardar |
+| 0 | **Prototipo de pathfinding:** grilla, CostField con terreno/ríos/puentes/muros, 1000+ zombies | Completado (`tests/bench.gd`) |
+| 1 | **Núcleo defensivo:** base central, 3 materiales (madera/hormigón/metal), mejora en sitio, puertas, trampas, torres, torretas y focos | Completado |
+| 2 | **Personajes y control RTS:** selección múltiple, órdenes contextuales, atacar en movimiento, cola de órdenes (`Ctrl+clic derecho`), guardia, grupos | Completado |
+| 3 | **Supervivencia y economía:** hambre/sed, producción en base, medicina, munición, equipo/desequipar/soltar y **Banco de munición** | Completado |
+| 4 | **Exploración 256×256:** río con puente, edificios con paredes y puerta, fog of war, reposición de botín, reclutas y cuerpos reanimables | Completado |
+| 5 | **Presión, ciclo día/noche y jefes:** ciclo día/noche con iluminación 3D y ambiente sonoro, Acechador, jefe Titán con botín y puestos avanzados | Completado |
+| 6 | **Comunidades IA y cierre completo:** facciones aliada/neutral/hostil, trueque, diplomacia, incursiones, mapa táctico (`T`), múltiples slots, récords y opciones con atajos reasignables | Completado |
 
-## Riesgos
-- **Pathfinding con muchos zombies y base cambiante:** se valida primero (hito 0). Plan B: limitar zombies activos o recalcular por zonas.
-- **Espiral de muerte por munición y medicina:** válvulas en `06_ECONOMIA.md`; se ajusta en el hito 6.
-- **Construir bajo ataque:** que obras, tiempos y alcance se sientan justos; se prueba desde el hito 1.
-- **Control RTS con muchos zombies en pantalla:** se prueba en el hito 2.
-
-## Contenido pendiente
-Catálogos de piezas, equipamiento y lugares (borrador en `data/`), mapa fijo con sitios para puestos y reclutas, y valores de balance. Ver la lista maestra en `DECISIONES.md`.
+## Futuras extensiones opcionales
+- Reemplazo progresivo de primitivas 3D y audio procedural por `.glb`/`.ogg` externos vía `data/assets.json` y `assets/audio/`.
+- Generación procedural de mapas por semilla y modos de dificultad adicionales o cooperativo.

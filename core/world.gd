@@ -14,6 +14,8 @@ signal wave_started(n: int, count: int)
 signal char_died(id: int)
 signal defeated(reason: String)
 signal sfx(kind: String)
+signal day_changed(is_night: bool, day_n: int)
+signal community_updated(comm_idx: int)
 
 const BASE_VISION := 14.0
 const SITE_CLEAR_RADIUS := 9.0
@@ -31,7 +33,9 @@ var chars: Array[Character] = []
 var containers: Dictionary = {}               # id -> LootContainer
 var buildings: Array = []                     # {"rect": Rect2i, "lugar": String}
 var recruits: Array = []                      # {"id","pos","stats","taken"}
-var sites: Array = []                         # {"id","nombre","pos","founded"}: sitios fundables (decisión 54)
+var sites: Array = []                         # {"id","nombre","pos","founded"}
+var communities: Array = []                   # asentamientos IA (aliada/neutral/hostil)
+var npcs: Array = []                          # guardias e incursiones de comunidades IA
 var seed_value := 1
 var reserve: Dictionary = {}                  # recursos y stock de munición
 var inventory: Array = []                     # equipo sin usar (ids)
@@ -42,6 +46,8 @@ var visible := PackedByteArray()
 var fog_version := 0
 
 var game_time := 0.0
+var day_time := 0.0
+var _was_night := false
 var tick_dt := 1.0 / 30.0
 var wave_n := 0
 var next_wave_t := 0.0
@@ -54,12 +60,14 @@ var rng := RandomNumberGenerator.new()
 
 var _tick_n := 0
 var _next_container_id := 1
+var _next_npc_id := 1
 var _break_ref: float
 var _factor_romper: float
 var _ring_radius: float
 var _since_field := 0.0
 var _turrets: Dictionary = {}                 # idx -> cooldown
 var _producers: Dictionary = {}               # idx -> tiempo acumulado
+var _lights: Array[int] = []                  # idx de focos iluminando de noche
 var _food_acc := 0.0
 var _water_acc := 0.0
 var _starving := false
@@ -93,6 +101,8 @@ func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with
 	_break_ref = bal["zombies"]["danio_referencia_romper"]
 	_factor_romper = bal["zombies"]["factor_romper"]
 	_ring_radius = bal["oleadas"]["radio_anillo"]
+	var cd_cfg: Dictionary = bal.get("ciclo_dia", {})
+	day_time = float(cd_cfg.get("inicio_fraccion", 0.2)) * float(cd_cfg.get("duracion_segundos", 240.0))
 	field.setup(grid, mundo["margen_campo_costos"])
 	explored.resize(grid.width * grid.height)
 	visible.resize(grid.width * grid.height)
@@ -106,6 +116,7 @@ func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with
 		_build_start_base()
 	if with_map:
 		_build_map()
+	_sync_nav_terrain()
 	_recompute_field()
 	_update_fog()
 
@@ -132,17 +143,25 @@ func _setup_nav() -> void:
 	nav.update()
 	nav.set_point_solid(grid.central, true)
 
+func _sync_nav_terrain() -> void:
+	for i in grid.terrain.size():
+		if grid.is_terrain_blocked(i) or not grid.walkable_for_characters(i):
+			nav.set_point_solid(grid.cell_of(i), true)
+
 func _on_cell_changed(i: int) -> void:
 	nav.set_point_solid(grid.cell_of(i), not grid.walkable_for_characters(i))
 	var id := grid.piece[i]
 	_turrets.erase(i)
 	_producers.erase(i)
+	_lights.erase(i)
 	if id != "":
 		var d: Dictionary = grid.defs[id]
 		if d.has("danio") and d.has("alcance"):
 			_turrets[i] = 0.0
 		if d.has("produce"):
 			_producers[i] = 0.0
+		if d.has("radio_luz"):
+			_lights.append(i)
 
 func _on_piece_destroyed(cell: Vector2i, id: String) -> void:
 	var idx := grid.idx(cell.x, cell.y)
@@ -161,7 +180,7 @@ func _on_piece_destroyed(cell: Vector2i, id: String) -> void:
 	piece_broken.emit(cell, id)
 
 func world_cell(p: Vector2) -> Vector2i:
-	return Vector2i(int(p.x), int(p.y))
+	return Vector2i(clampi(int(p.x), 0, grid.width - 1), clampi(int(p.y), 0, grid.height - 1))
 
 func founded_count() -> int:
 	var n := 0
@@ -219,7 +238,53 @@ func _build_start_base() -> void:
 				var i := grid.idx(pt.x, pt.y)
 				grid.hp[i] *= 0.4 + 0.4 * rng.randf()
 
+func _rasterize_rivers_and_bridges() -> void:
+	var mapa: Dictionary = data["mapa"]
+	for rv in mapa.get("rios", []):
+		var rpts: Array = rv["puntos"]
+		var hw := float(rv.get("ancho", 4.0)) * 0.5
+		var pad := int(ceil(hw)) + 1
+		for k in rpts.size() - 1:
+			var a := Vector2(rpts[k][0], rpts[k][1])
+			var b := Vector2(rpts[k + 1][0], rpts[k + 1][1])
+			var min_x := maxi(0, int(floor(minf(a.x, b.x))) - pad)
+			var max_x := mini(grid.width - 1, int(ceil(maxf(a.x, b.x))) + pad)
+			var min_y := maxi(0, int(floor(minf(a.y, b.y))) - pad)
+			var max_y := mini(grid.height - 1, int(ceil(maxf(a.y, b.y))) + pad)
+			for y in range(min_y, max_y + 1):
+				for x in range(min_x, max_x + 1):
+					var p := Vector2(x + 0.5, y + 0.5)
+					var cl := Geometry2D.get_closest_point_to_segment(p, a, b)
+					if p.distance_to(cl) <= hw:
+						grid.set_terrain(Vector2i(x, y), Grid.TERRAIN_WATER)
+	for br in mapa.get("puentes", []):
+		var bp := Vector2(br["pos"][0], br["pos"][1])
+		var hl := float(br.get("largo", 6.0)) * 0.5 + 0.8
+		var hw := float(br.get("ancho", 3.2)) * 0.5 + 0.4
+		var ang := deg_to_rad(float(br.get("angulo", 0.0)))
+		var min_x := maxi(0, int(floor(bp.x - hl - 2)))
+		var max_x := mini(grid.width - 1, int(ceil(bp.x + hl + 2)))
+		var min_y := maxi(0, int(floor(bp.y - hl - 2)))
+		var max_y := mini(grid.height - 1, int(ceil(bp.y + hl + 2)))
+		for y in range(min_y, max_y + 1):
+			for x in range(min_x, max_x + 1):
+				var rel := (Vector2(x + 0.5, y + 0.5) - bp).rotated(-ang)
+				if absf(rel.x) <= hl and absf(rel.y) <= hw:
+					grid.set_terrain(Vector2i(x, y), Grid.TERRAIN_BRIDGE)
+
+func _mark_building_walls(rect: Rect2i) -> void:
+	var door_x := rect.position.x + rect.size.x / 2
+	for y in range(rect.position.y, rect.end.y):
+		for x in range(rect.position.x, rect.end.x):
+			var on_edge := x == rect.position.x or x == rect.end.x - 1 or y == rect.position.y or y == rect.end.y - 1
+			if not on_edge:
+				continue
+			if y == rect.end.y - 1 and (x == door_x or (rect.size.x >= 5 and x == door_x - 1)):
+				continue
+			grid.set_terrain(Vector2i(x, y), Grid.TERRAIN_WALL)
+
 func _build_map() -> void:
+	_rasterize_rivers_and_bridges()
 	var lug: Dictionary = data["lugares"]
 	var lugar_defs := {}
 	for l in lug["lugares"]:
@@ -270,6 +335,16 @@ func _build_map() -> void:
 							break
 					if site_clash:
 						continue
+					var water_clash := false
+					for wy in range(rect.position.y, rect.end.y):
+						for wx in range(rect.position.x, rect.end.x):
+							if grid.is_terrain_blocked(grid.idx(wx, wy)):
+								water_clash = true
+								break
+						if water_clash:
+							break
+					if water_clash:
+						continue
 					var road_clash := false
 					var diag_pad := Vector2(bw, bh).length() * 0.5
 					for seg in corridors:
@@ -288,10 +363,13 @@ func _build_map() -> void:
 						continue
 					occupied.append(rect)
 					buildings.append({"rect": rect, "lugar": lugar_id})
+					_mark_building_walls(rect)
 					var nc := rng.randi_range(ldef["contenedores"][0], ldef["contenedores"][1])
 					var used := {}
 					for _c in nc:
-						var cell := Vector2i(rng.randi_range(rect.position.x, rect.end.x - 1), rng.randi_range(rect.position.y, rect.end.y - 1))
+						var cell := Vector2i(
+							rng.randi_range(rect.position.x + 1, rect.end.x - 2),
+							rng.randi_range(rect.position.y + 1, rect.end.y - 2))
 						if used.has(cell):
 							continue
 						used[cell] = true
@@ -313,12 +391,15 @@ func _build_map() -> void:
 			zp.y = clampf(zp.y, 1.0, grid.height - 1.0)
 			if zp.distance_to(keepout) < 18.0:
 				continue
+			var zc := world_cell(zp)
+			if grid.is_terrain_blocked(grid.idx(zc.x, zc.y)):
+				continue
 			var roll := rng.randf()
 			var t := "caminante"
 			if pt["tipo"] in ["base_militar", "puesto_control"]:
-				t = "bruto" if roll < 0.16 else ("corredor" if roll < 0.42 else "caminante")
+				t = "bruto" if roll < 0.16 else ("acechador" if roll < 0.28 else ("corredor" if roll < 0.48 else "caminante"))
 			elif pt["tipo"] == "ciudad_grande":
-				t = "bruto" if roll < 0.05 else ("corredor" if roll < 0.25 else "caminante")
+				t = "bruto" if roll < 0.05 else ("acechador" if roll < 0.14 else ("corredor" if roll < 0.30 else "caminante"))
 			elif roll < 0.2:
 				t = "corredor"
 			swarm.add(t, zp, ZombieSwarm.Mode.MAP, zp, 4.0)
@@ -337,6 +418,59 @@ func _build_map() -> void:
 			"stats": {"vida": rng.randi_range(spec["vida"][0], spec["vida"][1]), "armas": doms,
 				"manejo": rng.randi_range(spec["manejo_defensas"][0], spec["manejo_defensas"][1])}})
 		rid += 1
+	_build_communities()
+
+func _build_communities() -> void:
+	var ci := 0
+	var ccfg: Dictionary = bal.get("comunidades_ia", {})
+	var raid_interval := float(ccfg.get("intervalo_incursion", 260.0))
+	for cd in data["mapa"].get("comunidades", []):
+		var cp := Vector2(cd["pos"][0], cd["pos"][1]) + Vector2(0.5, 0.5)
+		var fac := str(cd.get("faccion", "neutral"))
+		var max_hp := float(cd.get("vida", 800.0))
+		var comm := {
+			"idx": ci,
+			"id": str(cd["id"]),
+			"nombre": str(cd["nombre"]),
+			"faction": fac,
+			"pos": cp,
+			"radio": float(cd.get("radio", 6.5)),
+			"hp": max_hp,
+			"max_hp": max_hp,
+			"alive": true,
+			"rel": 75 if fac == "aliada" else (-100 if fac == "hostil" else 10),
+			"ofertas": cd.get("ofertas", []).duplicate(true),
+			"botin": cd.get("botin_campamento", {}).duplicate(),
+			"recruited": false,
+			"raid_t": raid_interval * (0.85 + 0.3 * rng.randf()),
+		}
+		communities.append(comm)
+		var ng := int(cd.get("guardias", 2))
+		for gk in ng:
+			var ang := TAU * float(gk) / maxf(float(ng), 1.0)
+			var gp := cp + Vector2(cos(ang), sin(ang)) * 2.4
+			_spawn_npc(ci, gp, cp, fac, false)
+		ci += 1
+
+func _spawn_npc(comm_idx: int, p: Vector2, home_p: Vector2, faction: String, is_raider: bool) -> int:
+	var id := _next_npc_id
+	_next_npc_id += 1
+	var max_hp := 85.0 if is_raider else 110.0
+	npcs.append({
+		"id": id,
+		"cid": comm_idx,
+		"pos": p,
+		"home": home_p,
+		"hp": max_hp,
+		"max_hp": max_hp,
+		"alive": true,
+		"faction": faction,
+		"dmg": 11.0 if faction == "hostil" else 13.0,
+		"range": 6.5,
+		"cd": rng.randf() * 0.5,
+		"is_raider": is_raider,
+	})
+	return id
 
 # ---------------------------------------------------------------- consultas
 
@@ -364,6 +498,32 @@ func explored_percent() -> float:
 	for v in explored:
 		n += v
 	return 100.0 * n / float(explored.size())
+
+func day_fraction() -> float:
+	var cd: Dictionary = bal.get("ciclo_dia", {})
+	var dur := maxf(float(cd.get("duracion_segundos", 240.0)), 1.0)
+	return fposmod(day_time / dur, 1.0)
+
+func day_number() -> int:
+	var cd: Dictionary = bal.get("ciclo_dia", {})
+	var dur := maxf(float(cd.get("duracion_segundos", 240.0)), 1.0)
+	return 1 + int(floor(day_time / dur))
+
+func is_night() -> bool:
+	var cd: Dictionary = bal.get("ciclo_dia", {})
+	if not cd.get("habilitado", false):
+		return false
+	var f := day_fraction()
+	return f >= float(cd.get("noche_desde", 0.65)) and f < float(cd.get("noche_hasta", 0.98))
+
+func clock_string() -> String:
+	var h_float := day_fraction() * 24.0
+	var hh := int(h_float) % 24
+	var mm := int((h_float - floor(h_float)) * 60.0) % 60
+	return "%02d:%02d" % [hh, mm]
+
+func has_ammo_bench() -> bool:
+	return grid.has_piece("mesa_municion")
 
 func capacity(c: Character) -> float:
 	var cap: float = bal["comunidad"]["capacidad_base"]
@@ -465,15 +625,32 @@ func fury_level() -> int:
 			lvl += 1
 	return lvl
 
+func active_pause_allowed() -> bool:
+	return bool(bal.get("jugador", {}).get("pausa_activa_habilitada", true))
+
 # ---------------------------------------------------------------- comandos
 
-func _assign(c: Character, order: Dictionary) -> void:
-	for k in grid.operators.keys():
-		if grid.operators[k] == c.id:
-			grid.operators.erase(k)
-	c.set_order(order)
+func _assign(c: Character, order: Dictionary, queue: bool = false) -> void:
+	if not queue:
+		for k in grid.operators.keys():
+			if grid.operators[k] == c.id:
+				grid.operators.erase(k)
+		c.set_order(order, true)
+	else:
+		c.enqueue_order(order)
 
-func cmd_move(cids: Array, dest: Vector2) -> void:
+func _finish_order(c: Character) -> void:
+	if c.order_queue.is_empty():
+		c.set_order({"type": "idle"}, true)
+		return
+	var next_o: Dictionary = c.order_queue.pop_front()
+	c.set_order(next_o, false)
+	if next_o["type"] == "move":
+		_plan(c, next_o["dest"])
+	elif next_o["type"] == "attack_move":
+		_plan(c, next_o["dest"])
+
+func cmd_move(cids: Array, dest: Vector2, queue: bool = false) -> void:
 	var n := cids.size()
 	for k in n:
 		var c := chars[cids[k]]
@@ -483,10 +660,12 @@ func cmd_move(cids: Array, dest: Vector2) -> void:
 		if n > 1:
 			var a := TAU * k / n
 			off = Vector2(cos(a), sin(a)) * 0.9
-		_assign(c, {"type": "move"})
-		_plan(c, dest + off)
+		var goal := dest + off
+		_assign(c, {"type": "move", "dest": goal}, queue)
+		if not queue or c.order_queue.is_empty() and c.order["type"] == "move" and c.path.is_empty():
+			_plan(c, goal)
 
-func cmd_attack_move(cids: Array, dest: Vector2) -> void:
+func cmd_attack_move(cids: Array, dest: Vector2, queue: bool = false) -> void:
 	var n := cids.size()
 	for k in n:
 		var c := chars[cids[k]]
@@ -496,13 +675,20 @@ func cmd_attack_move(cids: Array, dest: Vector2) -> void:
 		if n > 1:
 			var a := TAU * k / n
 			off = Vector2(cos(a), sin(a)) * 0.9
-		_assign(c, {"type": "attack_move", "dest": dest + off})
-		_plan(c, dest + off)
+		var goal := dest + off
+		_assign(c, {"type": "attack_move", "dest": goal}, queue)
+		if not queue or c.order_queue.is_empty() and c.order["type"] == "attack_move" and c.path.is_empty():
+			_plan(c, goal)
 
-func cmd_attack(cids: Array, zombie_uid: int) -> void:
+func cmd_attack(cids: Array, zombie_uid: int, queue: bool = false) -> void:
 	for id in cids:
 		if chars[id].alive:
-			_assign(chars[id], {"type": "attack", "uid": zombie_uid})
+			_assign(chars[id], {"type": "attack", "uid": zombie_uid}, queue)
+
+func cmd_attack_npc(cids: Array, npc_id: int, queue: bool = false) -> void:
+	for id in cids:
+		if chars[id].alive:
+			_assign(chars[id], {"type": "attack_npc", "nid": npc_id}, queue)
 
 func cmd_hold(cids: Array) -> void:
 	for id in cids:
@@ -514,12 +700,12 @@ func cmd_hold(cids: Array) -> void:
 			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		_assign(c, {"type": "hold"})
 
-func cmd_loot(cids: Array, container_id: int) -> void:
+func cmd_loot(cids: Array, container_id: int, queue: bool = false) -> void:
 	if not containers.has(container_id):
 		return
 	for id in cids:
 		if chars[id].alive:
-			_assign(chars[id], {"type": "loot", "cid": container_id})
+			_assign(chars[id], {"type": "loot", "cid": container_id}, queue)
 
 func cmd_recruit(cids: Array, recruit_id: int) -> String:
 	if cids.is_empty():
@@ -531,7 +717,7 @@ func cmd_recruit(cids: Array, recruit_id: int) -> String:
 	return ""
 
 ## Devuelve "" si salió bien o el motivo.
-func cmd_build(cids: Array, cell: Vector2i, piece_id: String) -> String:
+func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = false) -> String:
 	if not grid.defs.has(piece_id):
 		return "pieza_desconocida"
 	var d: Dictionary = grid.defs[piece_id]
@@ -556,18 +742,18 @@ func cmd_build(cids: Array, cell: Vector2i, piece_id: String) -> String:
 	_pay(d["costo"])
 	grid.start_blueprint(cell, piece_id)
 	for c in builders:
-		_assign(c, {"type": "build", "i": grid.idx(cell.x, cell.y)})
+		_assign(c, {"type": "build", "i": grid.idx(cell.x, cell.y)}, queue)
 	return ""
 
-func cmd_help_build(cids: Array, cell: Vector2i) -> void:
+func cmd_help_build(cids: Array, cell: Vector2i, queue: bool = false) -> void:
 	var i := grid.idx(cell.x, cell.y)
 	if not grid.blueprints.has(i):
 		return
 	for id in cids:
 		if chars[id].alive:
-			_assign(chars[id], {"type": "build", "i": i})
+			_assign(chars[id], {"type": "build", "i": i}, queue)
 
-func cmd_upgrade(cids: Array, cell: Vector2i) -> String:
+func cmd_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> String:
 	var err := grid.can_upgrade(cell)
 	if err != "":
 		return err
@@ -585,24 +771,24 @@ func cmd_upgrade(cids: Array, cell: Vector2i) -> String:
 	_pay(cost)
 	grid.start_upgrade(cell)
 	for c in builders:
-		_assign(c, {"type": "upgrade", "i": i})
+		_assign(c, {"type": "upgrade", "i": i}, queue)
 	return ""
 
-func cmd_help_upgrade(cids: Array, cell: Vector2i) -> void:
+func cmd_help_upgrade(cids: Array, cell: Vector2i, queue: bool = false) -> void:
 	var i := grid.idx(cell.x, cell.y)
 	if not grid.upgrades.has(i):
 		return
 	for id in cids:
 		if chars[id].alive:
-			_assign(chars[id], {"type": "upgrade", "i": i})
+			_assign(chars[id], {"type": "upgrade", "i": i}, queue)
 
-func cmd_repair(cids: Array, cell: Vector2i, chain: bool = false) -> void:
+func cmd_repair(cids: Array, cell: Vector2i, chain: bool = false, queue: bool = false) -> void:
 	var i := grid.idx(cell.x, cell.y)
 	if grid.piece[i] == "":
 		return
 	for id in cids:
 		if chars[id].alive:
-			_assign(chars[id], {"type": "repair", "i": i, "chain": chain})
+			_assign(chars[id], {"type": "repair", "i": i, "chain": chain}, queue)
 
 func cmd_repair_damaged(cids: Array) -> String:
 	var any_alive := false
@@ -643,7 +829,7 @@ func cmd_operate(cid: int, cell: Vector2i) -> String:
 	return ""
 
 ## Fundar un puesto avanzado: el sitio debe estar limpio de zombies y se pagan materiales al llegar.
-func cmd_found(cids: Array, site_id: int) -> String:
+func cmd_found(cids: Array, site_id: int, queue: bool = false) -> String:
 	if cids.is_empty():
 		return "sin_personaje"
 	var s: Dictionary = sites[site_id]
@@ -655,7 +841,7 @@ func cmd_found(cids: Array, site_id: int) -> String:
 		return "sin_materiales"
 	if not chars[cids[0]].alive:
 		return "muerto"
-	_assign(chars[cids[0]], {"type": "found", "site": site_id})
+	_assign(chars[cids[0]], {"type": "found", "site": site_id}, queue)
 	return ""
 
 func cmd_demolish(cell: Vector2i) -> bool:
@@ -722,6 +908,165 @@ func cmd_equip(cid: int, item_id: String) -> String:
 		inventory.append(old)
 	return ""
 
+func cmd_unequip(cid: int, slot: String) -> String:
+	var c := chars[cid]
+	if not c.alive:
+		return "muerto"
+	var old := ""
+	match slot:
+		"arma":
+			old = c.weapon
+			c.weapon = ""
+		"armadura":
+			old = c.armor
+			c.armor = ""
+		"mochila":
+			old = c.pack
+			c.pack = ""
+	if old == "":
+		return "vacio"
+	inventory.append(old)
+	return ""
+
+func cmd_drop_loot(cid: int, res_key: String, amount: int = 1) -> bool:
+	var c := chars[cid]
+	if not c.alive or amount <= 0:
+		return false
+	if c.loot.has(res_key):
+		var drop := mini(int(c.loot[res_key]), amount)
+		c.loot[res_key] -= drop
+		if c.loot[res_key] <= 0:
+			c.loot.erase(res_key)
+		return true
+	if c.ammo.has(res_key):
+		var drop := mini(int(c.ammo[res_key]), amount)
+		c.ammo[res_key] -= drop
+		if c.ammo[res_key] <= 0:
+			c.ammo.erase(res_key)
+		return true
+	return false
+
+func cmd_craft_ammo(ammo_id: String) -> String:
+	if not has_ammo_bench():
+		return "requiere_banco"
+	for rec in data["equipo"].get("recetas_municion", []):
+		if rec["id"] == ammo_id:
+			var cost: Dictionary = rec["costo"]
+			if not can_afford(cost):
+				return "sin_materiales"
+			_pay(cost)
+			reserve[ammo_id] = reserve.get(ammo_id, 0) + int(rec["cantidad"])
+			sfx.emit("craft")
+			return ""
+	return "receta_desconocida"
+
+func _char_near_community(comm: Dictionary) -> bool:
+	var reach := float(bal.get("comunidades_ia", {}).get("alcance_interaccion", 6.0)) + float(comm["radio"])
+	for c in alive_chars():
+		if c.pos.distance_to(comm["pos"]) <= reach:
+			return true
+	return false
+
+func cmd_trade(comm_idx: int, offer_idx: int) -> String:
+	if comm_idx < 0 or comm_idx >= communities.size():
+		return "invalida"
+	var comm: Dictionary = communities[comm_idx]
+	if not comm["alive"]:
+		return "destruida"
+	if comm["faction"] == "hostil":
+		return "hostil"
+	if not _char_near_community(comm):
+		return "muy_lejos"
+	var offers: Array = comm["ofertas"]
+	if offer_idx < 0 or offer_idx >= offers.size():
+		return "invalida"
+	var of: Dictionary = offers[offer_idx]
+	if not can_afford(of["dar"]):
+		return "sin_recursos"
+	_pay(of["dar"])
+	for k in of["recibir"]:
+		reserve[k] = reserve.get(k, 0) + int(of["recibir"][k])
+	comm["rel"] = mini(100, int(comm["rel"]) + 5)
+	if comm["faction"] == "neutral" and int(comm["rel"]) >= 40:
+		comm["faction"] = "aliada"
+		for npc in npcs:
+			if npc["cid"] == comm_idx:
+				npc["faction"] = "aliada"
+		alert.emit("%s ahora es aliada" % comm["nombre"], 0)
+	sfx.emit("trade")
+	community_updated.emit(comm_idx)
+	return ""
+
+func cmd_gift_community(comm_idx: int) -> String:
+	if comm_idx < 0 or comm_idx >= communities.size():
+		return "invalida"
+	var comm: Dictionary = communities[comm_idx]
+	if not comm["alive"] or comm["faction"] == "hostil":
+		return "hostil"
+	if not _char_near_community(comm):
+		return "muy_lejos"
+	var cost := {"materiales": 15}
+	if not can_afford(cost):
+		return "sin_materiales"
+	_pay(cost)
+	comm["rel"] = mini(100, int(comm["rel"]) + 25)
+	if comm["faction"] == "neutral" and int(comm["rel"]) >= 40:
+		comm["faction"] = "aliada"
+		for npc in npcs:
+			if npc["cid"] == comm_idx:
+				npc["faction"] = "aliada"
+		alert.emit("%s ahora es tu aliada" % comm["nombre"], 0)
+	sfx.emit("trade")
+	community_updated.emit(comm_idx)
+	return ""
+
+func cmd_recruit_community(comm_idx: int) -> String:
+	if comm_idx < 0 or comm_idx >= communities.size():
+		return "invalida"
+	var comm: Dictionary = communities[comm_idx]
+	if not comm["alive"]:
+		return "destruida"
+	if comm["faction"] != "aliada":
+		return "requiere_aliada"
+	if comm["recruited"]:
+		return "ya_reclutado"
+	if not _char_near_community(comm):
+		return "muy_lejos"
+	if alive_chars().size() >= bal["comunidad"]["max_personajes"]:
+		return "comunidad_llena"
+	var cost: Dictionary = bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"materiales": 20, "comida": 6})
+	if not can_afford(cost):
+		return "sin_recursos"
+	_pay(cost)
+	comm["recruited"] = true
+	var spec: Dictionary = data["personajes"]["reclutas"]
+	var pool: Array = spec["tipos_arma_posibles"].duplicate()
+	var doms: Array = []
+	for _k in rng.randi_range(2, 3):
+		if pool.is_empty():
+			break
+		doms.append(pool.pop_at(rng.randi() % pool.size()))
+	if not doms.has("cuerpo_a_cuerpo"):
+		doms.append("cuerpo_a_cuerpo")
+	var nc := Character.new()
+	nc.id = chars.size()
+	nc.char_name = "Aliado %d" % (nc.id + 1)
+	nc.max_hp = rng.randi_range(95, 130)
+	nc.hp = nc.max_hp
+	nc.dominated = doms
+	nc.manejo_defensas = rng.randi_range(1, 3)
+	nc.pos = comm["pos"] + Vector2(0.0, 2.0)
+	for a in data["equipo"]["armas"]:
+		if a.has("municion") and nc.dominated.has(a["tipo"]):
+			nc.weapon = a["id"]
+			break
+	chars.append(nc)
+	_deposit_t[nc.id] = DEPOSIT_EVERY
+	alert.emit("%s (%s) se unió a tu comunidad" % [nc.char_name, comm["nombre"]], 0)
+	sfx.emit("recruit")
+	community_updated.emit(comm_idx)
+	return ""
+
 func _pay(cost: Dictionary) -> void:
 	for k in cost:
 		reserve[k] -= cost[k]
@@ -733,12 +1078,22 @@ func tick() -> void:
 		return
 	_tick_n += 1
 	game_time += tick_dt
+	day_time += tick_dt
+	var night_now := is_night()
+	if night_now != _was_night:
+		_was_night = night_now
+		day_changed.emit(night_now, day_number())
+		if night_now:
+			alert.emit("Cae la noche (Día %d): baja la visibilidad y los zombies se aceleran" % day_number(), 1)
+		else:
+			alert.emit("Amanece el Día %d" % day_number(), 0)
 	_update_fury()
 	_update_waves()
 	for c in chars:
 		if c.alive:
 			_update_char(c, tick_dt)
 	_update_defenses(tick_dt)
+	_update_communities(tick_dt)
 	var cpos := PackedVector2Array()
 	var calive := PackedByteArray()
 	for c in chars:
@@ -750,6 +1105,10 @@ func tick() -> void:
 		for tp in swarm.trap_log:
 			trap_triggered.emit(tp)
 		swarm.trap_log.clear()
+	if not swarm.boss_death_log.is_empty():
+		for bp in swarm.boss_death_log:
+			_spawn_boss_drop(bp)
+		swarm.boss_death_log.clear()
 	for k in chars.size():
 		if swarm.char_dmg[k] > 0.0 and chars[k].alive:
 			_hurt(chars[k], swarm.char_dmg[k] * (1.0 - armor_reduction(chars[k])))
@@ -762,6 +1121,26 @@ func tick() -> void:
 		_update_fog()
 	if not is_over and alive_chars().is_empty():
 		_end("Murieron todos los personajes")
+
+func _spawn_boss_drop(p: Vector2) -> void:
+	var cont := LootContainer.new()
+	cont.id = _next_container_id
+	_next_container_id += 1
+	cont.pos = p
+	cont.lugar = "deposito_militar"
+	cont.is_body = true
+	cont.body_name = "Botín de Titán"
+	cont.resources = {"materiales": rng.randi_range(12, 22), "medicina": rng.randi_range(1, 3)}
+	cont.ammo = {"balas_rifle": rng.randi_range(10, 20), "cartuchos": rng.randi_range(8, 14)}
+	var gear_pool: Array = []
+	for a in data["equipo"]["armas"]:
+		gear_pool.append(a["id"])
+	for ar in data["equipo"]["armaduras"]:
+		gear_pool.append(ar["id"])
+	if not gear_pool.is_empty():
+		cont.items.append(gear_pool[rng.randi() % gear_pool.size()])
+	containers[cont.id] = cont
+	alert.emit("¡Titán abatido! Soltó un botín valioso", 0)
 
 func _recompute_field() -> void:
 	field.recompute(grid, _break_ref, _factor_romper)
@@ -791,6 +1170,13 @@ func _update_fury() -> void:
 		for key in ["o", "m"]:
 			sw[key][0] += extra * f["despues_del_ultimo"]["suma_velocidad"]
 			sw[key][1] += extra * f["despues_del_ultimo"]["suma_danio"]
+	if is_night():
+		var cd: Dictionary = bal["ciclo_dia"]
+		var ns := float(cd.get("velocidad_zombie_noche", 1.15))
+		var nd := float(cd.get("danio_zombie_noche", 1.1))
+		for key in ["o", "m"]:
+			sw[key][0] *= ns
+			sw[key][1] *= nd
 	swarm.mult_speed = [sw["o"][0], sw["m"][0]]
 	swarm.mult_dmg = [sw["o"][1], sw["m"][1]]
 
@@ -798,7 +1184,10 @@ func _update_waves() -> void:
 	var cd := next_wave_t - game_time
 	if not wave_warned and cd <= warning_time():
 		wave_warned = true
-		alert.emit("¡Oleada %d en camino desde el %s! Volvé a la base" % [wave_n + 1, wave_direction_name()], 1)
+		if bool(bal["oleadas"].get("ocultar_direccion", false)):
+			alert.emit("¡Oleada %d en camino! Volvé a la base" % [wave_n + 1], 1)
+		else:
+			alert.emit("¡Oleada %d en camino desde el %s! Volvé a la base" % [wave_n + 1, wave_direction_name()], 1)
 	if cd <= 0.0:
 		_spawn_wave()
 
@@ -816,10 +1205,18 @@ func _spawn_wave() -> void:
 		costs[t["id"]] = t["costo_amenaza"]
 	var n := 0
 	var dir_name := wave_direction_name()
+	var next_num := wave_n + 1
+	var boss_start := int(ol.get("jefe_desde_oleada", 4))
+	var boss_every := int(ol.get("jefe_cada_oleadas", 2))
+	var spawn_boss := next_num >= boss_start and ((next_num - boss_start) % maxi(boss_every, 1) == 0)
+	if spawn_boss and costs.has("titan"):
+		spawn_sector("titan", 1, next_wave_angle, 0.35)
+		budget = maxf(budget - float(costs["titan"]) * 0.5, 1.0)
+		n += 1
 	while n < 400:
 		var allowed := {}
 		for k in weights:
-			if weights[k] > 0 and costs[k] <= budget:
+			if weights[k] > 0 and costs.has(k) and costs[k] <= budget:
 				allowed[k] = weights[k]
 		if allowed.is_empty():
 			break
@@ -827,14 +1224,26 @@ func _spawn_wave() -> void:
 		budget -= costs[t]
 		spawn_sector(t, 1, next_wave_angle, 0.72)
 		n += 1
-	wave_n += 1
+	wave_n = next_num
 	last_wave_size = n
 	next_wave_t += ol["intervalo_base"]
 	next_wave_angle = rng.randf() * TAU
 	wave_warned = false
 	sfx.emit("wave")
 	wave_started.emit(wave_n, n)
-	alert.emit("¡Llegó la oleada %d desde el %s! (%d zombies)" % [wave_n, dir_name, n], 2)
+	if spawn_boss:
+		alert.emit("¡Un Titán lidera la oleada %d (%d zombies)!" % [wave_n, n], 2)
+	elif bool(ol.get("ocultar_direccion", false)):
+		alert.emit("¡Llegó la oleada %d! (%d zombies)" % [wave_n, n], 2)
+	else:
+		alert.emit("¡Llegó la oleada %d desde el %s! (%d zombies)" % [wave_n, dir_name, n], 2)
+
+func _walkable_spawn_pos(p: Vector2) -> Vector2:
+	var c := world_cell(p)
+	if not grid.is_terrain_blocked(grid.idx(c.x, c.y)):
+		return p
+	var free := _free_cell_near(c)
+	return Vector2(free) + Vector2(0.5, 0.5)
 
 ## Aparecen `n` zombies de oleada en un sector angular alrededor de la central.
 func spawn_sector(type_id: String, n: int, center_angle: float, half_arc: float = 0.72) -> void:
@@ -845,7 +1254,7 @@ func spawn_sector(type_id: String, n: int, center_angle: float, half_arc: float 
 		var p := c + Vector2(cos(a), sin(a)) * r
 		p.x = clampf(p.x, 0.5, grid.width - 0.5)
 		p.y = clampf(p.y, 0.5, grid.height - 0.5)
-		swarm.add(type_id, p, ZombieSwarm.Mode.WAVE)
+		swarm.add(type_id, _walkable_spawn_pos(p), ZombieSwarm.Mode.WAVE)
 
 ## Aparecen `n` zombies de oleada en el anillo alrededor de la central (decisión 51).
 func spawn_ring(type_id: String, n: int) -> void:
@@ -870,6 +1279,7 @@ func _kill(c: Character) -> void:
 	cont.lugar = "cuerpo"
 	cont.is_body = true
 	cont.body_name = c.char_name
+	cont.reanimate_in = float(bal["zombies"].get("reanimacion_cuerpo_seg", -1.0))
 	cont.resources = c.loot.duplicate()
 	cont.ammo = c.ammo.duplicate()
 	for it in [c.weapon, c.armor, c.pack]:
@@ -885,6 +1295,152 @@ func _kill(c: Character) -> void:
 	alert.emit("%s murió" % c.char_name, 2)
 	char_died.emit(c.id)
 
+# ------------------------------------------------------------ comunidades IA y NPCs
+
+func _update_communities(dt: float) -> void:
+	if communities.is_empty():
+		return
+	var ccfg: Dictionary = bal.get("comunidades_ia", {})
+	var aggro_r := float(ccfg.get("radio_agresion_hostil", 13.0))
+	var raid_interval := float(ccfg.get("intervalo_incursion", 260.0))
+	for comm in communities:
+		if not comm["alive"]:
+			continue
+		if comm["faction"] == "hostil":
+			comm["raid_t"] -= dt
+			if comm["raid_t"] <= 0.0:
+				comm["raid_t"] = raid_interval
+				for _rk in 2:
+					var off := Vector2(rng.randf_range(-2.0, 2.0), rng.randf_range(-2.0, 2.0))
+					_spawn_npc(comm["idx"], _walkable_spawn_pos(comm["pos"] + off), comm["pos"], "hostil", true)
+				alert.emit("¡Incursión de %s rumbo a tu base!" % comm["nombre"], 2)
+	for npc in npcs:
+		if not npc["alive"]:
+			continue
+		npc["cd"] = maxf(float(npc["cd"]) - dt, 0.0)
+		var np: Vector2 = npc["pos"]
+		var fac: String = npc["faction"]
+		var tgt_char: Character = null
+		var best_cd := aggro_r * aggro_r
+		if fac == "hostil":
+			for ch in alive_chars():
+				var d2 := np.distance_squared_to(ch.pos)
+				if d2 < best_cd:
+					best_cd = d2
+					tgt_char = ch
+		var z_uid := swarm.nearest_uid(np, float(npc["range"]) + 2.5)
+		if tgt_char != null:
+			var d := np.distance_to(tgt_char.pos)
+			if d <= float(npc["range"]):
+				if npc["cd"] <= 0.0:
+					npc["cd"] = 0.85
+					shot.emit(np, tgt_char.pos, true)
+					shot_kind.emit(np, tgt_char.pos, "rifle")
+					_hurt(tgt_char, float(npc["dmg"]) * (1.0 - armor_reduction(tgt_char)))
+			else:
+				_move_npc_step(npc, tgt_char.pos, 2.5 * dt)
+		elif z_uid >= 0:
+			var zi := swarm.index_of(z_uid)
+			if zi >= 0:
+				var zp := swarm.pos[zi]
+				if np.distance_to(zp) <= float(npc["range"]):
+					if npc["cd"] <= 0.0:
+						npc["cd"] = 0.85
+						shot.emit(np, zp, true)
+						shot_kind.emit(np, zp, "pistol")
+						zombie_hit.emit(zp, float(npc["dmg"]))
+						swarm.damage_uid(z_uid, float(npc["dmg"]))
+				else:
+					_move_npc_step(npc, zp, 2.2 * dt)
+		elif npc["is_raider"]:
+			var cpos := central_pos()
+			if np.distance_to(cpos) <= float(npc["range"]):
+				if npc["cd"] <= 0.0:
+					npc["cd"] = 0.9
+					shot.emit(np, cpos, true)
+					shot_kind.emit(np, cpos, "rifle")
+					grid.damage(grid.central_idx, float(npc["dmg"]))
+			else:
+				_move_npc_step(npc, cpos, 2.3 * dt)
+		else:
+			var home: Vector2 = npc["home"]
+			if np.distance_to(home) > 3.5:
+				_move_npc_step(npc, home, 1.8 * dt)
+
+func _move_npc_step(npc: Dictionary, goal: Vector2, step: float) -> void:
+	var np: Vector2 = npc["pos"]
+	var to := goal - np
+	var d := to.length()
+	if d < 0.1:
+		return
+	var cand := np + to * (minf(step, d) / d)
+	var cc := world_cell(cand)
+	if not grid.is_terrain_blocked(grid.idx(cc.x, cc.y)):
+		npc["pos"] = cand
+
+func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
+	for npc in npcs:
+		if npc["id"] == npc_id and npc["alive"]:
+			var comm: Dictionary = communities[npc["cid"]]
+			if comm["faction"] == "neutral":
+				comm["faction"] = "hostil"
+				comm["rel"] = -100
+				for n2 in npcs:
+					if n2["cid"] == comm["idx"]:
+						n2["faction"] = "hostil"
+				alert.emit("¡%s ahora es hostil por tu ataque!" % comm["nombre"], 2)
+				community_updated.emit(comm["idx"])
+			elif comm["faction"] == "aliada" and attacker_cid >= 0:
+				comm["faction"] = "hostil"
+				comm["rel"] = -100
+				for n2 in npcs:
+					if n2["cid"] == comm["idx"]:
+						n2["faction"] = "hostil"
+				alert.emit("¡Rompiste la alianza con %s!" % comm["nombre"], 2)
+				community_updated.emit(comm["idx"])
+			npc["hp"] -= amount
+			if npc["hp"] <= 0.0:
+				npc["hp"] = 0.0
+				npc["alive"] = false
+				var cont := LootContainer.new()
+				cont.id = _next_container_id
+				_next_container_id += 1
+				cont.pos = npc["pos"]
+				cont.lugar = "comisaria"
+				cont.is_body = true
+				cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
+				cont.ammo = {"balas_pistola": rng.randi_range(6, 12)}
+				cont.resources = {"materiales": rng.randi_range(3, 7), "comida": rng.randi_range(1, 3)}
+				containers[cont.id] = cont
+				sfx.emit("death")
+				_check_community_defeated(comm)
+			return
+
+func _check_community_defeated(comm: Dictionary) -> void:
+	if not comm["alive"] or comm["faction"] != "hostil":
+		return
+	for npc in npcs:
+		if npc["cid"] == comm["idx"] and npc["alive"] and not npc["is_raider"]:
+			return
+	comm["alive"] = false
+	comm["hp"] = 0.0
+	var botin: Dictionary = comm.get("botin", {})
+	if not botin.is_empty():
+		var cont := LootContainer.new()
+		cont.id = _next_container_id
+		_next_container_id += 1
+		cont.pos = comm["pos"]
+		cont.lugar = "deposito_militar"
+		for k in botin:
+			if ammo_weight.has(k):
+				cont.ammo[k] = int(botin[k])
+			else:
+				cont.resources[k] = int(botin[k])
+		cont.items = ["rifle"]
+		containers[cont.id] = cont
+	alert.emit("¡Desmantelaste el campamento %s!" % comm["nombre"], 0)
+	community_updated.emit(comm["idx"])
+
 # ------------------------------------------------------------ personajes
 
 func _update_char(c: Character, dt: float) -> void:
@@ -898,11 +1454,13 @@ func _update_char(c: Character, dt: float) -> void:
 			_reactive_fire(c, false)
 		"move":
 			if _walk(c, dt):
-				c.set_order({"type": "idle"})
+				_finish_order(c)
 		"attack_move":
 			_do_attack_move(c, dt)
 		"attack":
 			_do_attack(c, dt)
+		"attack_npc":
+			_do_attack_npc(c, dt)
 		"loot":
 			_do_loot(c, dt)
 		"build":
@@ -965,7 +1523,7 @@ func _plan(c: Character, dest: Vector2) -> void:
 func _free_cell_near(cell: Vector2i) -> Vector2i:
 	if grid.in_bounds(cell.x, cell.y) and not nav.is_point_solid(cell):
 		return cell
-	for r in range(1, 6):
+	for r in range(1, 8):
 		var best := cell
 		var bd := INF
 		for dy in range(-r, r + 1):
@@ -1010,6 +1568,17 @@ func _approach(c: Character, dt: float, target: Vector2, reach: float) -> bool:
 	_walk(c, dt)
 	return c.pos.distance_to(target) <= reach
 
+func _nearest_hostile_npc(p: Vector2, radius: float) -> Dictionary:
+	var best := {}
+	var bd := radius * radius
+	for npc in npcs:
+		if npc["alive"] and npc["faction"] == "hostil":
+			var d2 := p.distance_squared_to(npc["pos"])
+			if d2 < bd:
+				bd = d2
+				best = npc
+	return best
+
 func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
 	c.retreat_t -= tick_dt
 	var st := weapon_stats(c)
@@ -1032,6 +1601,23 @@ func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
 	var u := swarm.nearest_uid(c.pos, st["alcance"] + 0.3)
 	if u >= 0:
 		_fire(c, u, st)
+		return
+	var hnpc := _nearest_hostile_npc(c.pos, st["alcance"] + 0.3)
+	if not hnpc.is_empty():
+		_fire_npc(c, hnpc, st)
+
+func _shot_fx_kind(st: Dictionary) -> String:
+	if st["alcance"] <= 1.6:
+		return "melee"
+	var pellets: int = st.get("perdigones", 1)
+	var mtype: String = st["municion"]
+	if pellets > 1:
+		return "shotgun"
+	if mtype == "balas_rifle":
+		return "rifle"
+	if mtype == "flechas":
+		return "bow"
+	return "pistol"
 
 func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var zi := swarm.index_of(zombie_uid)
@@ -1047,10 +1633,7 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var dir := zp - c.pos
 	var pellets: int = st.get("perdigones", 1)
 	var kb: float = st.get("empuje", 0.0)
-	var skind := "melee"
-	if st["alcance"] > 1.6:
-		var mtype: String = st["municion"]
-		skind = "shotgun" if pellets > 1 else ("rifle" if mtype == "balas_rifle" else ("bow" if mtype == "flechas" else "pistol"))
+	var skind := _shot_fx_kind(st)
 	if pellets > 1:
 		var hits := swarm.uids_in_cone(c.pos, dir, st["alcance"] + 0.5, st.get("dispersion", 0.55), pellets)
 		if hits.is_empty():
@@ -1073,6 +1656,20 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 		if kb > 0.0:
 			swarm.knockback_uid(zombie_uid, dir, kb, grid)
 
+func _fire_npc(c: Character, npc: Dictionary, st: Dictionary) -> void:
+	var np: Vector2 = npc["pos"]
+	c.cooldown = 1.0 / st["cadencia"]
+	if st["municion"] != "":
+		c.ammo[st["municion"]] -= 1
+		if c.ammo[st["municion"]] <= 0:
+			c.ammo.erase(st["municion"])
+			alert.emit("%s se quedó sin munición" % c.char_name, 1)
+	var skind := _shot_fx_kind(st)
+	shot.emit(c.pos, np, st["alcance"] > 1.6)
+	shot_kind.emit(c.pos, np, skind)
+	zombie_hit.emit(np, st["danio"])
+	_damage_npc(npc["id"], st["danio"], c.id)
+
 func _do_attack_move(c: Character, dt: float) -> void:
 	var st := weapon_stats(c)
 	var u := swarm.nearest_uid(c.pos, st["alcance"] + 0.3)
@@ -1080,20 +1677,25 @@ func _do_attack_move(c: Character, dt: float) -> void:
 		if c.cooldown <= 0.0:
 			_fire(c, u, st)
 		return
+	var hnpc := _nearest_hostile_npc(c.pos, st["alcance"] + 0.3)
+	if not hnpc.is_empty():
+		if c.cooldown <= 0.0:
+			_fire_npc(c, hnpc, st)
+		return
 	var dest: Vector2 = c.order["dest"]
 	if c.repath_t <= 0.0 or c.path_i >= c.path.size():
 		if c.pos.distance_to(dest) <= 0.45:
-			c.set_order({"type": "idle"})
+			_finish_order(c)
 			return
 		_plan(c, dest)
 		c.repath_t = 0.6
 	if _walk(c, dt) and c.pos.distance_to(dest) <= 0.5:
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 
 func _do_attack(c: Character, dt: float) -> void:
 	var zi := swarm.index_of(c.order["uid"])
 	if zi < 0:
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	var zp := swarm.pos[zi]
 	var st := weapon_stats(c)
@@ -1105,10 +1707,29 @@ func _do_attack(c: Character, dt: float) -> void:
 	else:
 		_approach(c, dt, zp, st["alcance"])
 
+func _do_attack_npc(c: Character, dt: float) -> void:
+	var nid: int = c.order["nid"]
+	var tgt := {}
+	for n in npcs:
+		if n["id"] == nid and n["alive"]:
+			tgt = n
+			break
+	if tgt.is_empty():
+		_finish_order(c)
+		return
+	var st := weapon_stats(c)
+	if c.pos.distance_to(tgt["pos"]) <= st["alcance"] + 0.3:
+		c.path = PackedVector2Array()
+		c.path_i = 0
+		if c.cooldown <= 0.0:
+			_fire_npc(c, tgt, st)
+	else:
+		_approach(c, dt, tgt["pos"], st["alcance"])
+
 func _do_loot(c: Character, dt: float) -> void:
 	var cid: int = c.order["cid"]
 	if not containers.has(cid):
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	var cont: LootContainer = containers[cid]
 	if not _approach(c, dt, cont.pos, bal["jugador"]["alcance_saqueo"]):
@@ -1117,7 +1738,7 @@ func _do_loot(c: Character, dt: float) -> void:
 	if c.work < bal["jugador"]["tiempo_saqueo"]:
 		return
 	_take_from(c, cont)
-	c.set_order({"type": "idle"})
+	_finish_order(c)
 
 func _take_from(c: Character, cont: LootContainer) -> void:
 	var pr: Dictionary = data["equipo"]["peso_recursos"]
@@ -1161,7 +1782,7 @@ func _take_from(c: Character, cont: LootContainer) -> void:
 func _do_build(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
 	if not grid.blueprints.has(i):
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	var cell := grid.cell_of(i)
 	if not _approach(c, dt, Vector2(cell) + Vector2(0.5, 0.5), bal["construccion"]["alcance_personaje"] - 0.2):
@@ -1175,12 +1796,12 @@ func _do_build(c: Character, dt: float) -> void:
 		var bpid: String = bp["id"]
 		grid.finish_blueprint(i)
 		piece_built.emit(bcell, bpid)
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 
 func _do_upgrade(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
 	if not grid.upgrades.has(i) or grid.piece[i] == "":
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	var cell := grid.cell_of(i)
 	if not _approach(c, dt, Vector2(cell) + Vector2(0.5, 0.5), bal["construccion"]["alcance_personaje"] - 0.2):
@@ -1193,7 +1814,7 @@ func _do_upgrade(c: Character, dt: float) -> void:
 		sfx.emit("upgrade")
 		var next_id := grid.finish_upgrade(i)
 		piece_built.emit(cell, next_id)
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 
 func _do_repair(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
@@ -1202,9 +1823,9 @@ func _do_repair(c: Character, dt: float) -> void:
 		if c.order.get("chain", false):
 			var next := _next_damaged_idx()
 			if next >= 0:
-				c.set_order({"type": "repair", "i": next, "chain": true})
+				c.set_order({"type": "repair", "i": next, "chain": true}, false)
 				return
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	var cell := grid.cell_of(i)
 	if not _approach(c, dt, Vector2(cell) + Vector2(0.5, 0.5), bal["construccion"]["alcance_personaje"] - 0.2):
@@ -1215,7 +1836,7 @@ func _do_repair(c: Character, dt: float) -> void:
 	while c.repair_acc >= 1.0:
 		if reserve.get("materiales", 0) < 1:
 			alert.emit("Sin materiales para reparar", 1)
-			c.set_order({"type": "idle"})
+			_finish_order(c)
 			return
 		reserve["materiales"] -= 1
 		c.repair_acc -= 1.0
@@ -1224,7 +1845,7 @@ func _do_repair(c: Character, dt: float) -> void:
 func _do_operate(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
 	if grid.piece[i] == "":
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	var cell := grid.cell_of(i)
 	var tower_center := Vector2(cell) + Vector2(0.5, 0.5)
@@ -1238,7 +1859,7 @@ func _do_operate(c: Character, dt: float) -> void:
 func _do_found(c: Character, dt: float) -> void:
 	var s: Dictionary = sites[c.order["site"]]
 	if s["founded"]:
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	if not _approach(c, dt, s["pos"], 2.2):
 		return
@@ -1255,12 +1876,12 @@ func _do_found(c: Character, dt: float) -> void:
 		s["founded"] = true
 		alert.emit("Fundaste el puesto avanzado: %s" % s["nombre"], 0)
 		sfx.emit("recruit")
-	c.set_order({"type": "idle"})
+	_finish_order(c)
 
 func _do_recruit(c: Character, dt: float) -> void:
 	var r: Dictionary = recruits[c.order["rid"]]
 	if r["taken"]:
-		c.set_order({"type": "idle"})
+		_finish_order(c)
 		return
 	if not _approach(c, dt, r["pos"], bal["reclutamiento"]["alcance"]):
 		return
@@ -1284,7 +1905,7 @@ func _do_recruit(c: Character, dt: float) -> void:
 		_deposit_t[nc.id] = DEPOSIT_EVERY
 		alert.emit("%s se unió a la comunidad" % nc.char_name, 0)
 		sfx.emit("recruit")
-	c.set_order({"type": "idle"})
+	_finish_order(c)
 
 # -------------------------------------------------------- defensas y mundo
 
@@ -1298,10 +1919,18 @@ func _update_defenses(dt: float) -> void:
 		if d.get("requiere_operador", false):
 			if not grid.operators.has(i) or not chars[grid.operators[i]].alive:
 				continue
+		var ammo_cost := int(d.get("consumo_municion", 0))
+		if ammo_cost > 0:
+			var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
+			if reserve.get(ammo_key, 0) < ammo_cost:
+				continue
 		var cell := grid.cell_of(i)
 		var p := Vector2(cell) + Vector2(0.5, 0.5)
 		var u := swarm.nearest_uid(p, d["alcance"])
 		if u >= 0:
+			if ammo_cost > 0:
+				var ammo_key := str(d.get("tipo_municion", "balas_pistola"))
+				reserve[ammo_key] -= ammo_cost
 			var zi := swarm.index_of(u)
 			var dmg: float = d["danio"]
 			if d.get("requiere_operador", false):
@@ -1350,8 +1979,15 @@ func is_starving() -> bool:
 	return _starving
 
 func _update_containers(dt: float) -> void:
-	for cid in containers:
+	for cid in containers.keys():
 		var c: LootContainer = containers[cid]
+		if c.is_body and c.reanimate_in > 0.0:
+			c.reanimate_in -= dt
+			if c.reanimate_in <= 0.0:
+				c.reanimate_in = -1.0
+				swarm.add("corredor", _walkable_spawn_pos(c.pos), ZombieSwarm.Mode.MAP, c.pos, 6.0)
+				alert.emit("¡El cuerpo de %s se reanimó!" % c.body_name, 2)
+			continue
 		if c.restock_in < 0.0:
 			continue
 		var near := false
@@ -1381,7 +2017,9 @@ func _mark_circle(cx: int, cy: int, r: float) -> void:
 
 func _update_fog() -> void:
 	visible.fill(0)
-	var vr: float = bal["exploracion"]["vision_personaje"]
+	var vr := float(bal["exploracion"]["vision_personaje"])
+	if is_night():
+		vr *= float(bal.get("ciclo_dia", {}).get("vision_noche_factor", 0.62))
 	for c in chars:
 		if c.alive:
 			var cc := cell_of(c.pos)
@@ -1391,6 +2029,10 @@ func _update_fog() -> void:
 		if s["founded"]:
 			var sc := world_cell(s["pos"])
 			_mark_circle(sc.x, sc.y, 10.0)
+	for li in _lights:
+		var lc := grid.cell_of(li)
+		var r := float(grid.defs[grid.piece[li]].get("radio_luz", 10.0))
+		_mark_circle(lc.x, lc.y, r)
 	for i in visible.size():
 		if visible[i] == 1:
 			explored[i] = 1

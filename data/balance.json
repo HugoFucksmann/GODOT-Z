@@ -1,5 +1,5 @@
 {
-  "_nota": "Valores provisorios para el hito 1. Tiempos en segundos, distancias en tiles. Todo se calibra con el prototipo.",
+  "_nota": "Configuracion completa del juego. Tiempos en segundos, distancias en tiles.",
   "comunidad": {"max_personajes": 6, "personajes_iniciales": 2, "capacidad_base": 20},
   "reserva_inicial": {"materiales": 60, "comida": 20, "agua": 20, "medicina": 2, "balas_pistola": 40, "cartuchos": 20, "balas_rifle": 0, "flechas": 0},
   "hambre_sed": {"consumo_comida_por_personaje_cada": 60, "consumo_agua_por_personaje_cada": 60, "umbral": 0, "perdida_vida_por_segundo": 1},
@@ -7,23 +7,36 @@
   "construccion": {"alcance_personaje": 2, "obra_vida_relativa": 0.25},
   "bases": {
     "central": {"vida": 1500, "radio_construccion": 12, "radio_deposito": 6},
-    "puesto":  {"vida": 600,  "radio_construccion": 8,  "radio_deposito": 3, "max_puestos": 3, "costo_fundar": [{"materiales": 30}, {"materiales": 60}, {"materiales": 90}]}
+    "puesto":  {"vida": 600,  "radio_construccion": 8,  "radio_deposito": 3, "max_puestos": 2, "costo_fundar": [{"materiales": 30}, {"materiales": 60}]}
   },
   "mundo": {"ancho": 256, "alto": 256, "ticks_por_segundo": 30, "margen_campo_costos": 6},
-  "jugador": {"velocidad": 3.2, "tiempo_saqueo": 2.0, "municion_max_por_tipo": 30, "reparar_hp_por_segundo": 15, "alcance_saqueo": 1.6, "inicio_pausado": false, "retroceso_reactivo": true, "retroceso_vida_bajo": 0.6, "retroceso_distancia": 2.5},
+  "ciclo_dia": {
+    "habilitado": true,
+    "duracion_segundos": 240.0,
+    "inicio_fraccion": 0.2,
+    "noche_desde": 0.65,
+    "noche_hasta": 0.98,
+    "vision_noche_factor": 0.62,
+    "velocidad_zombie_noche": 1.16,
+    "danio_zombie_noche": 1.12
+  },
+  "jugador": {"velocidad": 3.2, "tiempo_saqueo": 2.0, "municion_max_por_tipo": 30, "reparar_hp_por_segundo": 15, "alcance_saqueo": 1.6, "inicio_pausado": false, "pausa_activa_habilitada": true, "retroceso_reactivo": true, "retroceso_vida_bajo": 0.6, "retroceso_distancia": 2.5},
   "reclutamiento": {"alcance": 1.6},
-  "zombies": {"factor_romper": 1.0, "danio_referencia_romper": 10},
+  "zombies": {"factor_romper": 1.0, "danio_referencia_romper": 10, "reanimacion_cuerpo_seg": 90.0},
   "oleadas": {
     "primera": 150,
     "intervalo_base": 180,
     "aviso": {"inicial": 60, "minimo": 20},
+    "ocultar_direccion": false,
     "radio_anillo": 40,
     "radio_ataque_personajes_cercanos": 2,
+    "jefe_desde_oleada": 4,
+    "jefe_cada_oleadas": 2,
     "presupuesto": {"base_inicial": 3, "crecimiento_por_minuto": 1.5, "factor_progreso": 0.25},
     "mezcla_por_minuto": [
-      {"desde": 0,  "pesos": {"caminante": 100, "corredor": 0,  "bruto": 0}},
-      {"desde": 10, "pesos": {"caminante": 70,  "corredor": 25, "bruto": 5}},
-      {"desde": 20, "pesos": {"caminante": 50,  "corredor": 30, "bruto": 20}}
+      {"desde": 0,  "pesos": {"caminante": 100, "corredor": 0,  "bruto": 0,  "acechador": 0}},
+      {"desde": 8,  "pesos": {"caminante": 68,  "corredor": 24, "bruto": 5,  "acechador": 3}},
+      {"desde": 18, "pesos": {"caminante": 45,  "corredor": 28, "bruto": 17, "acechador": 10}}
     ]
   },
   "furia": {
@@ -35,5 +48,11 @@
     "despues_del_ultimo": {"cada_minutos": 10, "suma_velocidad": 0.05, "suma_danio": 0.15}
   },
   "progreso_pesos": {"base": 0.1, "personaje": 5, "equipamiento": 0.5, "exploracion_por_porcentaje": 0.2, "puesto": 15},
-  "exploracion": {"vision_personaje": 8, "reposicion_botin_pausa_si_hay_personajes_cerca": true}
+  "exploracion": {"vision_personaje": 8, "reposicion_botin_pausa_si_hay_personajes_cerca": true},
+  "comunidades_ia": {
+    "alcance_interaccion": 6.0,
+    "radio_agresion_hostil": 13.0,
+    "intervalo_incursion": 260.0,
+    "costo_reclutar_aliado": {"materiales": 20, "comida": 6}
+  }
 }

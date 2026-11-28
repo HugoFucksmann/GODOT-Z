@@ -36,19 +36,19 @@ Todo ocurre en tiempo real. No hay condición de victoria: el objetivo es sobrev
 - El jugador decide con quién sale a explorar (solo o con los que quiera); los demás quedan donde los dejó.
 - Todos los personajes pueden hacer lo mismo (construir, saquear, combatir). Se diferencian por vida, armas que dominan, manejo de defensas y equipamiento (detalle en `11_PERSONAJES.md`).
 - El jugador cambia libremente entre ellos. Los personajes no recolectan recursos por su cuenta: el botín sale del saqueo.
-- Reclutar desde otras comunidades: por definir (post-MVP).
+- Reclutar desde otras comunidades: es posible subir la relación mediante trueques o regalos y reclutar aliados con recursos (`balance.json`).
 - Máximo de personajes: 6 (valor configurable en `data/`, no fijo en el código).
 - Muerte permanente: un personaje muerto no vuelve.
-- Cualquier personaje que muere deja un cuerpo con su equipamiento e inventario, hasta que otro lo saquee.
+- Cualquier personaje que muere deja un cuerpo con su equipamiento e inventario, hasta que otro lo saquee o se reanime como zombie tras un tiempo (`reanimacion_cuerpo_seg`).
 - Si muere uno, se sigue con los demás. Derrota: mueren todos los de la comunidad o cae la base central.
 
 ## Control
-- Cámara libre; selección individual, múltiple y por grupo.
+- Cámara libre; selección individual, múltiple y por grupo (`Ctrl+1..9` / `Alt+1..9`).
 - Cambio libre entre personajes.
-- Los personajes que no controlás quedan donde los dejaste (en la base, en un puesto o donde sea). Solos solo atacan o disparan a los zombies que se acercan.
-- Órdenes: mover, atacar, construir, saquear, ocupar puesto.
+- Los personajes que no controlás quedan donde los dejaste (en la base, en un puesto o donde sea). Solos atacan o disparan a los zombies que se acercan (y pueden mantener posición en modo guardia `K`).
+- Órdenes: mover, atacar, atacar en movimiento (`Shift+clic derecho`), cola de órdenes (`Ctrl+clic derecho`), construir, reparar, saquear, ocupar puesto.
 - Construir no pausa el juego (decisión 62).
-- Pausa activa: se puede pausar para dar órdenes. Se arranca con ella y se evalúa quitarla más adelante.
+- Pausa activa: se puede pausar para dar órdenes (configurable en `balance.json` y opciones).
 
-## Por definir
-Ver la lista maestra en `DECISIONES.md`.
+## Referencias
+Ver `DECISIONES.md` para el registro completo de reglas.

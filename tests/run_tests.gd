@@ -57,6 +57,12 @@ func _init() -> void:
 	test_expanded_map_and_assets_manifest()
 	test_guard_stance_and_directional_waves()
 	test_defense_upgrades_and_trap_events()
+	test_rivers_bridges_and_building_walls()
+	test_day_night_cycle_and_floodlight()
+	test_boss_wave_and_reanimation()
+	test_ammo_bench_turret_ammo_unequip_and_queue()
+	test_communities_diplomacy_trade_and_raids()
+	test_world_save_v2()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -608,4 +614,150 @@ func test_defense_upgrades_and_trap_events() -> void:
 	check(trap_hits[0] > 0 and w.swarm.trap_kills > 0, "trampa emite evento trap_triggered y registra trap_kills")
 	var w2 := WorldSave.from_dict(_data, WorldSave.to_dict(w))
 	check(w2.swarm.trap_kills == w.swarm.trap_kills, "persiste trap_kills en WorldSave")
+
+func test_rivers_bridges_and_building_walls() -> void:
+	print("ríos, puentes y muros de edificios")
+	var w := World.new(_data, 81)
+	var g := w.grid
+	check(g.terrain[g.idx(72, 46)] == Grid.TERRAIN_WATER and g.is_terrain_blocked(g.idx(72, 46)), "río bloquea paso y construcción")
+	check(w.nav.is_point_solid(Vector2i(72, 46)), "río es sólido para pathfinding")
+	check(g.terrain[g.idx(74, 126)] == Grid.TERRAIN_BRIDGE and not g.is_terrain_blocked(g.idx(74, 126)), "puente habilita cruce sobre el río")
+	check(not w.nav.is_point_solid(Vector2i(74, 126)), "puente transitable en nav")
+	check(g.can_build(Vector2i(72, 46), "barricada") != "", "no permite construir sobre terreno bloqueado/río")
+	var b0: Dictionary = w.buildings[0]
+	var r: Rect2i = b0["rect"]
+	var wall_cell := Vector2i(r.position.x, r.position.y)
+	var door_cell := Vector2i(r.position.x + r.size.x / 2, r.end.y - 1)
+	check(g.terrain[g.idx(wall_cell.x, wall_cell.y)] == Grid.TERRAIN_WALL, "borde de edificio queda como muro sólido")
+	check(g.terrain[g.idx(door_cell.x, door_cell.y)] == Grid.TERRAIN_OPEN, "edificio mantiene puerta sur abierta")
+
+func test_day_night_cycle_and_floodlight() -> void:
+	print("ciclo día/noche y foco de luz")
+	var w := _bare_world()
+	check(not w.is_night() and w.day_number() == 1, "inicia de día en Día 1")
+	var changed := [false]
+	w.day_changed.connect(func(night_now, _d): changed[0] = night_now)
+	var dur := float(w.bal["ciclo_dia"]["duracion_segundos"])
+	w.day_time = dur * 0.72
+	w.tick()
+	check(w.is_night() and changed[0], "cambia a noche y emite señal day_changed")
+	check(w.swarm.mult_speed[0] > 1.05 and w.swarm.mult_dmg[0] > 1.05, "zombies aceleran y pegan más de noche")
+	var c := w.grid.central
+	var fc := Vector2i(c.x + 11, c.y)
+	w.grid.place(fc, "foco")
+	for _t in 8:
+		w.tick()
+	check(w.cell_visible(Vector2i(fc.x + 6, fc.y)), "foco mantiene visibilidad alrededor durante la noche")
+
+func test_boss_wave_and_reanimation() -> void:
+	print("oleadas de jefe titán y reanimación de cuerpos")
+	var w := World.new(_data, 83, false, false)
+	w.wave_n = 3 # próxima es la 4 (jefe_desde_oleada = 4)
+	w.game_time = w.next_wave_t
+	w.tick()
+	var titan_uid := -1
+	for i in w.swarm.count:
+		if w.swarm.is_boss(i):
+			titan_uid = w.swarm.uid[i]
+			break
+	check(titan_uid >= 0, "oleada 4 genera jefe titán")
+	w.swarm.damage_uid(titan_uid, 99999.0)
+	w.tick()
+	var has_boss_drop := false
+	for cid in w.containers:
+		if w.containers[cid].body_name.contains("Titán"):
+			has_boss_drop = true
+			break
+	check(has_boss_drop, "al caer el titán deja contenedor de botín especial")
+	# Reanimación de cuerpo caído
+	w.swarm.clear()
+	w._hurt(w.chars[0], 9999.0)
+	var body_cont: LootContainer = null
+	for cid in w.containers:
+		if w.containers[cid].is_body and w.containers[cid].body_name == w.chars[0].char_name:
+			body_cont = w.containers[cid]
+			break
+	check(body_cont != null and body_cont.reanimate_in > 0.0, "cuerpo caído programa reanimación")
+	body_cont.reanimate_in = 0.01
+	w.tick()
+	check(w.swarm.count == 1 and w.swarm.type_ids[w.swarm.kind[0]] == "corredor", "cuerpo sin saquear se reanima como corredor")
+
+func test_ammo_bench_turret_ammo_unequip_and_queue() -> void:
+	print("banco de munición, consumo en torretas, desequipar y cola de órdenes")
+	var w := World.new(_data, 89, false, false)
+	w.reserve["materiales"] = 80
+	check(w.cmd_craft_ammo("balas_pistola") == "requiere_banco", "no fabrica munición sin Banco de munición")
+	var c := w.grid.central
+	check(w.grid.place(Vector2i(c.x + 2, c.y), "mesa_municion") == "" and w.has_ammo_bench(), "coloca Banco de munición")
+	var b0: int = w.reserve.get("balas_pistola", 0)
+	check(w.cmd_craft_ammo("balas_pistola") == "", "fabrica balas de pistola")
+	check(w.reserve["balas_pistola"] == b0 + 12, "suma munición fabricada a la reserva")
+	# Desequipar y soltar carga
+	check(w.cmd_unequip(0, "arma") == "" and w.chars[0].weapon == "" and w.inventory.has("pistola"), "desequipa arma al inventario común")
+	w.chars[0].loot = {"materiales": 5}
+	check(w.cmd_drop_loot(0, "materiales", 3) and w.chars[0].loot.get("materiales", 0) == 2, "suelta carga de la mochila")
+	# Cola de órdenes
+	var p1 := Vector2(c) + Vector2(6.5, 0.5)
+	var p2 := Vector2(c) + Vector2(6.5, 5.5)
+	w.cmd_move([1], p1, false)
+	w.cmd_move([1], p2, true)
+	check(w.chars[1].order_queue.size() == 1, "encola orden secundaria con queue=true")
+	_run(w, 600, func(): return w.chars[1].is_idle())
+	check(w.chars[1].pos.distance_to(p2) < 0.8, "completa órdenes en secuencia hasta el destino final")
+	# Consumo opcional de munición en torreta
+	var tc := Vector2i(c.x + 3, c.y + 1)
+	w.grid.place(tc, "torreta")
+	var prev_cost: int = int(w.grid.defs["torreta"].get("consumo_municion", 0))
+	w.grid.defs["torreta"]["consumo_municion"] = 2
+	w.reserve["balas_pistola"] = 10
+	w.swarm.add("caminante", Vector2(tc.x + 2.5, tc.y + 0.5))
+	_run(w, 90, func(): return w.reserve["balas_pistola"] < 10)
+	check(w.reserve["balas_pistola"] == 8, "torreta con consumo_municion descuenta balas de la reserva")
+	w.grid.defs["torreta"]["consumo_municion"] = prev_cost
+
+func test_communities_diplomacy_trade_and_raids() -> void:
+	print("comunidades IA, trueque, regalos, reclutamiento y combate hostil")
+	var w := World.new(_data, 97)
+	check(w.communities.size() >= 3, "carga comunidades aliada, neutral y hostil (%d)" % w.communities.size())
+	var neutral_idx := -1
+	var hostile_idx := -1
+	for cm in w.communities:
+		if cm["faction"] == "neutral":
+			neutral_idx = cm["idx"]
+		elif cm["faction"] == "hostil":
+			hostile_idx = cm["idx"]
+	check(neutral_idx >= 0 and hostile_idx >= 0, "hay comunidad neutral y hostil")
+	var ncomm: Dictionary = w.communities[neutral_idx]
+	check(w.cmd_trade(neutral_idx, 0) == "muy_lejos", "trueque exige personaje cerca")
+	w.chars[0].pos = ncomm["pos"] + Vector2(1.5, 0.0)
+	w.reserve["materiales"] = 120
+	w.reserve["comida"] = 40
+	var rifle_before: int = w.reserve.get("balas_rifle", 0)
+	check(w.cmd_trade(neutral_idx, 0) == "" and w.reserve.get("balas_rifle", 0) > rifle_before, "realiza trueque con comunidad neutral")
+	check(w.cmd_gift_community(neutral_idx) == "" and w.cmd_gift_community(neutral_idx) == "", "regala materiales para subir relación")
+	check(ncomm["faction"] == "aliada", "comunidad neutral pasa a aliada al subir relación")
+	var chars_before := w.chars.size()
+	check(w.cmd_recruit_community(neutral_idx) == "" and w.chars.size() == chars_before + 1, "recluta aliado de comunidad amiga")
+	# Desmantelar campamento hostil eliminando sus guardias
+	var hcomm: Dictionary = w.communities[hostile_idx]
+	for npc in w.npcs.duplicate():
+		if npc["cid"] == hostile_idx and npc["alive"]:
+			w._damage_npc(npc["id"], 9999.0, 0)
+	check(not hcomm["alive"], "desmantela campamento hostil al caer sus guardias")
+
+func test_world_save_v2() -> void:
+	print("guardado WorldSave v2 completo")
+	var w := World.new(_data, 101)
+	w.day_time = 180.0
+	w._was_night = w.is_night()
+	w.cmd_move([0], w.central_pos() + Vector2(4, 0), false)
+	w.cmd_move([0], w.central_pos() + Vector2(8, 0), true)
+	var d := WorldSave.to_dict(w, {"hotbar": ["foco"]})
+	check(int(d["v"]) == 2 and d.has("ui"), "serializa versión 2 y estado de UI")
+	var w2 := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(d)))
+	check(absf(w2.day_time - w.day_time) < 0.01 and w2.is_night() == w.is_night(), "persiste ciclo día/noche")
+	check(w2.communities.size() == w.communities.size() and w2.npcs.size() == w.npcs.size(), "persiste comunidades IA y NPCs")
+	check(w2.chars[0].order_queue.size() == 1, "persiste cola de órdenes")
+	check(w2.grid.terrain[w2.grid.idx(72, 46)] == Grid.TERRAIN_WATER, "reconstruye terreno de ríos al cargar")
+
 

@@ -1,5 +1,5 @@
 {
-  "_nota": "Mapa ampliado 256x256 hecho a mano. Incluye puntos de interes con nombre, red de carreteras (asfalto/tierra), rio occidental con puente, sitios de puestos avanzados y reclutas.",
+  "_nota": "Mapa 256x256 completo: puntos de interes, carreteras, rio con puente, sitios de puestos, reclutas y otras comunidades IA.",
   "ancho": 256,
   "alto": 256,
   "central": [128, 128],
@@ -28,6 +28,47 @@
     {"pos": [84, 150]},
     {"pos": [48, 202]},
     {"pos": [204, 60]}
+  ],
+  "comunidades": [
+    {
+      "id": "refugio_esperanza",
+      "nombre": "Refugio Esperanza",
+      "faccion": "aliada",
+      "pos": [156, 92],
+      "radio": 7.0,
+      "vida": 900,
+      "guardias": 2,
+      "ofertas": [
+        {"dar": {"materiales": 10}, "recibir": {"comida": 8, "agua": 8}},
+        {"dar": {"comida": 12},     "recibir": {"materiales": 12}},
+        {"dar": {"materiales": 15}, "recibir": {"medicina": 2}},
+        {"dar": {"materiales": 12}, "recibir": {"balas_pistola": 24, "cartuchos": 8}}
+      ]
+    },
+    {
+      "id": "caravana_valle",
+      "nombre": "Caravana del Valle",
+      "faccion": "neutral",
+      "pos": [98, 192],
+      "radio": 6.5,
+      "vida": 750,
+      "guardias": 2,
+      "ofertas": [
+        {"dar": {"comida": 10},     "recibir": {"balas_rifle": 14}},
+        {"dar": {"agua": 10},       "recibir": {"flechas": 16}},
+        {"dar": {"materiales": 20}, "recibir": {"medicina": 2, "balas_pistola": 16}}
+      ]
+    },
+    {
+      "id": "saqueadores_hierro",
+      "nombre": "Saqueadores del Hierro",
+      "faccion": "hostil",
+      "pos": [50, 56],
+      "radio": 8.0,
+      "vida": 850,
+      "guardias": 3,
+      "botin_campamento": {"materiales": 45, "comida": 15, "agua": 15, "medicina": 3, "balas_rifle": 24, "cartuchos": 16}
+    }
   ],
   "rios": [
     {"ancho": 4.2, "puntos": [[64, 2], [72, 46], [76, 88], [74, 126], [70, 166], [82, 212], [90, 254]]}

@@ -18,8 +18,10 @@
     "torre_vigia_piedra": {"path": "res://assets/models/piezas/torre_vigia_piedra.glb", "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.96},
     "torreta":            {"path": "res://assets/models/piezas/torreta.glb",            "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.88},
     "torreta_pesada":     {"path": "res://assets/models/piezas/torreta_pesada.glb",     "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.92},
+    "foco":               {"path": "res://assets/models/piezas/foco.glb",               "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.85},
     "huerto":           {"path": "res://assets/models/piezas/huerto.glb",           "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.92},
-    "pozo":             {"path": "res://assets/models/piezas/pozo.glb",             "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.88}
+    "pozo":             {"path": "res://assets/models/piezas/pozo.glb",             "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.88},
+    "mesa_municion":    {"path": "res://assets/models/piezas/mesa_municion.glb",    "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0], "fit_tile": 0.9}
   },
   "edificios": {
     "casa":              {"path": "res://assets/models/edificios/casa.glb",              "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
@@ -35,9 +37,12 @@
   "entidades": {
     "superviviente": {"path": "res://assets/models/entidades/superviviente.glb", "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
     "recluta":       {"path": "res://assets/models/entidades/recluta.glb",       "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
+    "npc":           {"path": "res://assets/models/entidades/npc.glb",           "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
     "caminante":     {"path": "res://assets/models/entidades/caminante.glb",     "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
     "corredor":      {"path": "res://assets/models/entidades/corredor.glb",      "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
-    "bruto":         {"path": "res://assets/models/entidades/bruto.glb",         "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]}
+    "bruto":         {"path": "res://assets/models/entidades/bruto.glb",         "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
+    "acechador":     {"path": "res://assets/models/entidades/acechador.glb",     "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
+    "titan":         {"path": "res://assets/models/entidades/titan.glb",         "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]}
   },
   "props": {
     "caja":          {"path": "res://assets/models/props/caja.glb",          "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
