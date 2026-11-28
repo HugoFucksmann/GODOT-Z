@@ -1,24 +1,30 @@
 class_name WorldView
-extends Node2D
-## Vista del mundo: dibuja el estado del core (vista 3/4 procedural, ver art.gd), maneja la
-## cámara, la selección y las órdenes. Todo el dibujo vive en esta clase y en Art.
+extends Node3D
+## Vista 3D del mundo: proyecta el estado del core (grilla lógica 2D) al espacio 3D (x, altura, z),
+## maneja cámara RTS 3D, iluminación, niebla de guerra, selección y órdenes.
 
 signal equipment_toggled
 signal help_toggled
+signal build_menu_toggled
+signal hotbar_changed
 signal order_failed(text: String)
 
-const TILE := 40.0
-const CHAR_SCALE := 1.35
-const KIND_SCALE := [1.3, 1.2, 1.75]
+const TILE := 2.0
+const CHAR_SCALE := 1.0
+const KIND_SCALE := [1.0, 0.92, 1.38]
 const CHAR_COLORS := [Color(0.25, 0.55, 0.9), Color(0.9, 0.55, 0.15), Color(0.65, 0.4, 0.85), Color(0.3, 0.75, 0.5), Color(0.9, 0.35, 0.45), Color(0.85, 0.8, 0.3)]
 const HAIR_COLORS := [Color(0.2, 0.12, 0.07), Color(0.55, 0.35, 0.12), Color(0.1, 0.1, 0.12), Color(0.7, 0.6, 0.3), Color(0.35, 0.15, 0.1), Color(0.5, 0.5, 0.5)]
-const BUILD_ORDER := ["barricada", "muro_madera", "muro_metal", "puerta_madera", "trampa_pinchos", "torre_vigia", "torreta", "huerto", "pozo"]
+const BUILD_ORDER := ["barricada", "muro_madera", "muro_piedra", "muro_metal", "puerta_madera", "trampa_pinchos", "alambre_puas", "torre_vigia", "torreta"]
+const MAX_ZOMBIES_PER_KIND := 600
+const MAX_DECALS := 160
 
 const GROUND_SHADER := """
-shader_type canvas_item;
-uniform vec2 map_px;
+shader_type spatial;
+uniform vec2 map_size;
 uniform vec2 base_center;
 uniform float base_r;
+uniform sampler2D fog_tex : filter_linear, repeat_disable;
+
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
 	vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -29,22 +35,32 @@ float fbm(vec2 p) {
 	for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
 	return v;
 }
+
 void fragment() {
-	vec2 wp = UV * map_px;
-	float n = fbm(wp / 140.0);
-	float n2 = fbm(wp / 22.0 + 7.0);
-	float n3 = fbm(wp / 6.0 + 19.0);
-	vec3 grass_a = vec3(0.2, 0.3, 0.13);
-	vec3 grass_b = vec3(0.32, 0.42, 0.17);
-	vec3 dry = vec3(0.4, 0.37, 0.2);
+	vec2 wp = UV * map_size;
+	float n = fbm(wp / 7.0);
+	float n2 = fbm(wp / 1.1 + 7.0);
+	float n3 = fbm(wp / 0.3 + 19.0);
+	vec3 grass_a = vec3(0.17, 0.26, 0.11);
+	vec3 grass_b = vec3(0.27, 0.37, 0.15);
+	vec3 dry = vec3(0.36, 0.33, 0.18);
 	vec3 col = mix(grass_a, grass_b, n);
-	col = mix(col, dry, smoothstep(0.55, 0.78, fbm(wp / 260.0 + 30.0)));
+	col = mix(col, dry, smoothstep(0.55, 0.78, fbm(wp / 13.0 + 30.0)));
 	col *= 0.86 + 0.22 * n2 + 0.08 * n3;
 	float d = distance(wp, base_center);
-	float dirt = 1.0 - smoothstep(base_r * 0.75, base_r * 1.1, d + (n2 - 0.5) * 90.0);
-	vec3 soil = vec3(0.45, 0.37, 0.25) * (0.88 + 0.2 * n2 + 0.1 * n3);
+	float dirt = 1.0 - smoothstep(base_r * 0.75, base_r * 1.1, d + (n2 - 0.5) * 4.5);
+	vec3 soil = vec3(0.42, 0.34, 0.23) * (0.88 + 0.2 * n2 + 0.1 * n3);
 	col = mix(col, soil, dirt * 0.92);
-	COLOR = vec4(col, 1.0);
+
+	vec2 fog = texture(fog_tex, UV).rg;
+	if (fog.r < 0.5) {
+		col = vec3(0.025, 0.03, 0.038);
+	} else if (fog.g < 0.5) {
+		col *= 0.42;
+	}
+	ALBEDO = col;
+	ROUGHNESS = 0.94;
+	METALLIC = 0.0;
 }
 """
 
@@ -52,84 +68,311 @@ var world: World
 var selected: Array[int] = []
 var build_piece := ""
 var demolish := false
+var upgrade_mode := false
+var hotbar: Array[String] = []
+var _hotbar_cursor := 0
 var show_help := true
 
-var _cam: Camera2D
+var _cam_pivot: Node3D
+var _cam_arm: Node3D
+var _cam: Camera3D
+var _cam_dist := 28.0
+var _cam_yaw := 0.0
+var _cam_pitch := -54.0
+
 var _fog_tex: ImageTexture
 var _fog_img: Image
 var _fog_version := -1
-var _fx: Array = []                 # {from,to,t,ranged}
-var _box_start := Vector2.ZERO
+var _grid_version := -1
+
+var _box_screen_start := Vector2.ZERO
 var _boxing := false
 var _panning := false
+var _rotating := false
 var _hover := Vector2i.ZERO
 var _msg := ""
 var _msg_t := 0.0
 var _t := 0.0
-var _decor: Array = []              # {p (px), kind, s, v}
-var _roads: Array = []              # PackedVector2Array
-var _decals: Array = []             # {p, age, r}
+
+var _decor_by_kind := {"tree": [], "dead_tree": [], "bush": [], "rock": []}
+var _decor_mm := {}
+var _zombie_mm: Array[MultiMeshInstance3D] = []
+var _decal_mm: MultiMeshInstance3D
+var _decals: Array = []             # {p: Vector2, age: float, r: float}
+var _fx_nodes: Array = []           # {node: Node3D, t: float, dur: float}
+
+var _building_nodes: Array = []
+var _piece_nodes: Dictionary = {}   # cell_idx -> Dictionary
+var _blueprint_nodes: Dictionary = {}
+var _container_nodes: Dictionary = {}
+var _site_nodes: Dictionary = {}
+var _recruit_nodes: Dictionary = {}
+var _char_nodes: Array = []
+
+var _radius_root: Node3D
+var _radius_version := -1
+var _build_grid_mesh: MeshInstance3D
+var _hover_box: MeshInstance3D
+var _hover_mat: StandardMaterial3D
+var _hover_lbl: Label3D
+var _ghost_node: Node3D
+var _ghost_mat: StandardMaterial3D
+var _ghost_id := ""
+var _range_ring: MeshInstance3D
+var _path_mesh: MeshInstance3D
+var _target_rings: Array[MeshInstance3D] = []
+var _zombie_bars: Array = []        # [{"root","fill","mat","w"}]
+var _sel_ctrl: Control
+
+var _we_env: Environment
+var _sun: DirectionalLight3D
+var _poi_labels: Array = []          # [{"node": Label3D, "cell": Vector2i}]
+var _wave_marker: Node3D
+var _wave_lbl: Label3D
+var _base_focus_idx := 0
+var _box_double_click := false
+var _turret_aim: Dictionary = {}     # cell_idx -> float yaw
+
+var _ring_sel_mat: StandardMaterial3D
+var _ring_hold_mat: StandardMaterial3D
+var _crate_full_mat: StandardMaterial3D
+var _crate_empty_mat: StandardMaterial3D
+var _op_head_mats: Array[StandardMaterial3D] = []
+
 var _groups := {}
 var _last_pos := {}
 var _face := {}
 var _moving := {}
+var _last_zpos := {}
 
 func setup(w: World) -> void:
 	world = w
-	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-	_cam = Camera2D.new()
-	_cam.position = world.central_pos() * TILE
-	_cam.zoom = Vector2(0.9, 0.9)
-	add_child(_cam)
-	_fog_img = Image.create(world.grid.width, world.grid.height, false, Image.FORMAT_RGBA8)
+	Art.configure(world.data.get("assets", {}))
+	hotbar.clear()
+	for pid in BUILD_ORDER:
+		if world.grid.defs.has(pid):
+			hotbar.append(pid)
+	_init_shared_mats()
+	_setup_env()
+	_setup_camera()
+	_fog_img = Image.create(world.grid.width, world.grid.height, false, Image.FORMAT_RG8)
 	_fog_tex = ImageTexture.create_from_image(_fog_img)
-	world.shot.connect(func(a, b, r): _fx.append({"from": a, "to": b, "t": 0.0, "ranged": r}))
-	selected = [0]
 	_make_ground()
 	_make_roads()
+	_make_buildings()
 	_make_decor()
+	_make_zombies_mm()
+	_make_decals_mm()
+	_make_sites_and_recruits()
+	_make_overlays()
+	_make_selection_overlay()
+	world.shot_kind.connect(_on_shot_kind)
+	world.zombie_hit.connect(_on_zombie_hit)
+	world.trap_triggered.connect(_on_trap_triggered)
+	world.piece_built.connect(_on_piece_fx.bind(true))
+	world.piece_broken.connect(_on_piece_fx.bind(false))
+	selected = [0]
+	_update_fog_texture()
+	_sync_pieces()
+	_sync_chars()
+
+func _init_shared_mats() -> void:
+	_ring_sel_mat = Art.mat(Color(0.35, 1.0, 0.5, 0.88), 1.0, 0.0, true)
+	_ring_hold_mat = Art.mat(Color(0.35, 0.85, 1.0, 0.92), 1.0, 0.0, true)
+	_crate_full_mat = Art.mat(Color(0.56, 0.38, 0.18))
+	_crate_empty_mat = Art.mat(Color(0.33, 0.28, 0.22))
+	_op_head_mats.clear()
+	for col in CHAR_COLORS:
+		_op_head_mats.append(Art.mat(col))
+
+# ------------------------------------------------------------------ escena 3D
+
+func _setup_env() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.035, 0.045, 0.06)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.24, 0.27, 0.34)
+	env.ambient_light_energy = 0.72
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color(0.06, 0.08, 0.11)
+	env.fog_density = 0.0032
+	env.glow_enabled = true
+	env.glow_intensity = 0.45
+	env.glow_bloom = 0.15
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	_we_env = env
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	_sun = DirectionalLight3D.new()
+	_sun.rotation_degrees = Vector3(-52.0, 34.0, 0.0)
+	_sun.light_color = Color(0.84, 0.88, 0.96)
+	_sun.light_energy = 1.25
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_max_distance = 170.0
+	add_child(_sun)
+
+func _setup_camera() -> void:
+	_cam_pivot = Node3D.new()
+	var c0 := world.central_pos()
+	_cam_pivot.position = Vector3(c0.x * TILE, 0.0, c0.y * TILE)
+	add_child(_cam_pivot)
+
+	_cam_arm = Node3D.new()
+	_cam_arm.rotation_degrees.x = _cam_pitch
+	_cam_pivot.add_child(_cam_arm)
+
+	_cam = Camera3D.new()
+	_cam.fov = 45.0
+	_cam.near = 0.5
+	_cam.far = 360.0
+	_cam.position = Vector3(0.0, 0.0, _cam_dist)
+	_cam.current = true
+	_cam_arm.add_child(_cam)
 
 func _make_ground() -> void:
-	var rect := ColorRect.new()
-	rect.size = Vector2(world.grid.width, world.grid.height) * TILE
-	rect.z_index = -100
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var w := float(world.grid.width) * TILE
+	var h := float(world.grid.height) * TILE
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(w, h)
+	var mi := MeshInstance3D.new()
+	mi.mesh = pm
+	mi.position = Vector3(w * 0.5, 0.0, h * 0.5)
 	var sh := Shader.new()
 	sh.code = GROUND_SHADER
-	var mat := ShaderMaterial.new()
-	mat.shader = sh
-	mat.set_shader_parameter("map_px", rect.size)
-	mat.set_shader_parameter("base_center", world.central_pos() * TILE)
-	mat.set_shader_parameter("base_r", world.grid.build_radius * TILE * 0.55)
-	rect.material = mat
-	add_child(rect)
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("map_size", Vector2(w, h))
+	sm.set_shader_parameter("base_center", world.central_pos() * TILE)
+	sm.set_shader_parameter("base_r", world.grid.build_radius * TILE * 0.55)
+	sm.set_shader_parameter("fog_tex", _fog_tex)
+	mi.material_override = sm
+	add_child(mi)
+
+func _add_strip(st: SurfaceTool, a: Vector2, b: Vector2, half_w: float, y: float, col: Color) -> void:
+	var n := (b - a).orthogonal().normalized() * half_w
+	var v0 := Vector3(a.x - n.x, y, a.y - n.y)
+	var v1 := Vector3(a.x + n.x, y, a.y + n.y)
+	var v2 := Vector3(b.x + n.x, y, b.y + n.y)
+	var v3 := Vector3(b.x - n.x, y, b.y - n.y)
+	Art._quad(st, v0, v1, v2, v3, col)
 
 func _make_roads() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 99
-	var c0 := world.central_pos() * TILE
-	for pt in world.data["mapa"]["puntos"]:
-		var target := Vector2(pt["pos"][0], pt["pos"][1]) * TILE
-		var pts := PackedVector2Array()
-		var steps := 24
-		var dir := (target - c0)
-		var perp := dir.orthogonal().normalized()
-		var wob := rng.randf_range(-1.0, 1.0)
-		for k in range(steps + 1):
-			var f := float(k) / steps
-			pts.append(c0 + dir * f + perp * sin(f * PI * 2.0 * 1.3 + wob * 3.0) * 90.0 * sin(f * PI))
-		_roads.append(pts)
+	var mapa: Dictionary = world.data["mapa"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Ríos
+	for rv in mapa.get("rios", []):
+		var rpts: Array = rv["puntos"]
+		var hw := float(rv.get("ancho", 4.0)) * 0.5 * TILE
+		for k in rpts.size() - 1:
+			var p0 := Vector2(rpts[k][0], rpts[k][1]) * TILE
+			var p1 := Vector2(rpts[k + 1][0], rpts[k + 1][1]) * TILE
+			var steps := 14
+			for s in steps:
+				var f0 := float(s) / steps
+				var f1 := float(s + 1) / steps
+				var a := p0.lerp(p1, f0)
+				var b := p0.lerp(p1, f1)
+				_add_strip(st, a, b, hw + 0.9, 0.014, Color(0.32, 0.29, 0.21))
+				_add_strip(st, a, b, hw, 0.02, Color(0.11, 0.25, 0.36))
+
+	# Carreteras (asfalto principal y caminos de tierra)
+	var carreteras: Array = mapa.get("carreteras", []).duplicate()
+	if carreteras.is_empty():
+		for pt in mapa["puntos"]:
+			carreteras.append({"tipo": "tierra", "puntos": [[world.grid.central.x, world.grid.central.y], pt["pos"]]})
+	for rd in carreteras:
+		var pts_raw: Array = rd["puntos"]
+		var paved := str(rd.get("tipo", "tierra")) == "asfalto"
+		var hw := 1.45 if paved else 0.85
+		var road_col := Color(0.18, 0.19, 0.21) if paved else Color(0.42, 0.34, 0.23)
+		var y := 0.028 if paved else 0.024
+		for idx in pts_raw.size() - 1:
+			var a0 := Vector2(pts_raw[idx][0], pts_raw[idx][1]) * TILE
+			var b0 := Vector2(pts_raw[idx + 1][0], pts_raw[idx + 1][1]) * TILE
+			var dir := b0 - a0
+			var perp := dir.orthogonal().normalized()
+			var steps := maxi(10, int(dir.length() / (TILE * 2.5)))
+			var wob := rng.randf_range(-1.0, 1.0)
+			var sway := 1.2 if paved else 2.8
+			var pts: Array[Vector2] = []
+			for k in range(steps + 1):
+				var f := float(k) / steps
+				pts.append(a0 + dir * f + perp * sin(f * PI * 1.5 + wob * 2.5) * sway * sin(f * PI))
+			for k in steps:
+				_add_strip(st, pts[k], pts[k + 1], hw, y, road_col)
+				if paved and k % 2 == 0:
+					_add_strip(st, pts[k].lerp(pts[k + 1], 0.15), pts[k].lerp(pts[k + 1], 0.85), 0.1, y + 0.005, Color(0.76, 0.66, 0.25))
+
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = Art.vcolor_material()
+	add_child(mi)
+
+	# Puentes sobre el río
+	for br in mapa.get("puentes", []):
+		var bp := Vector2(br["pos"][0], br["pos"][1]) * TILE
+		var bw := float(br.get("largo", 6.0)) * TILE
+		var bd := float(br.get("ancho", 3.2)) * TILE
+		var bridge := Node3D.new()
+		bridge.position = Vector3(bp.x, 0.0, bp.y)
+		bridge.rotation_degrees.y = float(br.get("angulo", 0.0))
+		bridge.add_child(Art._box_node(Vector3(bw, 0.24, bd), Color(0.38, 0.37, 0.35), Vector3(0, 0.12, 0), 0.9))
+		bridge.add_child(Art._box_node(Vector3(bw, 0.45, 0.24), Color(0.45, 0.34, 0.22), Vector3(0, 0.36, bd * 0.5 - 0.12)))
+		bridge.add_child(Art._box_node(Vector3(bw, 0.45, 0.24), Color(0.45, 0.34, 0.22), Vector3(0, 0.36, -bd * 0.5 + 0.12)))
+		add_child(bridge)
+
+	# Etiquetas de distritos/POI visibles al explorar
+	for pt in mapa["puntos"]:
+		if pt.has("nombre"):
+			var lbl := Label3D.new()
+			lbl.text = str(pt["nombre"]).to_upper()
+			var p2 := Vector2(pt["pos"][0], pt["pos"][1])
+			lbl.position = Vector3(p2.x * TILE, 5.2, p2.y * TILE)
+			lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			lbl.font_size = 54
+			lbl.pixel_size = 0.03
+			lbl.modulate = Color(0.95, 0.9, 0.72, 0.9)
+			lbl.outline_size = 10
+			lbl.visible = false
+			add_child(lbl)
+			_poi_labels.append({"node": lbl, "cell": Vector2i(int(p2.x), int(p2.y))})
+
+func _make_buildings() -> void:
+	for b in world.buildings:
+		var binfo := Art.create_building(b["rect"], b["lugar"], TILE)
+		add_child(binfo["root"])
+		_building_nodes.append(binfo)
 
 func _make_decor() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
 	var g := world.grid
+	var mapa: Dictionary = world.data["mapa"]
 	var rects: Array[Rect2] = []
 	for b in world.buildings:
 		var r: Rect2i = b["rect"]
 		rects.append(Rect2(Vector2(r.position), Vector2(r.size)).grow(1.6))
-	var pois: Array = world.data["mapa"]["puntos"]
-	for _i in 1500:
+	var corridors: Array = []
+	for rd in mapa.get("carreteras", []):
+		var rpts: Array = rd["puntos"]
+		for k in rpts.size() - 1:
+			corridors.append([Vector2(rpts[k][0], rpts[k][1]), Vector2(rpts[k + 1][0], rpts[k + 1][1]), 2.6])
+	for rv in mapa.get("rios", []):
+		var vpts: Array = rv["puntos"]
+		for k in vpts.size() - 1:
+			corridors.append([Vector2(vpts[k][0], vpts[k][1]), Vector2(vpts[k + 1][0], vpts[k + 1][1]), 3.5])
+	var pois: Array = mapa["puntos"]
+	var prop_count := maxi(1500, int(g.width * g.height * 0.055))
+	for _i in prop_count:
 		var p := Vector2(rng.randf_range(1.0, g.width - 1.0), rng.randf_range(1.0, g.height - 1.0))
 		if p.distance_to(Vector2(g.central)) < g.build_radius + 3.0:
 			continue
@@ -138,29 +381,200 @@ func _make_decor() -> void:
 			if r.has_point(p):
 				blocked = true
 				break
+		if not blocked:
+			for seg in corridors:
+				if p.distance_to(Geometry2D.get_closest_point_to_segment(p, seg[0], seg[1])) < seg[2]:
+					blocked = true
+					break
 		if blocked:
 			continue
-		# Menos vegetación dentro de las ciudades.
 		var in_poi := false
 		for pt in pois:
 			if p.distance_to(Vector2(pt["pos"][0], pt["pos"][1])) < pt["radio"]:
 				in_poi = true
-		if in_poi and rng.randf() < 0.65:
+		if in_poi and rng.randf() < 0.72:
 			continue
 		var roll := rng.randf()
-		var kind := "tree" if roll < 0.52 else ("bush" if roll < 0.74 else ("rock" if roll < 0.88 else ("dead" if roll < 0.95 else "tree")))
-		_decor.append({"p": p * TILE, "kind": kind, "s": rng.randf_range(0.8, 1.35), "v": rng.randf()})
-	_decor.sort_custom(func(a, b): return a["p"].y < b["p"].y)
+		var kind := "tree" if roll < 0.52 else ("bush" if roll < 0.74 else ("rock" if roll < 0.88 else ("dead_tree" if roll < 0.95 else "tree")))
+		_decor_by_kind[kind].append({"p": p, "s": rng.randf_range(0.85, 1.35), "yaw": rng.randf() * TAU})
+
+	for kind in _decor_by_kind:
+		var list: Array = _decor_by_kind[kind]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = Art.decor_mesh(kind)
+		mm.instance_count = list.size()
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = Art.vcolor_material()
+		add_child(mmi)
+		_decor_mm[kind] = mmi
+
+func _make_zombies_mm() -> void:
+	for k in 3:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = Art.zombie_mesh(k)
+		mm.instance_count = MAX_ZOMBIES_PER_KIND
+		mm.visible_instance_count = 0
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = Art.vcolor_material()
+		add_child(mmi)
+		_zombie_mm.append(mmi)
+
+func _make_decals_mm() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.mesh = Art.disc_mesh()
+	mm.instance_count = MAX_DECALS
+	mm.visible_instance_count = 0
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	var dmat := StandardMaterial3D.new()
+	dmat.vertex_color_use_as_albedo = true
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mmi.material_override = dmat
+	add_child(mmi)
+	_decal_mm = mmi
+
+func _make_sites_and_recruits() -> void:
+	for st in world.sites:
+		var sn := Art.create_site_marker("Sitio: %s" % st["nombre"])
+		sn["root"].position = Vector3(st["pos"].x * TILE, 0.0, st["pos"].y * TILE)
+		add_child(sn["root"])
+		_site_nodes[st["id"]] = sn
+	for r in world.recruits:
+		var rn := Art.create_person(Color(0.55, 0.55, 0.5), Color(0.3, 0.25, 0.2), "Superviviente", true)
+		rn["root"].position = Vector3(r["pos"].x * TILE, 0.0, r["pos"].y * TILE)
+		add_child(rn["root"])
+		_recruit_nodes[r["id"]] = rn
+
+func _make_overlays() -> void:
+	_radius_root = Node3D.new()
+	add_child(_radius_root)
+
+	_build_grid_mesh = MeshInstance3D.new()
+	_build_grid_mesh.visible = false
+	add_child(_build_grid_mesh)
+
+	_hover_box = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(TILE * 0.96, 0.14, TILE * 0.96)
+	_hover_box.mesh = bm
+	_hover_mat = StandardMaterial3D.new()
+	_hover_mat.albedo_color = Color(0.3, 1.0, 0.4, 0.45)
+	_hover_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_hover_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_hover_box.material_override = _hover_mat
+	_hover_box.visible = false
+	add_child(_hover_box)
+
+	_hover_lbl = Label3D.new()
+	_hover_lbl.position = Vector3(0, 1.5, 0)
+	_hover_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_hover_lbl.font_size = 34
+	_hover_lbl.pixel_size = 0.015
+	_hover_lbl.outline_size = 7
+	_hover_box.add_child(_hover_lbl)
+
+	_range_ring = MeshInstance3D.new()
+	_range_ring.mesh = Art.ring_mesh(0.96, 1.0, 64)
+	_range_ring.material_override = Art.mat(Color(0.35, 0.9, 1.0, 0.55), 1.0, 0.0, true)
+	_range_ring.visible = false
+	add_child(_range_ring)
+
+	_path_mesh = MeshInstance3D.new()
+	_path_mesh.material_override = Art.mat(Color(0.45, 1.0, 0.6, 0.6), 1.0, 0.0, true)
+	add_child(_path_mesh)
+
+	for _k in 16:
+		var zb := Art._make_hp_bar(1.15, 0.0)
+		zb["root"].visible = false
+		add_child(zb["root"])
+		_zombie_bars.append(zb)
+
+	_wave_marker = Node3D.new()
+	var wmat := Art.mat(Color(1.0, 0.25, 0.2, 0.85), 0.5, 0.0, true, Color(1.0, 0.2, 0.15), 1.4)
+	var arrow := MeshInstance3D.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	Art._tri(st, Vector3(0.0, 0.15, 1.5), Vector3(-1.3, 0.15, -1.1), Vector3(1.3, 0.15, -1.1), Color.WHITE)
+	st.generate_normals()
+	arrow.mesh = st.commit()
+	arrow.material_override = wmat
+	_wave_marker.add_child(arrow)
+	_wave_lbl = Label3D.new()
+	_wave_lbl.position = Vector3(0.0, 2.2, 0.0)
+	_wave_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_wave_lbl.font_size = 42
+	_wave_lbl.pixel_size = 0.018
+	_wave_lbl.modulate = Color(1.0, 0.35, 0.3)
+	_wave_lbl.outline_size = 9
+	_wave_marker.add_child(_wave_lbl)
+	_wave_marker.visible = false
+	add_child(_wave_marker)
+
+func _make_selection_overlay() -> void:
+	var cl := CanvasLayer.new()
+	cl.layer = 0
+	add_child(cl)
+	_sel_ctrl = Control.new()
+	_sel_ctrl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_sel_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sel_ctrl.draw.connect(_draw_selection_box)
+	cl.add_child(_sel_ctrl)
+
+func _draw_selection_box() -> void:
+	if not _boxing:
+		return
+	var mp := get_viewport().get_mouse_position()
+	var rect := Rect2(_box_screen_start, mp - _box_screen_start).abs()
+	_sel_ctrl.draw_rect(rect, Color(0.4, 0.8, 1.0, 0.16))
+	_sel_ctrl.draw_rect(rect, Color(0.4, 0.8, 1.0, 0.92), false, 1.5)
+
+# ------------------------------------------------------------------ API cámara / selección
+
+func set_zoom(factor: float) -> void:
+	_cam_dist = clampf(25.0 / maxf(factor, 0.2), 10.0, 96.0)
+	if _cam != null:
+		_cam.position = Vector3(0.0, 0.0, _cam_dist)
 
 func camera_center() -> Vector2:
-	return _cam.position / TILE
+	return Vector2(_cam_pivot.position.x / TILE, _cam_pivot.position.z / TILE)
 
 func camera_view_rect() -> Rect2:
-	var sz := get_viewport_rect().size / _cam.zoom / TILE
-	return Rect2(_cam.position / TILE - sz / 2.0, sz)
+	if _cam == null or get_viewport() == null:
+		return Rect2(camera_center() - Vector2(12, 8), Vector2(24, 16))
+	var vp := get_viewport().get_visible_rect().size
+	var ground := Plane(Vector3.UP, 0.0)
+	var min_x := INF
+	var min_z := INF
+	var max_x := -INF
+	var max_z := -INF
+	for corner in [Vector2.ZERO, Vector2(vp.x, 0), Vector2(vp.x, vp.y), Vector2(0, vp.y)]:
+		var ro := _cam.project_ray_origin(corner)
+		var rd := _cam.project_ray_normal(corner)
+		var hit: Variant = ground.intersects_ray(ro, rd)
+		if hit != null:
+			var p3: Vector3 = hit
+			min_x = minf(min_x, p3.x / TILE)
+			max_x = maxf(max_x, p3.x / TILE)
+			min_z = minf(min_z, p3.z / TILE)
+			max_z = maxf(max_z, p3.z / TILE)
+	if min_x == INF or max_x - min_x > 140.0:
+		var c := camera_center()
+		var span := _cam_dist * 0.75 / TILE
+		return Rect2(c - Vector2(span * 1.4, span), Vector2(span * 2.8, span * 2.0))
+	return Rect2(Vector2(min_x, min_z), Vector2(max_x - min_x, max_z - min_z))
 
 func center_on(tile_pos: Vector2) -> void:
-	_cam.position = tile_pos * TILE
+	_cam_pivot.position = Vector3(tile_pos.x * TILE, 0.0, tile_pos.y * TILE)
 
 func flash(text: String) -> void:
 	_msg = text
@@ -184,16 +598,84 @@ func toggle_select(id: int) -> void:
 
 func set_build_piece(id: String) -> void:
 	demolish = false
+	upgrade_mode = false
 	build_piece = "" if build_piece == id else id
 
 func set_demolish(on: bool) -> void:
 	build_piece = ""
+	upgrade_mode = false
 	demolish = on
 
-# ------------------------------------------------------------------ entrada
+func set_upgrade_mode(on: bool) -> void:
+	build_piece = ""
+	demolish = false
+	upgrade_mode = on
+
+func pick_catalog_piece(id: String, slot: int = -1) -> void:
+	if not world.grid.defs.has(id):
+		return
+	if slot >= 0 and slot < hotbar.size():
+		hotbar[slot] = id
+	elif not hotbar.has(id) and not hotbar.is_empty():
+		hotbar[_hotbar_cursor % hotbar.size()] = id
+		_hotbar_cursor = (_hotbar_cursor + 1) % hotbar.size()
+	hotbar_changed.emit()
+	demolish = false
+	upgrade_mode = false
+	build_piece = id
+
+func assign_hotbar_slot(slot: int, id: String) -> void:
+	if slot < 0 or slot >= hotbar.size() or not world.grid.defs.has(id):
+		return
+	hotbar[slot] = id
+	hotbar_changed.emit()
+
+func repair_damaged_selected() -> void:
+	var ids: Array = []
+	for c in selected_chars():
+		ids.append(c.id)
+	_report(world.cmd_repair_damaged(ids))
+
+func hold_selected() -> void:
+	var ids: Array = []
+	for c in selected_chars():
+		ids.append(c.id)
+	if ids.is_empty():
+		flash("Seleccioná un personaje (clic izquierdo)")
+		return
+	world.cmd_hold(ids)
+	flash("Posición de guardia activada")
+
+func cycle_base_focus() -> void:
+	var bases: Array = [{"name": "Base Central", "pos": world.central_pos()}]
+	for s in world.sites:
+		if s["founded"]:
+			bases.append({"name": "Puesto: %s" % s["nombre"], "pos": s["pos"]})
+	if camera_center().distance_to(bases[0]["pos"]) > 6.0 and _base_focus_idx == 0:
+		center_on(bases[0]["pos"])
+		flash(bases[0]["name"])
+		return
+	_base_focus_idx = (_base_focus_idx + 1) % bases.size()
+	var target: Dictionary = bases[_base_focus_idx]
+	center_on(target["pos"])
+	flash(target["name"])
+
+func current_flash() -> String:
+	return _msg if _msg_t > 0.0 else ""
+
+# ------------------------------------------------------------------ entrada 3D
 
 func _mouse_tile() -> Vector2:
-	return get_global_mouse_position() / TILE
+	if _cam == null:
+		return camera_center()
+	var mp := get_viewport().get_mouse_position()
+	var ro := _cam.project_ray_origin(mp)
+	var rd := _cam.project_ray_normal(mp)
+	var hit: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ro, rd)
+	if hit != null:
+		var p3: Vector3 = hit
+		return Vector2(p3.x / TILE, p3.z / TILE)
+	return camera_center()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if world == null:
@@ -203,8 +685,17 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventMouseButton:
 		_on_mouse_button(e)
 	elif e is InputEventMouseMotion:
-		if _panning:
-			_cam.position -= e.relative / _cam.zoom
+		if _rotating:
+			_cam_yaw -= e.relative.x * 0.006
+			_cam_pitch = clampf(_cam_pitch - e.relative.y * 0.25, -78.0, -24.0)
+			_cam_pivot.rotation.y = _cam_yaw
+			_cam_arm.rotation_degrees.x = _cam_pitch
+		elif _panning:
+			var yaw_b := Basis(Vector3.UP, _cam_yaw)
+			var right := yaw_b * Vector3.RIGHT
+			var fwd := yaw_b * Vector3.BACK
+			var speed_scale := _cam_dist * 0.0014
+			_cam_pivot.position -= (right * e.relative.x + fwd * e.relative.y) * speed_scale
 
 func _on_key(e: InputEventKey) -> void:
 	var k := e.keycode
@@ -219,8 +710,8 @@ func _on_key(e: InputEventKey) -> void:
 				for id in _groups[i]:
 					if world.chars[id].alive:
 						selected.append(id)
-		elif i < BUILD_ORDER.size():
-			set_build_piece(BUILD_ORDER[i])
+		elif i < hotbar.size():
+			set_build_piece(hotbar[i])
 	elif k >= KEY_F1 and k <= KEY_F6:
 		var i := k - KEY_F1
 		if i < world.chars.size() and world.chars[i].alive:
@@ -230,15 +721,29 @@ func _on_key(e: InputEventKey) -> void:
 				select_only(i)
 	elif k == KEY_X:
 		set_demolish(not demolish)
+	elif k == KEY_U:
+		set_upgrade_mode(not upgrade_mode)
+	elif k == KEY_G or k == KEY_TAB:
+		build_menu_toggled.emit()
 	elif k == KEY_ESCAPE:
-		if build_piece != "" or demolish:
+		if build_piece != "" or demolish or upgrade_mode:
 			build_piece = ""
 			demolish = false
+			upgrade_mode = false
 			get_viewport().set_input_as_handled()
 	elif k == KEY_C:
 		for c in selected_chars():
 			_report(world.cmd_heal(c.id))
 			break
+	elif k == KEY_V:
+		repair_damaged_selected()
+	elif k == KEY_K:
+		hold_selected()
+	elif k == KEY_0:
+		_cam_yaw = 0.0
+		_cam_pitch = -54.0
+		_cam_pivot.rotation.y = _cam_yaw
+		_cam_arm.rotation_degrees.x = _cam_pitch
 	elif k == KEY_E:
 		equipment_toggled.emit()
 	elif k == KEY_H:
@@ -247,36 +752,49 @@ func _on_key(e: InputEventKey) -> void:
 		selected.clear()
 		for c in world.alive_chars():
 			selected.append(c.id)
-	elif k == KEY_HOME or k == KEY_B:
+	elif k == KEY_HOME:
+		_base_focus_idx = 0
 		center_on(world.central_pos())
+	elif k == KEY_B:
+		cycle_base_focus()
 
 func _on_mouse_button(e: InputEventMouseButton) -> void:
 	match e.button_index:
 		MOUSE_BUTTON_WHEEL_UP:
 			if e.pressed:
-				_cam.zoom = (_cam.zoom * 1.12).clampf(0.35, 2.5)
+				_cam_dist = clampf(_cam_dist / 1.12, 10.0, 96.0)
+				_cam.position.z = _cam_dist
 		MOUSE_BUTTON_WHEEL_DOWN:
 			if e.pressed:
-				_cam.zoom = (_cam.zoom / 1.12).clampf(0.35, 2.5)
+				_cam_dist = clampf(_cam_dist * 1.12, 10.0, 96.0)
+				_cam.position.z = _cam_dist
 		MOUSE_BUTTON_MIDDLE:
-			_panning = e.pressed
+			if e.pressed:
+				_rotating = e.shift_pressed
+				_panning = not e.shift_pressed
+			else:
+				_rotating = false
+				_panning = false
 		MOUSE_BUTTON_LEFT:
 			if e.pressed:
-				if build_piece != "" or demolish:
+				if build_piece != "" or demolish or upgrade_mode:
 					_use_build_tool()
 				else:
 					_boxing = true
-					_box_start = _mouse_tile()
+					_box_double_click = e.double_click
+					_box_screen_start = get_viewport().get_mouse_position()
 			elif _boxing:
 				_boxing = false
-				_finish_selection(e.shift_pressed)
+				_finish_selection(e.shift_pressed, _box_double_click)
+				_box_double_click = false
 		MOUSE_BUTTON_RIGHT:
 			if e.pressed:
-				if build_piece != "" or demolish:
+				if build_piece != "" or demolish or upgrade_mode:
 					build_piece = ""
 					demolish = false
+					upgrade_mode = false
 				else:
-					_context_order(_mouse_tile())
+					_context_order(_mouse_tile(), e.shift_pressed)
 
 func _report(err: String) -> void:
 	if err == "":
@@ -287,6 +805,8 @@ func _report(err: String) -> void:
 		"sin_medicina": "No hay medicina", "vida_completa": "Ya tiene la vida completa", "no_es_de_puesto": "No es una defensa de puesto",
 		"ya_reclutado": "Ya está reclutado", "no_domina": "No domina ese tipo de arma",
 		"ya_fundado": "Ya hay un puesto ahí", "limite_puestos": "Alcanzaste el máximo de puestos",
+		"sin_danios": "No hay estructuras dañadas", "sin_pieza": "No hay ninguna estructura ahí",
+		"ya_mejorando": "Esa pieza ya se está mejorando", "nivel_maximo": "Ya está en su nivel máximo",
 	}
 	flash(texts.get(err, err))
 
@@ -299,72 +819,103 @@ func _use_build_tool() -> void:
 	var ids: Array = []
 	for c in selected_chars():
 		ids.append(c.id)
+	if upgrade_mode:
+		_report(world.cmd_upgrade(ids, cell))
+		return
 	_report(world.cmd_build(ids, cell, build_piece))
 
-func _finish_selection(additive: bool) -> void:
-	var end := _mouse_tile()
-	var rect := Rect2(_box_start, end - _box_start).abs()
+func _screen_pos(tile_p: Vector2, height: float = 0.8) -> Vector2:
+	var p3 := Vector3(tile_p.x * TILE, height, tile_p.y * TILE)
+	if _cam.is_position_behind(p3):
+		return Vector2(-99999, -99999)
+	return _cam.unproject_position(p3)
+
+func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> void:
+	var end_px := get_viewport().get_mouse_position()
+	var rect := Rect2(_box_screen_start, end_px - _box_screen_start).abs()
 	var picked: Array[int] = []
-	if rect.size.length() < 0.3:
+	if rect.size.length() < 10.0:
 		var best := -1
-		var bd := 1.0
+		var bd := 38.0
 		for c in world.alive_chars():
-			var d := (c.pos + Vector2(0, -0.35)).distance_to(end)
+			var d := _screen_pos(c.pos, 0.85).distance_to(end_px)
 			if d < bd:
 				bd = d
 				best = c.id
 		if best >= 0:
-			picked.append(best)
+			if select_screen_on_unit:
+				var vp_rect := get_viewport().get_visible_rect()
+				for c in world.alive_chars():
+					if vp_rect.has_point(_screen_pos(c.pos, 0.85)):
+						picked.append(c.id)
+			else:
+				picked.append(best)
 	else:
 		for c in world.alive_chars():
-			if rect.has_point(c.pos + Vector2(0, -0.3)):
+			if rect.has_point(_screen_pos(c.pos, 0.85)):
 				picked.append(c.id)
 	if additive:
 		for id in picked:
 			if not selected.has(id):
 				selected.append(id)
-	elif not picked.is_empty() or rect.size.length() >= 0.3:
+	elif not picked.is_empty() or rect.size.length() >= 10.0:
 		selected = picked
 	else:
 		selected = []
 
-## Clic derecho: la orden depende de lo que hay bajo el cursor.
-func _context_order(t: Vector2) -> void:
+## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift+clic derecho = atacar en movimiento).
+func _context_order(t: Vector2, attack_move: bool = false) -> void:
 	var ids: Array = []
 	for c in selected_chars():
 		ids.append(c.id)
 	if ids.is_empty():
 		flash("Seleccioná un personaje (clic izquierdo)")
 		return
+	if attack_move:
+		world.cmd_attack_move(ids, t)
+		return
+	var mp := get_viewport().get_mouse_position()
 	var cell := world.cell_of(t)
 	var sw := world.swarm
 	var best_z := -1
-	var bd := 0.9 * 0.9
+	var bd_px := 30.0
 	for i in sw.count:
-		var d2 := (sw.pos[i] + Vector2(0, -0.35) - t).length_squared()
-		if d2 < bd and world.cell_visible(world.cell_of(sw.pos[i])):
-			bd = d2
-			best_z = sw.uid[i]
+		if world.cell_visible(world.cell_of(sw.pos[i])):
+			var d_px := _screen_pos(sw.pos[i], 0.85).distance_to(mp)
+			if d_px < bd_px:
+				bd_px = d_px
+				best_z = sw.uid[i]
+	if best_z < 0:
+		var bd := 0.9 * 0.9
+		for i in sw.count:
+			var d2 := (sw.pos[i] - t).length_squared()
+			if d2 < bd and world.cell_visible(world.cell_of(sw.pos[i])):
+				bd = d2
+				best_z = sw.uid[i]
 	if best_z >= 0:
 		world.cmd_attack(ids, best_z)
 		return
 	for cid in world.containers:
 		var c: LootContainer = world.containers[cid]
-		if (c.pos + Vector2(0, -0.2)).distance_to(t) < 0.9 and (c.is_body or world.cell_visible(world.cell_of(c.pos))):
-			world.cmd_loot(ids, cid)
-			return
+		if c.is_body or world.cell_visible(world.cell_of(c.pos)):
+			if _screen_pos(c.pos, 0.4).distance_to(mp) < 30.0 or c.pos.distance_to(t) < 0.95:
+				world.cmd_loot(ids, cid)
+				return
 	for r in world.recruits:
-		if not r["taken"] and (r["pos"] + Vector2(0, -0.35)).distance_to(t) < 1.0:
+		if not r["taken"] and (_screen_pos(r["pos"], 0.85).distance_to(mp) < 32.0 or r["pos"].distance_to(t) < 1.0):
 			_report(world.cmd_recruit(ids, r["id"]))
 			return
 	for st in world.sites:
-		if not st["founded"] and st["pos"].distance_to(t) < 1.6:
+		if not st["founded"] and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
 			_report(world.cmd_found(ids, st["id"]))
 			return
 	var g := world.grid
 	var i := g.idx(cell.x, cell.y)
 	if g.blueprints.has(i):
 		world.cmd_help_build(ids, cell)
+		return
+	if g.upgrades.has(i):
+		world.cmd_help_upgrade(ids, cell)
 		return
 	var pid := g.piece[i]
 	if pid != "" and i != g.central_idx:
@@ -379,57 +930,297 @@ func _context_order(t: Vector2) -> void:
 		return
 	world.cmd_move(ids, t)
 
-# ------------------------------------------------------------------ cámara y animación
+# ------------------------------------------------------------------ actualización 3D por frame
 
 func _process(delta: float) -> void:
 	if world == null:
 		return
 	_t += delta
-	var pan := Vector2(
-		float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
-		float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
-	if Input.is_key_pressed(KEY_CTRL):
-		pan = Vector2.ZERO
-	_cam.position += pan.normalized() * 800.0 * delta / _cam.zoom.x
-	var lim := Vector2(world.grid.width, world.grid.height) * TILE
-	_cam.position = _cam.position.clamp(Vector2.ZERO, lim)
+	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
 	if build_piece != "" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
 		world.cmd_build([], _hover, build_piece)
 	if _msg_t > 0.0:
 		_msg_t -= delta
-	for f in _fx:
-		f["t"] += delta
-	_fx = _fx.filter(func(f): return f["t"] < 0.15)
-	_update_facing()
-	_update_decals(delta)
+
 	if world.fog_version != _fog_version:
 		_update_fog_texture()
-	queue_redraw()
+	_update_atmosphere(delta)
+	_sync_buildings()
+	_sync_pieces()
+	_sync_containers()
+	_sync_sites_and_recruits()
+	_sync_chars()
+	_sync_zombies()
+	_update_decals(delta)
+	_update_fx(delta)
+	_update_overlays()
+	_sel_ctrl.queue_redraw()
 
-func _update_decals(delta: float) -> void:
-	var sw := world.swarm
-	for p in sw.death_log:
-		if world.cell_visible(world.cell_of(p)):
-			_decals.append({"p": p * TILE, "age": 0.0, "r": randf_range(9.0, 15.0)})
-	sw.death_log.clear()
-	for d in _decals:
-		d["age"] += delta
-	_decals = _decals.filter(func(d): return d["age"] < 30.0)
-	if _decals.size() > 160:
-		_decals = _decals.slice(_decals.size() - 160)
+func _update_atmosphere(delta: float) -> void:
+	if _sun == null or _we_env == null:
+		return
+	var warn := world.wave_countdown() <= world.warning_time()
+	var fury := float(mini(world.fury_level(), 4)) / 4.0
+	var target_sun := Color(0.84, 0.88, 0.96).lerp(Color(0.95, 0.58, 0.45), fury * 0.65 + (0.35 if warn else 0.0))
+	var target_fog := Color(0.06, 0.08, 0.11).lerp(Color(0.16, 0.07, 0.08), fury * 0.65 + (0.3 if warn else 0.0))
+	var target_energy := 1.25 - fury * 0.18 + (0.08 * sin(_t * 4.0) if warn else 0.0)
+	_sun.light_color = _sun.light_color.lerp(target_sun, minf(delta * 2.5, 1.0))
+	_sun.light_energy = lerpf(_sun.light_energy, target_energy, minf(delta * 2.5, 1.0))
+	_we_env.fog_light_color = _we_env.fog_light_color.lerp(target_fog, minf(delta * 2.5, 1.0))
 
-func _update_facing() -> void:
+func _update_camera(delta: float) -> void:
+	if not Input.is_key_pressed(KEY_CTRL):
+		var rot := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
+		if rot != 0.0:
+			_cam_yaw += rot * 1.8 * delta
+			_cam_pivot.rotation.y = _cam_yaw
+		var pan := Vector2(
+			float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)) - float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)),
+			float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
+		if pan != Vector2.ZERO:
+			var yaw_b := Basis(Vector3.UP, _cam_yaw)
+			var move3 := yaw_b * Vector3(pan.x, 0.0, pan.y).normalized()
+			_cam_pivot.position += move3 * (18.0 + _cam_dist * 0.6) * delta
+	var max_x := float(world.grid.width) * TILE
+	var max_z := float(world.grid.height) * TILE
+	_cam_pivot.position.x = clampf(_cam_pivot.position.x, 0.0, max_x)
+	_cam_pivot.position.z = clampf(_cam_pivot.position.z, 0.0, max_z)
+
+func _update_fog_texture() -> void:
+	_fog_version = world.fog_version
+	var n := world.grid.width * world.grid.height
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	for i in n:
+		data[i * 2] = 255 if world.explored[i] == 1 else 0
+		data[i * 2 + 1] = 255 if world.visible[i] == 1 else 0
+	_fog_img.set_data(world.grid.width, world.grid.height, false, Image.FORMAT_RG8, data)
+	_fog_tex.update(_fog_img)
+	_sync_decor_fog()
+
+func _sync_decor_fog() -> void:
+	for kind in _decor_by_kind:
+		var list: Array = _decor_by_kind[kind]
+		var mm: MultiMesh = _decor_mm[kind].multimesh
+		for i in list.size():
+			var d: Dictionary = list[i]
+			var cell := world.cell_of(d["p"])
+			if not world.cell_explored(cell):
+				mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+			else:
+				var s: float = d["s"]
+				var b := Basis(Vector3.UP, d["yaw"]).scaled(Vector3(s, s, s))
+				var pos3 := Vector3(d["p"].x * TILE, 0.0, d["p"].y * TILE)
+				mm.set_instance_transform(i, Transform3D(b, pos3))
+				var c := Color.WHITE if world.cell_visible(cell) else Color(0.45, 0.46, 0.52)
+				mm.set_instance_color(i, c)
+
+func _sync_buildings() -> void:
+	for binfo in _building_nodes:
+		var br: Rect2i = binfo["rect"]
+		var center_cell := Vector2i(br.position.x + br.size.x / 2, br.position.y + br.size.y / 2)
+		var root: Node3D = binfo["root"]
+		var exp_ok := world.cell_explored(center_cell)
+		root.visible = exp_ok
+		if not exp_ok:
+			continue
+		var inside := false
+		var r2 := Rect2(Vector2(br.position), Vector2(br.size)).grow(1.0)
+		for ch in world.chars:
+			if ch.alive and r2.has_point(ch.pos):
+				inside = true
+				break
+		var rmat: StandardMaterial3D = binfo["roof_mat"]
+		var col: Color = binfo["roof_col"]
+		var vis := world.cell_visible(center_cell)
+		var target_a := 0.25 if inside else 1.0
+		var shade := 1.0 if vis else 0.48
+		rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
+
+func _set_hp_bar(hp: Dictionary, ratio: float, col: Color) -> void:
+	var root: Node3D = hp["root"]
+	root.global_basis = _cam.global_basis
+	var fill: MeshInstance3D = hp["fill"]
+	var fmat: StandardMaterial3D = hp["mat"]
+	var r := clampf(ratio, 0.0, 1.0)
+	var w: float = hp["w"]
+	fill.scale.x = maxf(r, 0.001)
+	fill.position.x = -(1.0 - r) * w * 0.5
+	fmat.albedo_color = col
+
+func _sync_pieces() -> void:
+	var g := world.grid
+	if _grid_version != g.version:
+		_grid_version = g.version
+		# Eliminar piezas que ya no existen o cambiaron de tipo
+		for i in _piece_nodes.keys():
+			var pn: Dictionary = _piece_nodes[i]
+			if g.piece[i] != pn.get("type_id", ""):
+				pn["root"].queue_free()
+				_piece_nodes.erase(i)
+		for i in _blueprint_nodes.keys():
+			if not g.blueprints.has(i):
+				_blueprint_nodes[i]["root"].queue_free()
+				_blueprint_nodes.erase(i)
+		# Crear piezas nuevas
+		for i in g.piece.size():
+			var pid := g.piece[i]
+			if pid != "":
+				if not _piece_nodes.has(i):
+					var cell := g.cell_of(i)
+					var pn := Art.create_central(TILE) if pid == Grid.CENTRAL_ID else Art.create_piece(pid, TILE)
+					pn["type_id"] = pid
+					pn["root"].position = Vector3((cell.x + 0.5) * TILE, 0.0, (cell.y + 0.5) * TILE)
+					add_child(pn["root"])
+					_piece_nodes[i] = pn
+			elif g.blueprints.has(i) and not _blueprint_nodes.has(i):
+				var cell := g.cell_of(i)
+				var bp := Art.create_blueprint(TILE)
+				bp["root"].position = Vector3((cell.x + 0.5) * TILE, 0.0, (cell.y + 0.5) * TILE)
+				add_child(bp["root"])
+				_blueprint_nodes[i] = bp
+
+	# Actualizar animaciones, barras de vida y progreso
+	var cam_c := camera_center()
+	for i in _piece_nodes:
+		var pn: Dictionary = _piece_nodes[i]
+		var pid: String = pn["type_id"]
+		var cell := g.cell_of(i)
+		var root: Node3D = pn["root"]
+		root.visible = pid == Grid.CENTRAL_ID or pid == "puesto" or world.cell_explored(cell)
+		if not root.visible:
+			continue
+		var near_cam := pid == Grid.CENTRAL_ID or Vector2(cell).distance_squared_to(cam_c) < 5600.0
+		var ratio := g.hp[i] / g.max_hp(pid)
+		var hp: Dictionary = pn["hp"]
+		if pid == Grid.CENTRAL_ID:
+			_set_hp_bar(hp, ratio, Color(0.95, 0.8, 0.25))
+			if pn.has("flag"):
+				(pn["flag"] as Node3D).rotation.y = sin(_t * 4.0) * 0.22
+			if pn.has("flame1"):
+				var fl := 1.0 + sin(_t * 11.0) * 0.16
+				pn["flame1"].scale = Vector3(1.0, fl, 1.0)
+				pn["flame2"].scale = Vector3(1.0, 1.0 + cos(_t * 14.0) * 0.2, 1.0)
+				pn["light"].light_energy = 2.6 + sin(_t * 13.0) * 0.35
+		else:
+			hp["root"].visible = near_cam and ratio < 0.999
+			if hp["root"].visible:
+				var col := Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1.0, 0.3, 0.2)
+				_set_hp_bar(hp, ratio, col)
+			if pid == "puesto" and pn.has("flag"):
+				(pn["flag"] as Node3D).rotation.y = sin(_t * 4.0 + i) * 0.22
+			elif pid in ["torre_vigia", "torre_vigia_piedra"]:
+				var manned := g.operators.has(i)
+				if pn.has("op_head"):
+					pn["op_head"].visible = manned
+					if manned:
+						pn["op_head"].material_override = _op_head_mats[int(g.operators[i]) % 6]
+				if pn.has("op_q"):
+					pn["op_q"].visible = not manned
+					if not manned:
+						pn["op_q"].modulate.a = 0.55 + 0.45 * sin(_t * 5.0)
+			elif pid in ["torreta", "torreta_pesada"] and pn.has("head"):
+				var target_yaw: float = _turret_aim.get(i, INF)
+				if target_yaw == INF:
+					var pos2 := Vector2(cell) + Vector2(0.5, 0.5)
+					var u := world.swarm.nearest_uid(pos2, g.defs[pid]["alcance"])
+					if u >= 0:
+						var zi := world.swarm.index_of(u)
+						if zi >= 0:
+							var dir := world.swarm.pos[zi] - pos2
+							target_yaw = atan2(dir.x, dir.y)
+				if target_yaw != INF:
+					pn["head"].rotation.y = lerp_angle(pn["head"].rotation.y, target_yaw, 0.3)
+			elif pid == "huerto" and pn.has("crops"):
+				var crops: Array = pn["crops"]
+				for k in crops.size():
+					crops[k].rotation.z = sin(_t * 2.2 + k) * 0.08
+			if pn.has("up"):
+				var up_bar: Dictionary = pn["up"]
+				if near_cam and g.upgrades.has(i):
+					var up: Dictionary = g.upgrades[i]
+					var need: float = float(g.defs[pid].get("tiempo_mejora", 1.5))
+					up_bar["root"].visible = true
+					_set_hp_bar(up_bar, clampf(up["progress"] / need, 0.0, 1.0), Color(0.45, 0.9, 1.0))
+				else:
+					up_bar["root"].visible = false
+
+	for i in _blueprint_nodes:
+		var bn: Dictionary = _blueprint_nodes[i]
+		var bp: Dictionary = g.blueprints[i]
+		var need: float = g.defs[bp["id"]].get("tiempo_construccion", 1.0)
+		var prog := clampf(bp["progress"] / need, 0.0, 1.0)
+		_set_hp_bar(bn["hp"], prog, Color(1.0, 0.85, 0.2))
+
+func _sync_containers() -> void:
+	for cid in _container_nodes.keys():
+		if not world.containers.has(cid):
+			_container_nodes[cid]["root"].queue_free()
+			_container_nodes.erase(cid)
+	for cid in world.containers:
+		var c: LootContainer = world.containers[cid]
+		if not _container_nodes.has(cid):
+			if c.is_body:
+				var body := Art.create_body()
+				body.position = Vector3(c.pos.x * TILE, 0.0, c.pos.y * TILE)
+				add_child(body)
+				_container_nodes[cid] = {"root": body, "is_body": true}
+			else:
+				var cr := Art.create_crate()
+				cr["root"].position = Vector3(c.pos.x * TILE, 0.0, c.pos.y * TILE)
+				add_child(cr["root"])
+				_container_nodes[cid] = cr
+		var cn: Dictionary = _container_nodes[cid]
+		var cell := world.cell_of(c.pos)
+		var vis := world.cell_visible(cell) or (c.is_body and world.cell_explored(cell))
+		cn["root"].visible = vis
+		if vis and not c.is_body:
+			var full := not c.is_empty()
+			cn["ring"].visible = full
+			if full:
+				cn["rmat"].albedo_color.a = 0.35 + 0.25 * sin(_t * 3.0)
+			if cn.has("box"):
+				cn["box"].material_override = _crate_full_mat if full else _crate_empty_mat
+
+func _sync_sites_and_recruits() -> void:
+	for pl in _poi_labels:
+		pl["node"].visible = world.cell_explored(pl["cell"])
+	var cost_m: int = world.next_outpost_cost().get("materiales", 0)
+	for st in world.sites:
+		var sn: Dictionary = _site_nodes[st["id"]]
+		var show := not st["founded"] and world.cell_explored(world.world_cell(st["pos"]))
+		sn["root"].visible = show
+		if show:
+			if sn.has("flag"):
+				(sn["flag"] as Node3D).rotation.y = sin(_t * 3.5 + st["id"]) * 0.2
+			sn["lbl"].text = "Sitio: %s (%d mat)" % [st["nombre"], cost_m]
+	for r in world.recruits:
+		var rn: Dictionary = _recruit_nodes[r["id"]]
+		rn["root"].visible = not r["taken"] and world.cell_visible(world.cell_of(r["pos"]))
+
+func _sync_chars() -> void:
+	while _char_nodes.size() < world.chars.size():
+		var c := world.chars[_char_nodes.size()]
+		var cn := Art.create_person(CHAR_COLORS[c.id % 6], HAIR_COLORS[c.id % 6], c.char_name, false)
+		add_child(cn["root"])
+		_char_nodes.append(cn)
+
 	for c in world.chars:
-		if not c.alive:
+		var cn: Dictionary = _char_nodes[c.id]
+		var root: Node3D = cn["root"]
+		var in_tower := c.alive and c.order["type"] == "operate" and world.grid.operators.get(c.order.get("i", -1), -1) == c.id
+		root.visible = c.alive and not in_tower
+		if not root.visible:
 			continue
 		var last: Vector2 = _last_pos.get(c.id, c.pos)
 		var d := c.pos - last
 		_last_pos[c.id] = c.pos
-		_moving[c.id] = d.length() > 0.004
+		var moving := d.length() > 0.004
+		_moving[c.id] = moving
 		var f: Vector2 = _face.get(c.id, Vector2.DOWN)
-		if d.length() > 0.004:
+		if moving:
 			f = f.lerp(d.normalized(), 0.35).normalized()
 		else:
 			var u := world.swarm.nearest_uid(c.pos, 8.0)
@@ -439,236 +1230,434 @@ func _update_facing() -> void:
 					f = f.lerp((world.swarm.pos[zi] - c.pos).normalized(), 0.4).normalized()
 		_face[c.id] = f
 
-func _update_fog_texture() -> void:
-	_fog_version = world.fog_version
-	var n := world.grid.width * world.grid.height
-	var data := PackedByteArray()
-	data.resize(n * 4)
-	for i in n:
-		var a := 0
-		if world.visible[i] == 0:
-			a = 150 if world.explored[i] == 1 else 240
-		data[i * 4 + 3] = a
-	_fog_img.set_data(world.grid.width, world.grid.height, false, Image.FORMAT_RGBA8, data)
-	_fog_tex.update(_fog_img)
+		root.position = Vector3(c.pos.x * TILE, 0.0, c.pos.y * TILE)
+		var rig: Node3D = cn["rig"]
+		rig.rotation.y = atan2(f.x, f.y)
 
-# ------------------------------------------------------------------ dibujo
+		var phase := _t * 11.0 + float(c.id)
+		var swing := sin(phase) * 0.55 if moving else 0.0
+		if cn.has("leg_l"):
+			cn["leg_l"].rotation.x = swing
+			cn["leg_r"].rotation.x = -swing
+			cn["arm_l"].rotation.x = -swing * 0.7
+		rig.position.y = absf(sin(phase)) * 0.07 if moving else 0.0
 
-func _draw() -> void:
-	if world == null:
-		return
-	var g := world.grid
-	var gs := Vector2(g.width, g.height) * TILE
-	var view := camera_view_rect().grow(3.0)
-	var vpx := Rect2(view.position * TILE, view.size * TILE)
-	# Caminos
-	for pts in _roads:
-		draw_polyline(pts, Color(0.2, 0.15, 0.1, 0.5), 38.0, true)
-		draw_polyline(pts, Color(0.43, 0.35, 0.24, 0.9), 28.0, true)
-		draw_polyline(pts, Color(0.5, 0.42, 0.3, 0.55), 16.0, true)
-	var c0 := world.central_pos() * TILE
-	var show_radius := build_piece != "" or demolish
-	draw_arc(c0, world.bal["bases"]["central"]["radio_deposito"] * TILE, 0.0, TAU, 64, Color(1.0, 0.9, 0.4, 0.2), 2.0)
-	draw_arc(c0, g.build_radius * TILE, 0.0, TAU, 96, Color(0.5, 0.85, 1.0, 0.6 if show_radius else 0.22), 2.0)
-	for bs in g.bases:
-		if bs["cell"] != g.central:
-			draw_arc((Vector2(bs["cell"]) + Vector2(0.5, 0.5)) * TILE, bs["radius"] * TILE, 0.0, TAU, 64, Color(0.5, 0.85, 1.0, 0.6 if show_radius else 0.22), 2.0)
-	if show_radius:
-		for bs in g.bases:
-			var r := int(ceil(bs["radius"]))
-			for dy in range(-r, r + 1):
-				for dx in range(-r, r + 1):
-					if Vector2(dx, dy).length() <= bs["radius"]:
-						var cell: Vector2i = bs["cell"] + Vector2i(dx, dy)
-						draw_rect(Rect2(Vector2(cell) * TILE, Vector2(TILE, TILE)), Color(1, 1, 1, 0.06), false, 1.0)
-	# Edificios
-	for b in world.buildings:
-		var br: Rect2i = b["rect"]
-		var rr := Rect2(Vector2(br.position) * TILE, Vector2(br.size) * TILE)
-		if vpx.grow(80).intersects(rr):
-			var inside := false
-			for ch in world.chars:
-				if ch.alive and Rect2(Vector2(br.position), Vector2(br.size)).grow(1.0).has_point(ch.pos):
-					inside = true
-					break
-			Art.building(self, rr, b["lugar"], ThemeDB.fallback_font, 0.28 if inside else 1.0)
-	# Vegetación
-	for d in _decor:
-		var dp: Vector2 = d["p"]
-		if dp.y < vpx.position.y - 60 or dp.y > vpx.end.y + 60:
-			continue
-		if dp.x < vpx.position.x - 60 or dp.x > vpx.end.x + 60:
-			continue
-		match d["kind"]:
-			"tree": Art.tree(self, dp, d["s"], d["v"])
-			"bush": Art.bush(self, dp, d["s"], d["v"])
-			"rock": Art.rock(self, dp, d["s"])
-			"dead": Art.dead_tree(self, dp, d["s"])
-	for st in world.sites:
-		if not st["founded"] and world.cell_explored(world.world_cell(st["pos"])):
-			Art.site_marker(self, st["pos"] * TILE, "Sitio: %s (%d mat)" % [st["nombre"], world.next_outpost_cost().get("materiales", 0)], _t)
-	for d in _decals:
-		var a: float = clampf(1.0 - d["age"] / 30.0, 0.0, 1.0) * 0.6
-		draw_set_transform(d["p"], 0.0, Vector2(1.0, 0.45))
-		draw_circle(Vector2.ZERO, d["r"], Color(0.35, 0.04, 0.04, a))
-		draw_circle(Vector2(d["r"] * 0.4, 0.0), d["r"] * 0.5, Color(0.25, 0.03, 0.03, a))
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	_draw_containers()
-	_draw_pieces(view)
-	_draw_entities(view)
-	for f in _fx:
-		var a: float = 1.0 - f["t"] / 0.15
-		var from: Vector2 = f["from"] * TILE + Vector2(0, -14)
-		var to: Vector2 = f["to"] * TILE + Vector2(0, -12)
-		if f["ranged"]:
-			draw_line(from, to, Color(1, 0.95, 0.55, a), 2.0)
-			draw_circle(from, 5.0 * a, Color(1, 0.9, 0.4, a))
+		if cn["weapon_id"] != c.weapon and cn.has("weapon_mesh"):
+			cn["weapon_id"] = c.weapon
+			var wm: MeshInstance3D = cn["weapon_mesh"]
+			if c.weapon == "":
+				wm.visible = false
+			else:
+				wm.visible = true
+				var wd: Dictionary = world.items[c.weapon]["def"]
+				var is_melee: bool = wd["tipo"] == "cuerpo_a_cuerpo"
+				var wlen := 0.55 if is_melee else (0.35 if wd["alcance"] < 6.0 else 0.78)
+				(wm.mesh as BoxMesh).size = Vector3(0.08, 0.09, wlen)
+				wm.position = Vector3(0, -0.1, 0.25 + wlen * 0.42)
+				wm.material_override = Art.mat(Color(0.42, 0.28, 0.15) if is_melee else Color(0.18, 0.18, 0.22), 0.4, 0.6)
+
+		var is_sel := selected.has(c.id)
+		var is_hold := c.order["type"] == "hold"
+		cn["ring"].visible = is_sel or is_hold
+		if cn["ring"].visible:
+			cn["ring"].material_override = _ring_hold_mat if is_hold else _ring_sel_mat
+		var ratio := c.hp / c.max_hp
+		_set_hp_bar(cn["hp"], ratio, Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1.0, 0.35, 0.25))
+
+		var work: Dictionary = cn["work"]
+		var work_ratio := -1.0
+		var work_col := Color(1.0, 0.88, 0.25)
+		match c.order["type"]:
+			"loot":
+				if c.work > 0.0:
+					work_ratio = c.work / world.bal["jugador"]["tiempo_saqueo"]
+			"build":
+				var bi := int(c.order.get("i", -1))
+				if world.grid.blueprints.has(bi):
+					var bp: Dictionary = world.grid.blueprints[bi]
+					work_ratio = bp["progress"] / maxf(float(world.grid.defs[bp["id"]].get("tiempo_construccion", 1.0)), 0.1)
+			"upgrade":
+				var ui := int(c.order.get("i", -1))
+				if world.grid.upgrades.has(ui) and world.grid.piece[ui] != "":
+					work_ratio = world.grid.upgrades[ui]["progress"] / maxf(float(world.grid.defs[world.grid.piece[ui]].get("tiempo_mejora", 1.5)), 0.1)
+					work_col = Color(0.4, 0.9, 1.0)
+			"repair":
+				var ri := int(c.order.get("i", -1))
+				if ri >= 0 and ri < world.grid.piece.size() and world.grid.piece[ri] != "":
+					work_ratio = world.grid.hp[ri] / world.grid.max_hp(world.grid.piece[ri])
+					work_col = Color(0.4, 0.95, 0.45)
+		if work_ratio >= 0.0:
+			work["root"].visible = true
+			_set_hp_bar(work, work_ratio, work_col)
 		else:
-			draw_circle(to, 9.0 * a, Color(1, 0.35, 0.25, a * 0.8))
-	# Niebla de guerra
-	draw_texture_rect(_fog_tex, Rect2(Vector2.ZERO, gs), false)
-	_draw_build_preview()
-	if _boxing:
-		var rect := Rect2(_box_start * TILE, get_global_mouse_position() - _box_start * TILE).abs()
-		draw_rect(rect, Color(0.4, 0.8, 1.0, 0.15))
-		draw_rect(rect, Color(0.4, 0.8, 1.0, 0.9), false, 1.5)
+			work["root"].visible = false
 
-func _draw_pieces(view: Rect2) -> void:
-	var g := world.grid
-	var x0 := maxi(floori(view.position.x), 0)
-	var y0 := maxi(floori(view.position.y), 0)
-	var x1 := mini(ceili(view.end.x), g.width)
-	var y1 := mini(ceili(view.end.y) + 3, g.height)
-	for y in range(y0, y1):
-		for x in range(x0, x1):
-			var i := y * g.width + x
-			var id := g.piece[i]
-			var rc := Rect2(Vector2(x, y) * TILE, Vector2(TILE, TILE))
-			if id == "":
-				if g.blueprints.has(i):
-					_draw_blueprint(i, rc)
-				continue
-			var ratio := g.hp[i] / g.max_hp(id)
-			match id:
-				"central": Art.central(self, rc.get_center(), _t, ratio)
-				"puesto": Art.outpost(self, rc, ratio, _t)
-				"muro_madera": Art.wall_wood(self, rc, ratio)
-				"muro_metal": Art.wall_metal(self, rc, ratio)
-				"barricada": Art.barricade(self, rc, ratio)
-				"puerta_madera": Art.door(self, rc, ratio)
-				"trampa_pinchos": Art.spikes(self, rc, ratio)
-				"torre_vigia": Art.tower(self, rc, ratio, g.operators.has(i), _t)
-				"torreta": Art.turret(self, rc, ratio, Vector2.UP)
-				"huerto": Art.garden(self, rc, ratio, _t)
-				"pozo": Art.well(self, rc, ratio)
-				_: draw_rect(rc.grow(-2), Color.WHITE)
-			if ratio < 0.999 and id != "central" and id != "puesto":
-				var top := rc.position + Vector2(4, -14 if id in ["muro_madera", "muro_metal", "puerta_madera"] else -4)
-				draw_rect(Rect2(top, Vector2(TILE - 8, 4)), Color(0, 0, 0, 0.7))
-				draw_rect(Rect2(top + Vector2(1, 1), Vector2((TILE - 10) * ratio, 2)), Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1, 0.3, 0.2))
-			if id == "central":
-				var cr := Rect2(rc.position + Vector2(-44, -64), Vector2(TILE + 88, 6))
-				draw_rect(cr, Color(0, 0, 0, 0.7))
-				draw_rect(Rect2(cr.position + Vector2(1, 1), Vector2((cr.size.x - 2) * ratio, 4)), Color(0.95, 0.8, 0.25))
-
-func _draw_blueprint(i: int, rc: Rect2) -> void:
-	var bp: Dictionary = world.grid.blueprints[i]
-	var need: float = world.grid.defs[bp["id"]].get("tiempo_construccion", 1.0)
-	var prog := clampf(bp["progress"] / need, 0.0, 1.0)
-	draw_rect(rc.grow(-3), Color(0.9, 0.8, 0.5, 0.18))
-	draw_rect(rc.grow(-3), Color(1, 0.9, 0.5, 0.8), false, 1.5)
-	for k in 3:
-		draw_line(rc.position + Vector2(4, 10 + k * 11), rc.position + Vector2(TILE - 4, 4 + k * 11), Color(1, 0.9, 0.5, 0.35), 1.0)
-	draw_rect(Rect2(rc.position + Vector2(4, TILE - 8), Vector2(TILE - 8, 5)), Color(0, 0, 0, 0.7))
-	draw_rect(Rect2(rc.position + Vector2(5, TILE - 7), Vector2((TILE - 10) * prog, 3)), Color(1, 0.85, 0.2))
-
-func _draw_containers() -> void:
-	for cid in world.containers:
-		var c: LootContainer = world.containers[cid]
-		var vis := world.cell_visible(world.cell_of(c.pos))
-		if not vis and not (c.is_body and world.cell_explored(world.cell_of(c.pos))):
-			continue
-		var p := c.pos * TILE + Vector2(0, 8)
-		if c.is_body:
-			Art.body_on_ground(self, p)
-		else:
-			Art.crate(self, p, not c.is_empty(), _t)
-
-func _draw_entities(view: Rect2) -> void:
-	# Ordenados por Y para que se tapen bien entre sí.
-	var ents: Array = []
+func _sync_zombies() -> void:
 	var sw := world.swarm
+	var counts := [0, 0, 0]
+	var c0 := world.central_pos()
+	var bar_i := 0
+	var cam_c := camera_center()
 	for i in sw.count:
 		var p := sw.pos[i]
-		if view.has_point(p) and world.cell_visible(world.cell_of(p)):
-			ents.append(Vector3(p.y, 1, i))
-	for c in world.chars:
-		if c.alive:
-			ents.append(Vector3(c.pos.y, 0, c.id))
-	for r in world.recruits:
-		if not r["taken"] and world.cell_visible(world.cell_of(r["pos"])):
-			ents.append(Vector3(r["pos"].y, 2, r["id"]))
-	ents.sort_custom(func(a, b): return a.x < b.x)
-	for e in ents:
-		match int(e.y):
-			0: _draw_char(world.chars[int(e.z)])
-			1: _draw_zombie(int(e.z))
-			2: _draw_recruit(world.recruits[int(e.z)])
+		if not world.cell_visible(world.cell_of(p)):
+			continue
+		var k := sw.kind[i]
+		var slot := counts[k]
+		if slot >= MAX_ZOMBIES_PER_KIND:
+			continue
+		counts[k] = slot + 1
+		var uid := sw.uid[i]
+		var prev: Vector2 = _last_zpos.get(uid, p)
+		var vel := p - prev
+		_last_zpos[uid] = p
+		var dir := vel if vel.length_squared() > 0.0001 else (c0 - p)
+		var yaw := atan2(dir.x, dir.y)
+		var phase := _t * (4.0 + sw.speed_mul[i] * 3.0) + float(uid) * 0.7
+		var lurch := sin(phase) * 0.09
+		var bob := absf(sin(phase)) * 0.06
+		var s: float = KIND_SCALE[k]
+		var basis := Basis(Vector3.UP, yaw) * Basis(Vector3.FORWARD, lurch).scaled(Vector3(s, s, s))
+		_zombie_mm[k].multimesh.set_instance_transform(slot, Transform3D(basis, Vector3(p.x * TILE, bob, p.y * TILE)))
+		_zombie_mm[k].multimesh.set_instance_color(slot, Color.WHITE)
+		var max_z_hp := sw.max_hp_of(i)
+		if bar_i < _zombie_bars.size() and sw.hp[i] < max_z_hp and p.distance_squared_to(cam_c) < 400.0:
+			var zb: Dictionary = _zombie_bars[bar_i]
+			zb["root"].visible = true
+			zb["root"].position = Vector3(p.x * TILE, 1.65 * s, p.y * TILE)
+			_set_hp_bar(zb, sw.hp[i] / max_z_hp, Color(0.95, 0.25, 0.2))
+			bar_i += 1
+	for k in 3:
+		_zombie_mm[k].multimesh.visible_instance_count = counts[k]
+	for b in range(bar_i, _zombie_bars.size()):
+		_zombie_bars[b]["root"].visible = false
 
-func _draw_zombie(i: int) -> void:
+func _update_decals(delta: float) -> void:
 	var sw := world.swarm
-	var k := sw.kind[i]
-	var p := sw.pos[i] * TILE
-	var phase := _t * (4.0 + sw.speed_mul[i] * 3.0) + float(sw.uid[i]) * 0.7
-	Art.zombie(self, p, KIND_SCALE[k] * (TILE / 40.0), k, phase, sw.state[i] == 1 or sw.mode[i] == ZombieSwarm.Mode.WAVE, 0.0)
+	for p in sw.death_log:
+		if world.cell_visible(world.cell_of(p)):
+			_decals.append({"p": p, "age": 0.0, "r": randf_range(0.45, 0.75)})
+	sw.death_log.clear()
+	for d in _decals:
+		d["age"] += delta
+	_decals = _decals.filter(func(d): return d["age"] < 30.0)
+	if _decals.size() > MAX_DECALS:
+		_decals = _decals.slice(_decals.size() - MAX_DECALS)
+	var mm := _decal_mm.multimesh
+	for i in _decals.size():
+		var d: Dictionary = _decals[i]
+		var r: float = d["r"]
+		var a := clampf(1.0 - d["age"] / 30.0, 0.0, 1.0) * 0.65
+		var pos3 := Vector3(d["p"].x * TILE, 0.02, d["p"].y * TILE)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(r, 1.0, r * 0.85)), pos3))
+		mm.set_instance_color(i, Color(0.34, 0.03, 0.03, a))
+	mm.visible_instance_count = _decals.size()
 
-func _draw_recruit(r: Dictionary) -> void:
-	var p: Vector2 = r["pos"] * TILE
-	Art.person(self, p, CHAR_SCALE, Color(0.55, 0.55, 0.5), Color(0.3, 0.25, 0.2), Vector2.DOWN, 0.0, false, 0.0, Color.GRAY)
-	draw_string(ThemeDB.fallback_font, p + Vector2(-48, -52), "Superviviente", HORIZONTAL_ALIGNMENT_CENTER, 96, 12, Color(1, 1, 0.7))
+func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
+	if kind == "turret":
+		var fcell := world.cell_of(from)
+		var fi := world.grid.idx(fcell.x, fcell.y)
+		var d2 := to - from
+		if d2.length_squared() > 0.001:
+			_turret_aim[fi] = atan2(d2.x, d2.y)
+	var p0 := Vector3(from.x * TILE, 1.15, from.y * TILE)
+	var p1 := Vector3(to.x * TILE, 0.95, to.y * TILE)
+	if kind != "melee":
+		var d := p0.distance_to(p1)
+		if d < 0.05:
+			return
+		var beam := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		var w := 0.09 if kind == "turret" else (0.075 if kind == "rifle" else (0.045 if kind == "bow" else 0.06))
+		bm.size = Vector3(w, w, d)
+		beam.mesh = bm
+		var m := StandardMaterial3D.new()
+		var bcol := Color(0.55, 0.95, 1.0, 0.95) if kind == "turret" else (Color(0.82, 0.9, 0.7, 0.9) if kind == "bow" else Color(1.0, 0.95, 0.55, 0.95))
+		m.albedo_color = bcol
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.emission_enabled = true
+		m.emission = bcol
+		m.emission_energy_multiplier = 2.6
+		beam.material_override = m
+		add_child(beam)
+		beam.global_position = (p0 + p1) * 0.5
+		if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
+			beam.look_at(p1, Vector3.UP)
+		_fx_nodes.append({"node": beam, "mat": m, "t": 0.0, "dur": 0.16 if kind == "bow" else 0.13})
+		if kind != "bow" and p0.distance_to(_cam_pivot.position) < 42.0:
+			var flash_l := OmniLight3D.new()
+			flash_l.light_color = Color(0.65, 0.9, 1.0) if kind == "turret" else Color(1.0, 0.82, 0.45)
+			flash_l.light_energy = 2.6
+			flash_l.omni_range = 5.5
+			flash_l.position = p0
+			add_child(flash_l)
+			_fx_nodes.append({"node": flash_l, "light": flash_l, "t": 0.0, "dur": 0.06})
+	else:
+		var hit := MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.42
+		sm.height = 0.84
+		hit.mesh = sm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(1.0, 0.35, 0.25, 0.85)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		hit.material_override = m
+		hit.position = p1
+		add_child(hit)
+		_fx_nodes.append({"node": hit, "mat": m, "t": 0.0, "dur": 0.14})
 
-func _draw_char(c: Character) -> void:
-	var p := c.pos * TILE
-	var face: Vector2 = _face.get(c.id, Vector2.DOWN)
-	var wl := 0.0
-	var wc := Color(0.6, 0.6, 0.65)
-	if c.weapon != "":
-		var d: Dictionary = world.items[c.weapon]["def"]
-		wl = 7.0 + d["alcance"] * 0.9 if d["alcance"] < 3.0 else 13.0
-		wc = Color(0.4, 0.28, 0.15) if d["tipo"] == "cuerpo_a_cuerpo" else Color(0.18, 0.18, 0.2)
-	if selected.has(c.id):
-		Art.ring(self, p + Vector2(0, 2), 20.0, Color(0.35, 1.0, 0.5), 2.5)
-	Art.person(self, p, CHAR_SCALE, CHAR_COLORS[c.id % 6], HAIR_COLORS[c.id % 6], face, _t * 11.0 + c.id, _moving.get(c.id, false), wl, wc)
-	var bp := p + Vector2(-13, -56)
-	draw_rect(Rect2(bp, Vector2(26, 4)), Color(0, 0, 0, 0.75))
-	draw_rect(Rect2(bp + Vector2(1, 1), Vector2(24 * c.hp / c.max_hp, 2)), Color(0.35, 0.95, 0.3) if c.hp / c.max_hp > 0.4 else Color(1, 0.35, 0.25))
-	draw_string(ThemeDB.fallback_font, bp + Vector2(-32, -3), c.char_name, HORIZONTAL_ALIGNMENT_CENTER, 90, 11, Color(1, 1, 1, 0.9))
-	if c.order["type"] == "attack" and selected.has(c.id):
-		var zi := world.swarm.index_of(c.order["uid"])
-		if zi >= 0:
-			Art.ring(self, world.swarm.pos[zi] * TILE, 14.0, Color(1, 0.3, 0.3), 2.0)
-	if c.order["type"] == "move" and selected.has(c.id) and c.path_i < c.path.size():
-		var dest: Vector2 = c.path[c.path.size() - 1] * TILE
-		Art.ring(self, dest, 9.0, Color(0.4, 1, 0.5, 0.8), 2.0)
-	if c.order["type"] in ["loot", "build", "repair"] and c.work > 0.0:
-		draw_arc(p + Vector2(0, -66), 8.0, -PI / 2, -PI / 2 + TAU * clampf(c.work / world.bal["jugador"]["tiempo_saqueo"], 0.0, 1.0), 20, Color(1, 0.9, 0.3), 3.0)
-
-func _draw_build_preview() -> void:
-	if not (build_piece != "" or demolish):
+func _on_trap_triggered(pos2: Vector2) -> void:
+	if _fx_nodes.size() > 140 or not world.cell_visible(world.cell_of(pos2)):
 		return
-	var rc := Rect2(Vector2(_hover) * TILE, Vector2(TILE, TILE))
-	if demolish:
-		draw_rect(rc, Color(1, 0.2, 0.2, 0.4))
-		draw_rect(rc, Color(1, 0.2, 0.2), false, 2.0)
-		return
-	var err := world.grid.can_build(_hover, build_piece)
-	var ok := err == "" and world.can_afford(world.cost_of(build_piece))
-	var col := Color(0.3, 1, 0.4, 0.4) if ok else Color(1, 0.3, 0.3, 0.4)
-	draw_rect(rc, col)
-	draw_rect(rc, Color(col, 1.0), false, 2.0)
-	var d: Dictionary = world.grid.defs[build_piece]
-	var txt := "%s  %d mat  %ds" % [d["nombre"], d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
-	draw_string(ThemeDB.fallback_font, rc.position + Vector2(-30, -22), txt, HORIZONTAL_ALIGNMENT_CENTER, 120, 13, Color.WHITE)
+	var p3 := Vector3(pos2.x * TILE, 0.28, pos2.y * TILE)
+	for _k in 2:
+		var sp := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.12, 0.12, 0.12)
+		sp.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.95, 0.78, 0.35, 0.95)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.emission_enabled = true
+		m.emission = Color(1.0, 0.65, 0.2)
+		sp.material_override = m
+		sp.position = p3
+		add_child(sp)
+		var vel := Vector3(randf_range(-1.8, 1.8), randf_range(1.6, 3.0), randf_range(-1.8, 1.8))
+		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.24})
 
-func current_flash() -> String:
-	return _msg if _msg_t > 0.0 else ""
+func _on_zombie_hit(pos2: Vector2, _amount: float) -> void:
+	if not world.cell_visible(world.cell_of(pos2)):
+		return
+	var p3 := Vector3(pos2.x * TILE, 0.9, pos2.y * TILE)
+	for _k in 3:
+		var sp := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.14, 0.14, 0.14)
+		sp.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.68, 0.05, 0.05, 0.95)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sp.material_override = m
+		sp.position = p3
+		add_child(sp)
+		var vel := Vector3(randf_range(-2.2, 2.2), randf_range(1.2, 3.2), randf_range(-2.2, 2.2))
+		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.28})
+
+func _on_piece_fx(cell: Vector2i, id: String, built: bool) -> void:
+	if not world.cell_explored(cell):
+		return
+	var p3 := Vector3((cell.x + 0.5) * TILE, 0.6, (cell.y + 0.5) * TILE)
+	var col := Color(0.75, 0.65, 0.45, 0.9) if built else Color(0.45, 0.3, 0.18, 0.95)
+	if id == "muro_metal" or id == "torreta":
+		col = Color(0.6, 0.65, 0.7, 0.95)
+	for _k in 5:
+		var sp := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.2, 0.2, 0.2)
+		sp.mesh = bm
+		var m := StandardMaterial3D.new()
+		m.albedo_color = col
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		sp.material_override = m
+		sp.position = p3
+		add_child(sp)
+		var vel := Vector3(randf_range(-2.6, 2.6), randf_range(1.8, 4.2), randf_range(-2.6, 2.6))
+		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.42})
+
+func _update_fx(delta: float) -> void:
+	var keep: Array = []
+	for f in _fx_nodes:
+		f["t"] += delta
+		if f["t"] < f["dur"]:
+			var ratio: float = 1.0 - f["t"] / f["dur"]
+			if f.has("mat"):
+				f["mat"].albedo_color.a = ratio
+			if f.has("light"):
+				f["light"].light_energy = 2.6 * ratio
+			if f.has("vel"):
+				f["vel"].y -= 9.8 * delta
+				f["node"].position += f["vel"] * delta
+			keep.append(f)
+		else:
+			f["node"].queue_free()
+	_fx_nodes = keep
+
+func _sync_ghost(pid: String) -> void:
+	if pid == "":
+		if _ghost_node != null:
+			_ghost_node.visible = false
+		return
+	if _ghost_id != pid:
+		if _ghost_node != null:
+			_ghost_node.queue_free()
+		var ginfo := Art.create_preview_ghost(pid, TILE)
+		_ghost_node = ginfo["root"]
+		_ghost_mat = ginfo["mat"]
+		_ghost_id = pid
+		add_child(_ghost_node)
+	_ghost_node.visible = true
+
+func _update_overlays() -> void:
+	var g := world.grid
+	var show_radius := build_piece != "" or demolish or upgrade_mode
+	if _radius_version != g.version:
+		_radius_version = g.version
+		for ch in _radius_root.get_children():
+			ch.queue_free()
+		var c0 := world.central_pos() * TILE
+		_add_ground_ring(_radius_root, c0, world.bal["bases"]["central"]["radio_deposito"] * TILE, Color(1.0, 0.9, 0.4, 0.22))
+		_add_ground_ring(_radius_root, c0, g.build_radius * TILE, Color(0.45, 0.85, 1.0, 0.45))
+		for bs in g.bases:
+			if bs["cell"] != g.central:
+				var p := (Vector2(bs["cell"]) + Vector2(0.5, 0.5)) * TILE
+				_add_ground_ring(_radius_root, p, world.bal["bases"]["puesto"]["radio_deposito"] * TILE, Color(1.0, 0.9, 0.4, 0.22))
+				_add_ground_ring(_radius_root, p, bs["radius"] * TILE, Color(0.45, 0.85, 1.0, 0.45))
+		_rebuild_build_grid()
+
+	_build_grid_mesh.visible = show_radius
+	var show_range := false
+	var range_pos := Vector2.ZERO
+	var range_r := 0.0
+	if show_radius:
+		_hover_box.visible = true
+		_hover_box.position = Vector3((_hover.x + 0.5) * TILE, 0.09, (_hover.y + 0.5) * TILE)
+		if demolish:
+			_sync_ghost("")
+			_hover_mat.albedo_color = Color(1.0, 0.2, 0.2, 0.5)
+			_hover_lbl.text = "Demoler (devuelve 50%)"
+		elif upgrade_mode:
+			_sync_ghost("")
+			var err := g.can_upgrade(_hover)
+			if err == "":
+				var cur_pid := g.piece[g.idx(_hover.x, _hover.y)]
+				var next_id := world.upgrade_target(cur_pid)
+				var ucost := world.upgrade_cost(cur_pid)
+				var ok := world.can_afford(ucost)
+				_hover_mat.albedo_color = Color(0.35, 0.85, 1.0, 0.52) if ok else Color(1.0, 0.3, 0.3, 0.5)
+				var nd: Dictionary = g.defs[next_id]
+				_hover_lbl.text = "Mejorar -> %s (%d mat · %.1fs)" % [nd["nombre"], ucost.get("materiales", 0), float(g.defs[cur_pid].get("tiempo_mejora", 1.5))]
+			else:
+				_hover_mat.albedo_color = Color(1.0, 0.3, 0.3, 0.4)
+				_hover_lbl.text = "Sin pieza" if err == "sin_pieza" else ("Ya mejorando" if err == "ya_mejorando" else "Nivel máximo")
+		else:
+			var err := g.can_build(_hover, build_piece)
+			var ok := err == "" and world.can_afford(world.cost_of(build_piece))
+			_hover_mat.albedo_color = Color(0.3, 1.0, 0.4, 0.48) if ok else Color(1.0, 0.3, 0.3, 0.48)
+			_sync_ghost(build_piece)
+			_ghost_node.position = Vector3((_hover.x + 0.5) * TILE, 0.0, (_hover.y + 0.5) * TILE)
+			_ghost_mat.albedo_color = Color(0.3, 1.0, 0.45, 0.42) if ok else Color(1.0, 0.25, 0.25, 0.42)
+			_ghost_mat.emission = Color(0.2, 0.9, 0.4) if ok else Color(0.9, 0.2, 0.2)
+			var d: Dictionary = g.defs[build_piece]
+			_hover_lbl.text = "%s · %d mat · %ds" % [d["nombre"], d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+			if d.has("alcance"):
+				show_range = true
+				range_pos = (Vector2(_hover) + Vector2(0.5, 0.5)) * TILE
+				range_r = float(d["alcance"]) * TILE
+	else:
+		_sync_ghost("")
+		_hover_box.visible = false
+		if g.in_bounds(_hover.x, _hover.y):
+			var hi := g.idx(_hover.x, _hover.y)
+			var hpid := g.piece[hi]
+			if hpid != "" and g.defs[hpid].has("alcance"):
+				show_range = true
+				range_pos = (Vector2(_hover) + Vector2(0.5, 0.5)) * TILE
+				range_r = float(g.defs[hpid]["alcance"]) * TILE
+	_range_ring.visible = show_range
+	if show_range:
+		_range_ring.position = Vector3(range_pos.x, 0.06, range_pos.y)
+		_range_ring.scale = Vector3(range_r, 1.0, range_r)
+
+	# Anillos de órdenes de destino/ataque y trazado de camino 3D para seleccionados
+	var ring_idx := 0
+	var pst := SurfaceTool.new()
+	pst.begin(Mesh.PRIMITIVE_LINES)
+	var has_paths := false
+	for id in selected:
+		var c := world.chars[id]
+		if not c.alive:
+			continue
+		if c.order["type"] == "attack":
+			var zi := world.swarm.index_of(c.order["uid"])
+			if zi >= 0:
+				_set_target_ring(ring_idx, world.swarm.pos[zi] * TILE, 0.72, Color(1.0, 0.3, 0.3, 0.9))
+				ring_idx += 1
+		elif (c.order["type"] == "move" or c.order["type"] == "attack_move") and c.path_i < c.path.size():
+			var dest: Vector2 = c.path[c.path.size() - 1] * TILE
+			var col := Color(1.0, 0.45, 0.3, 0.85) if c.order["type"] == "attack_move" else Color(0.4, 1.0, 0.5, 0.85)
+			_set_target_ring(ring_idx, dest, 0.48, col)
+			ring_idx += 1
+			var prev3 := Vector3(c.pos.x * TILE, 0.08, c.pos.y * TILE)
+			for pk in range(c.path_i, c.path.size()):
+				var pt2: Vector2 = c.path[pk] * TILE
+				var next3 := Vector3(pt2.x, 0.08, pt2.y)
+				pst.add_vertex(prev3)
+				pst.add_vertex(next3)
+				prev3 = next3
+				has_paths = true
+	_path_mesh.mesh = pst.commit() if has_paths else null
+	for k in range(ring_idx, _target_rings.size()):
+		_target_rings[k].visible = false
+
+	var show_warn := world.wave_countdown() <= world.warning_time()
+	_wave_marker.visible = show_warn
+	if show_warn:
+		var c0 := world.central_pos()
+		var dir2 := Vector2(cos(world.next_wave_angle), sin(world.next_wave_angle))
+		var pulse := 1.0 + 0.16 * sin(_t * 6.0)
+		var pos2 := (c0 + dir2 * (world.grid.build_radius + 3.2)) * TILE
+		_wave_marker.position = Vector3(pos2.x, 0.18 + 0.15 * sin(_t * 5.0), pos2.y)
+		_wave_marker.rotation.y = atan2(-dir2.x, -dir2.y)
+		_wave_marker.scale = Vector3(pulse, 1.0, pulse)
+		_wave_lbl.text = "OLEADA %d (%s)" % [world.wave_n + 1, world.wave_direction_name().to_upper()]
+
+func _set_target_ring(idx: int, pos2: Vector2, radius: float, col: Color) -> void:
+	while _target_rings.size() <= idx:
+		var mi := MeshInstance3D.new()
+		mi.mesh = Art.ring_mesh(0.8, 1.0, 32)
+		mi.material_override = Art.mat(col, 1.0, 0.0, true)
+		add_child(mi)
+		_target_rings.append(mi)
+	var r := _target_rings[idx]
+	r.visible = true
+	r.position = Vector3(pos2.x, 0.05, pos2.y)
+	r.scale = Vector3(radius, 1.0, radius)
+	(r.material_override as StandardMaterial3D).albedo_color = col
+
+func _add_ground_ring(parent: Node3D, pos2: Vector2, radius: float, col: Color, thickness: float = 0.18) -> void:
+	var mi := MeshInstance3D.new()
+	mi.mesh = Art.ring_mesh(maxf(radius - thickness, 0.05), radius, 48)
+	mi.position = Vector3(pos2.x, 0.045, pos2.y)
+	mi.material_override = Art.mat(col, 1.0, 0.0, true)
+	parent.add_child(mi)
+
+func _rebuild_build_grid() -> void:
+	if world.grid.bases.is_empty():
+		_build_grid_mesh.mesh = null
+		return
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_LINES)
+	for bs in world.grid.bases:
+		var r := int(ceil(bs["radius"]))
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if Vector2(dx, dy).length() <= bs["radius"]:
+					var cell: Vector2i = bs["cell"] + Vector2i(dx, dy)
+					var x0 := float(cell.x) * TILE
+					var z0 := float(cell.y) * TILE
+					var x1 := x0 + TILE
+					var z1 := z0 + TILE
+					var y := 0.04
+					for seg in [
+						[Vector3(x0, y, z0), Vector3(x1, y, z0)],
+						[Vector3(x1, y, z0), Vector3(x1, y, z1)],
+						[Vector3(x1, y, z1), Vector3(x0, y, z1)],
+						[Vector3(x0, y, z1), Vector3(x0, y, z0)]
+					]:
+						st.add_vertex(seg[0])
+						st.add_vertex(seg[1])
+	_build_grid_mesh.mesh = st.commit()
+	_build_grid_mesh.material_override = Art.mat(Color(1.0, 1.0, 1.0, 0.14), 1.0, 0.0, true)

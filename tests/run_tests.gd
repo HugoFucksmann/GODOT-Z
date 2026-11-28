@@ -50,6 +50,13 @@ func _init() -> void:
 	test_outpost()
 	test_save_load()
 	test_operator_skill_and_retreat()
+	test_attack_move()
+	test_shotgun_knockback_demolish_and_traps()
+	test_repair_damaged_and_tower_cover()
+	test_three_materials_upgrade_and_wire()
+	test_expanded_map_and_assets_manifest()
+	test_guard_stance_and_directional_waves()
+	test_defense_upgrades_and_trap_events()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -161,7 +168,7 @@ func test_map_generated() -> void:
 	var w := World.new(_data, 3)
 	check(w.containers.size() > 20, "hay contenedores (%d)" % w.containers.size())
 	check(w.swarm.count > 50, "hay zombies del mapa (%d)" % w.swarm.count)
-	check(w.recruits.size() == 2, "hay reclutas")
+	check(w.recruits.size() >= 2, "hay reclutas (%d)" % w.recruits.size())
 	check(w.buildings.size() > 10, "hay edificios (%d)" % w.buildings.size())
 	check(w.chars.size() == 2 and w.chars[0].weapon != "", "arrancan 2 personajes armados")
 	check(w.reserve["materiales"] == 60, "reserva inicial")
@@ -306,7 +313,7 @@ func test_defeat_all_dead() -> void:
 func test_outpost() -> void:
 	print("puestos avanzados")
 	var w := World.new(_data, 21, false, false)
-	check(w.sites.size() == 3, "hay sitios fundables")
+	check(w.sites.size() >= 3, "hay sitios fundables (%d)" % w.sites.size())
 	var s: Dictionary = w.sites[0]
 	var cell := w.world_cell(s["pos"])
 	check(w.grid.can_build(cell + Vector2i(2, 0), "muro_madera") == "fuera_de_radio", "antes de fundar no se construye ahí")
@@ -396,3 +403,207 @@ func test_operator_tower() -> void:
 	check(w.cmd_operate(0, Vector2i(c.x + 3, c.y + 3)) == "", "se puede ocupar el puesto")
 	var killed := _run(w, 900, func(): return w.swarm.count == 0)
 	check(w.swarm.count == 0 and killed < 900, "con operador dispara y mata")
+
+func test_attack_move() -> void:
+	print("atacar en movimiento")
+	var w := World.new(_data, 43, false, false)
+	var ch := w.chars[0]
+	ch.pos = Vector2(w.grid.central.x + 2.5, w.grid.central.y + 0.5)
+	var dest := ch.pos + Vector2(18.0, 0.0)
+	w.swarm.add("caminante", ch.pos + Vector2(8.0, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(8.0, 0.0), 0.0)
+	w.cmd_attack_move([0], dest)
+	_run(w, 600, func(): return ch.is_idle() and w.swarm.count == 0)
+	check(w.swarm.count == 0, "abate zombies que cruza en el camino")
+	check(ch.pos.distance_to(dest) < 0.8, "y continúa hasta el destino final (%.2f)" % ch.pos.distance_to(dest))
+
+func test_shotgun_knockback_demolish_and_traps() -> void:
+	print("escopeta en cono, demolición y desgaste de trampa")
+	var w := World.new(_data, 47, false, false)
+	var ch := w.chars[1] # Companero domina escopeta
+	w.inventory.append("escopeta")
+	check(w.cmd_equip(1, "escopeta") == "", "compañero equipa escopeta")
+	ch.ammo["cartuchos"] = 4
+	ch.pos = Vector2(50.5, 50.5)
+	w.swarm.add("caminante", ch.pos + Vector2(2.5, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(2.5, 0.0), 0.0)
+	w.swarm.add("caminante", ch.pos + Vector2(2.8, 0.5), ZombieSwarm.Mode.MAP, ch.pos + Vector2(2.8, 0.5), 0.0)
+	var x0_a := w.swarm.pos[0].x
+	var x0_b := w.swarm.pos[1].x
+	w._fire(ch, w.swarm.uid[0], w.weapon_stats(ch))
+	check(w.swarm.hp[0] < 50.0 and w.swarm.hp[1] < 50.0, "el cono de escopeta daña a múltiples objetivos")
+	check(w.swarm.pos[0].x > x0_a and w.swarm.pos[1].x > x0_b, "la escopeta empuja hacia atrás")
+	# Reembolso de demolición: 100% en obra sin terminar, 50% proporcional en pieza construida
+	var c := w.grid.central
+	var bp_cell := Vector2i(c.x + 3, c.y + 1)
+	var m0: int = w.reserve["materiales"]
+	check(w.cmd_build([0], bp_cell, "muro_metal") == "", "inicia obra para demoler")
+	check(w.cmd_demolish(bp_cell), "demuele obra en curso")
+	check(w.reserve["materiales"] == m0, "demoler obra sin terminar devuelve 100% de materiales")
+	var wall_cell := Vector2i(c.x + 3, c.y - 1)
+	w.grid.place(wall_cell, "muro_madera")
+	var m1: int = w.reserve["materiales"]
+	check(w.cmd_demolish(wall_cell), "demuele muro sano")
+	check(w.reserve["materiales"] > m1, "demoler pieza construida devuelve materiales")
+	# Desgaste de trampa al activarse
+	var trap_cell := Vector2i(c.x + 5, c.y)
+	w.grid.place(trap_cell, "trampa_pinchos")
+	var ti := w.grid.idx(trap_cell.x, trap_cell.y)
+	var thp0 := w.grid.hp[ti]
+	w.swarm.add("caminante", Vector2(trap_cell.x + 2.5, trap_cell.y + 0.5))
+	_run(w, 400, func(): return w.grid.hp[ti] < thp0)
+	check(w.grid.hp[ti] < thp0, "la trampa pierde durabilidad al dañar zombies")
+
+func test_repair_damaged_and_tower_cover() -> void:
+	print("reparación en cadena y cobertura en torre")
+	var w := World.new(_data, 53, false, false)
+	var c := w.grid.central
+	var c1 := Vector2i(c.x + 2, c.y)
+	var c2 := Vector2i(c.x + 2, c.y + 1)
+	w.grid.place(c1, "muro_madera")
+	w.grid.place(c2, "muro_madera")
+	var i1 := w.grid.idx(c1.x, c1.y)
+	var i2 := w.grid.idx(c2.x, c2.y)
+	w.grid.hp[i1] = 60.0
+	w.grid.hp[i2] = 60.0
+	w.reserve["materiales"] = 50
+	check(w.cmd_repair_damaged([0]) == "", "inicia reparación en cadena")
+	_run(w, 900, func(): return w.grid.hp[i1] >= 120.0 and w.grid.hp[i2] >= 120.0)
+	check(w.grid.hp[i1] >= 119.0 and w.grid.hp[i2] >= 119.0, "repara todas las estructuras dañadas en secuencia")
+	# Operador dentro de torre vigía queda protegido de golpes cuerpo a cuerpo directos
+	var tc := Vector2i(c.x - 3, c.y)
+	w.grid.place(tc, "torre_vigia")
+	w.chars[1].pos = Vector2(tc) + Vector2(0.5, 0.5)
+	w.cmd_operate(1, tc)
+	w.tick()
+	var hp_op0 := w.chars[1].hp
+	w.swarm.add("caminante", Vector2(tc) + Vector2(1.1, 0.5))
+	for _k in 60:
+		w.tick()
+	check(is_equal_approx(w.chars[1].hp, hp_op0), "el operador dentro de la torre no recibe golpes directos")
+
+func test_three_materials_upgrade_and_wire() -> void:
+	print("3 materiales, mejora en sitio y alambre de púas")
+	var w := World.new(_data, 59, false, false)
+	var c := w.grid.central
+	var wc := Vector2i(c.x + 2, c.y)
+	w.reserve["materiales"] = 50
+	check(w.cmd_build([0], wc, "muro_madera") == "", "construye muro de madera")
+	var wi := w.grid.idx(wc.x, wc.y)
+	check(w.cmd_upgrade([0], wc) == "", "inicia mejora de madera a hormigón")
+	check(w.grid.piece[wi] == "muro_madera" and w.grid.blocks[wi] == 1, "mantiene el muro bloqueando durante la mejora")
+	_run(w, 300, func(): return w.grid.piece[wi] == "muro_piedra")
+	check(w.grid.piece[wi] == "muro_piedra" and is_equal_approx(w.grid.hp[wi], 260.0), "completa mejora a hormigón con vida completa")
+	check(w.cmd_upgrade([0], wc) == "", "inicia mejora de hormigón a metal")
+	_run(w, 300, func(): return w.grid.piece[wi] == "muro_metal")
+	check(w.grid.piece[wi] == "muro_metal" and is_equal_approx(w.grid.hp[wi], 450.0), "completa mejora a metal")
+	check(w.cmd_upgrade([0], wc) == "nivel_maximo", "metal ya está en nivel máximo")
+	# Barricadas de 3 materiales existen y son construibles
+	check(w.grid.place(Vector2i(c.x + 3, c.y), "barricada_piedra") == "", "coloca barricada de hormigón")
+	check(w.grid.place(Vector2i(c.x + 4, c.y), "barricada_metal") == "", "coloca barricada de metal")
+	# Alambre de púas ralentiza al zombie que pasa
+	var ac := Vector2i(c.x + 6, c.y)
+	check(w.grid.place(ac, "alambre_puas") == "", "coloca alambre de púas")
+	w.swarm.add("corredor", Vector2(ac.x + 2.2, ac.y + 0.5))
+	_run(w, 240, func(): return w.swarm.count > 0 and w.swarm.slow_t[0] > 0.0)
+	check(w.swarm.count > 0 and w.swarm.slow_t[0] > 0.0, "el alambre de púas ralentiza al zombie que lo cruza")
+
+func test_expanded_map_and_assets_manifest() -> void:
+	print("mapa ampliado y manifiesto de assets 3D")
+	var w := World.new(_data, 61)
+	check(w.grid.width >= 256 and w.grid.height >= 256, "mapa de 256x256 o mayor (%dx%d)" % [w.grid.width, w.grid.height])
+	check(w.sites.size() >= 6, "múltiples sitios de puestos (%d)" % w.sites.size())
+	check(w.recruits.size() >= 4, "reclutas en distintos cuadrantes (%d)" % w.recruits.size())
+	check(w.data["mapa"].get("carreteras", []).size() >= 4, "red de carreteras configurada")
+	var tipos := {}
+	for b in w.buildings:
+		tipos[b["lugar"]] = true
+	check(tipos.size() >= 7, "variedad de tipos de edificios (%d)" % tipos.size())
+	var assets: Dictionary = w.data.get("assets", {})
+	var piezas_ref: Dictionary = assets.get("piezas", {})
+	var edif_ref: Dictionary = assets.get("edificios", {})
+	var all_p := true
+	for pd in w.data["piezas"]:
+		if not piezas_ref.has(pd["id"]):
+			all_p = false
+	check(all_p and piezas_ref.has("central") and piezas_ref.has("puesto"), "manifiesto de assets cubre todas las piezas")
+	var all_e := true
+	for ld in w.data["lugares"]["lugares"]:
+		if not edif_ref.has(ld["id"]):
+			all_e = false
+	check(all_e, "manifiesto de assets cubre todos los edificios")
+
+func test_guard_stance_and_directional_waves() -> void:
+	print("guardia y oleadas direccionales")
+	var w := World.new(_data, 67, false, false)
+	var ch := w.chars[0]
+	ch.weapon = ""
+	ch.pos = Vector2(50.5, 50.5)
+	ch.hp = ch.max_hp * 0.3
+	w.cmd_hold([0])
+	check(ch.order["type"] == "hold", "ordena mantener posición de guardia")
+	w.swarm.add("caminante", ch.pos + Vector2(0.9, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(0.9, 0.0), 0.0)
+	var p0 := ch.pos
+	for _t in 20:
+		w.tick()
+	check(ch.order["type"] == "hold" and ch.pos.distance_to(p0) < 0.05, "en guardia no retrocede aunque esté herido")
+	# Salir de torre vigía con cmd_hold
+	var tc := Vector2i(w.grid.central.x + 3, w.grid.central.y)
+	w.grid.place(tc, "torre_vigia")
+	var c1 := w.chars[1]
+	c1.pos = Vector2(tc) + Vector2(0.5, 0.5)
+	w.cmd_operate(1, tc)
+	w.tick()
+	check(w.grid.operators.has(w.grid.idx(tc.x, tc.y)), "ocupa torre antes de bajar")
+	w.cmd_hold([1])
+	check(not w.grid.operators.has(w.grid.idx(tc.x, tc.y)) and c1.order["type"] == "hold", "guardia baja al operador de la torre")
+	# Oleada direccional y guardado
+	w.swarm.clear()
+	var origin0 := w.wave_origin_pos()
+	var ang0 := w.next_wave_angle
+	var dir_txt := w.wave_direction_name()
+	check(dir_txt != "", "calcula dirección cardinal de la oleada (%s)" % dir_txt)
+	var alerted := [""]
+	w.alert.connect(func(t, _l): alerted[0] = t)
+	w.game_time = w.next_wave_t
+	w.tick()
+	check(w.swarm.count > 0 and alerted[0].contains(dir_txt), "alerta y genera la oleada desde el sector %s" % dir_txt)
+	var d_avg := 0.0
+	for i in w.swarm.count:
+		d_avg += w.swarm.pos[i].distance_to(origin0)
+	d_avg /= float(w.swarm.count)
+	check(d_avg < w._ring_radius * 0.95, "zombies agrupados cerca del origen de oleada (dist %.1f)" % d_avg)
+	var dsave := WorldSave.to_dict(w)
+	var w2 := WorldSave.from_dict(_data, dsave)
+	check(is_equal_approx(w2.next_wave_angle, w.next_wave_angle) and not is_equal_approx(ang0, w.next_wave_angle), "persiste el ángulo de la próxima oleada")
+
+func test_defense_upgrades_and_trap_events() -> void:
+	print("mejora de torres/torretas, shot_kind y eventos de trampa")
+	var w := World.new(_data, 71, false, false)
+	var c := w.grid.central
+	w.reserve["materiales"] = 120
+	var tc := Vector2i(c.x + 2, c.y)
+	var uc := Vector2i(c.x + 4, c.y)
+	check(w.grid.place(tc, "torre_vigia") == "", "coloca torre vigía")
+	check(w.grid.place(uc, "torreta") == "", "coloca torreta automática")
+	check(w.cmd_upgrade([0], tc) == "", "inicia mejora torre vigía -> atalaya")
+	_run(w, 300, func(): return w.grid.piece[w.grid.idx(tc.x, tc.y)] == "torre_vigia_piedra")
+	check(w.grid.piece[w.grid.idx(tc.x, tc.y)] == "torre_vigia_piedra", "completa mejora a atalaya de hormigón")
+	check(w.cmd_upgrade([0], uc) == "", "inicia mejora torreta -> pesada")
+	_run(w, 300, func(): return w.grid.piece[w.grid.idx(uc.x, uc.y)] == "torreta_pesada")
+	check(w.grid.piece[w.grid.idx(uc.x, uc.y)] == "torreta_pesada", "completa mejora a torreta pesada")
+	var shots := []
+	w.shot_kind.connect(func(_a, _b, k): shots.append(k))
+	w.swarm.add("corredor", Vector2(uc.x + 2.5, uc.y + 0.5))
+	_run(w, 90, func(): return shots.size() > 0)
+	check(shots.has("turret"), "torreta pesada emite shot_kind=turret")
+	# Eventos y muertes por trampas + guardado
+	w.swarm.clear()
+	var trap_hits := [0]
+	w.trap_triggered.connect(func(_p): trap_hits[0] += 1)
+	var pc := Vector2i(c.x + 6, c.y)
+	check(w.grid.place(pc, "trampa_metal") == "", "coloca pinchos de acero")
+	w.swarm.add("corredor", Vector2(pc.x + 1.6, pc.y + 0.5))
+	_run(w, 240, func(): return w.swarm.trap_kills > 0)
+	check(trap_hits[0] > 0 and w.swarm.trap_kills > 0, "trampa emite evento trap_triggered y registra trap_kills")
+	var w2 := WorldSave.from_dict(_data, WorldSave.to_dict(w))
+	check(w2.swarm.trap_kills == w.swarm.trap_kills, "persiste trap_kills en WorldSave")
+

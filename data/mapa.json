@@ -1,22 +1,50 @@
 {
-  "_nota": "Mapa fijo hecho a mano (decision 47). Los puntos usan los tipos de puntos_de_interes de lugares.json. radio en tiles.",
-  "ancho": 128,
-  "alto": 128,
-  "central": [64, 64],
+  "_nota": "Mapa ampliado 256x256 hecho a mano. Incluye puntos de interes con nombre, red de carreteras (asfalto/tierra), rio occidental con puente, sitios de puestos avanzados y reclutas.",
+  "ancho": 256,
+  "alto": 256,
+  "central": [128, 128],
   "puntos": [
-    {"tipo": "ciudad_pequena", "pos": [64, 34],  "radio": 11},
-    {"tipo": "ciudad_pequena", "pos": [100, 55], "radio": 13},
-    {"tipo": "ciudad_pequena", "pos": [105, 100], "radio": 12},
-    {"tipo": "ciudad_grande",  "pos": [22, 95],  "radio": 22},
-    {"tipo": "base_militar",   "pos": [75, 15],  "radio": 14}
+    {"nombre": "Suburbio Norte",        "tipo": "suburbio",        "pos": [126, 84],  "radio": 15},
+    {"nombre": "Villa del Este",        "tipo": "ciudad_pequena",  "pos": [182, 118], "radio": 16},
+    {"nombre": "Poligono Industrial",   "tipo": "zona_industrial", "pos": [86, 154],  "radio": 17},
+    {"nombre": "Pueblo del Sur",        "tipo": "ciudad_pequena",  "pos": [144, 192], "radio": 16},
+    {"nombre": "Control Oeste",         "tipo": "puesto_control",  "pos": [44, 102],  "radio": 12},
+    {"nombre": "Control Ruta Este",     "tipo": "puesto_control",  "pos": [218, 158], "radio": 12},
+    {"nombre": "Ciudad San Marcos",     "tipo": "ciudad_grande",   "pos": [46, 206],  "radio": 25},
+    {"nombre": "Distrito Noreste",      "tipo": "ciudad_grande",   "pos": [206, 54],  "radio": 24},
+    {"nombre": "Base Militar Norte",    "tipo": "base_militar",    "pos": [128, 28],  "radio": 17},
+    {"nombre": "Fuerte Militar Sur",    "tipo": "base_militar",    "pos": [224, 224], "radio": 18}
   ],
   "sitios_puesto": [
-    {"nombre": "Gasolinera", "pos": [86, 50]},
-    {"nombre": "Puente", "pos": [38, 66]},
-    {"nombre": "Cuartel", "pos": [66, 24]}
+    {"nombre": "Gasolinera Norte",   "pos": [126, 100]},
+    {"nombre": "Puente del Oeste",   "pos": [74, 126]},
+    {"nombre": "Taller Industrial",  "pos": [104, 154]},
+    {"nombre": "Estacion Este",      "pos": [162, 126]},
+    {"nombre": "Cuartel de Ruta",    "pos": [128, 52]},
+    {"nombre": "Aduana Sur",         "pos": [160, 194]}
   ],
   "reclutas": [
-    {"pos": [98, 58]},
-    {"pos": [22, 92]}
+    {"pos": [178, 118]},
+    {"pos": [84, 150]},
+    {"pos": [48, 202]},
+    {"pos": [204, 60]}
+  ],
+  "rios": [
+    {"ancho": 4.2, "puntos": [[64, 2], [72, 46], [76, 88], [74, 126], [70, 166], [82, 212], [90, 254]]}
+  ],
+  "puentes": [
+    {"pos": [74, 126], "angulo": 0.0, "largo": 6.0, "ancho": 3.2}
+  ],
+  "carreteras": [
+    {"tipo": "asfalto", "puntos": [[128, 28], [128, 52], [126, 84], [126, 100], [128, 128], [134, 162], [144, 192], [160, 194]]},
+    {"tipo": "asfalto", "puntos": [[44, 102], [60, 114], [74, 126], [102, 128], [128, 128], [162, 126], [182, 118], [204, 136], [218, 158]]},
+    {"tipo": "asfalto", "puntos": [[182, 118], [194, 86], [206, 54]]},
+    {"tipo": "asfalto", "puntos": [[128, 28], [168, 36], [206, 54]]},
+    {"tipo": "asfalto", "puntos": [[104, 154], [86, 154], [64, 180], [46, 206]]},
+    {"tipo": "asfalto", "puntos": [[160, 194], [192, 210], [224, 224]]},
+    {"tipo": "tierra",  "puntos": [[128, 128], [104, 154]]},
+    {"tipo": "tierra",  "puntos": [[44, 102], [46, 154], [46, 206]]},
+    {"tipo": "tierra",  "puntos": [[218, 158], [222, 192], [224, 224]]},
+    {"tipo": "tierra",  "puntos": [[144, 192], [96, 202], [46, 206]]}
   ]
 }

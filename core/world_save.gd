@@ -26,6 +26,9 @@ static func to_dict(w: World) -> Dictionary:
 	var bps := []
 	for i in g.blueprints:
 		bps.append([i, g.blueprints[i]["id"], g.blueprints[i]["progress"]])
+	var ups := []
+	for i in g.upgrades:
+		ups.append([i, g.upgrades[i]["id"], g.upgrades[i]["progress"]])
 	var ops := []
 	for i in g.operators:
 		ops.append([i, g.operators[i]])
@@ -58,10 +61,11 @@ static func to_dict(w: World) -> Dictionary:
 		sites.append(s["founded"])
 	return {
 		"v": VERSION, "seed": w.seed_value, "time": w.game_time, "wave_n": w.wave_n, "next_wave_t": w.next_wave_t,
-		"wave_warned": w.wave_warned, "last_wave_size": w.last_wave_size, "reserve": w.reserve, "inventory": w.inventory,
-		"explored": Marshalls.raw_to_base64(w.explored), "pieces": pieces, "blueprints": bps, "operators": ops,
+		"wave_angle": w.next_wave_angle, "wave_warned": w.wave_warned, "last_wave_size": w.last_wave_size,
+		"reserve": w.reserve, "inventory": w.inventory, "explored": Marshalls.raw_to_base64(w.explored),
+		"pieces": pieces, "blueprints": bps, "upgrades": ups, "operators": ops,
 		"chars": chars, "containers": conts, "next_container": w._next_container_id, "recruits": rec, "buildings": blds,
-		"zombies": zs, "next_uid": sw._next_uid, "kills": sw.kills, "sites": sites,
+		"zombies": zs, "next_uid": sw._next_uid, "kills": sw.kills, "trap_kills": sw.trap_kills, "sites": sites,
 		"food_acc": w._food_acc, "water_acc": w._water_acc,
 	}
 
@@ -80,6 +84,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		g.hp[i] = p[2]
 	for b in d["blueprints"]:
 		g.blueprints[int(b[0])] = {"id": b[1], "progress": float(b[2])}
+	for u in d.get("upgrades", []):
+		g.upgrades[int(u[0])] = {"id": u[1], "progress": float(u[2])}
 	for o in d["operators"]:
 		g.operators[int(o[0])] = int(o[1])
 	g.version += 1
@@ -138,12 +144,14 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		w.swarm.hp[i] = z[6]
 	w.swarm._next_uid = int(d["next_uid"])
 	w.swarm.kills = int(d["kills"])
+	w.swarm.trap_kills = int(d.get("trap_kills", 0))
 	w.reserve = _ints(d["reserve"])
 	w.inventory = d["inventory"]
 	w.explored = Marshalls.base64_to_raw(d["explored"])
 	w.game_time = d["time"]
 	w.wave_n = int(d["wave_n"])
 	w.next_wave_t = d["next_wave_t"]
+	w.next_wave_angle = float(d.get("wave_angle", w.next_wave_angle))
 	w.wave_warned = d["wave_warned"]
 	w.last_wave_size = int(d["last_wave_size"])
 	w._food_acc = d["food_acc"]

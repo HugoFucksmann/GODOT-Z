@@ -23,6 +23,6 @@ func _init() -> void:
 			worst = maxf(worst, ms)
 			ticks += 1
 			max_zombies = maxi(max_zombies, w.swarm.count)
-		print("semilla %d: terminó=%s (%s) a los %.0f s, oleadas=%d, abatidos=%d, tick medio %.2f ms, peor %.2f ms, máx zombies %d" % [
-			seed_value, w.is_over, w.over_reason, w.game_time, w.wave_n, w.swarm.kills, total / ticks, worst, max_zombies])
+		print("semilla %d: terminó=%s (%s) a los %.0f s, oleadas=%d, abatidos=%d (trampas=%d), expl=%.1f%%, pts=%.0f, tick medio %.2f ms, peor %.2f ms, máx zombies %d" % [
+			seed_value, w.is_over, w.over_reason, w.game_time, w.wave_n, w.swarm.kills, w.swarm.trap_kills, w.explored_percent(), w.progress(), total / ticks, worst, max_zombies])
 	quit()

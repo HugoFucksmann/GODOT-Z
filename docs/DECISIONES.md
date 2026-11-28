@@ -3,9 +3,9 @@
 | # | Decisión | Motivo |
 |---|---|---|
 | 1 | Género: supervivencia y defensa de base con zombies, exploración y construcción defensiva. No es un tower defense clásico | Idea base, precisada |
-| 2 | Vista 2D | Más simple de empezar |
+| 2 | Vista 3D (cámara cenital/isométrica RTS, con lógica del core en grilla 2D) | Mayor profundidad visual e inmersión post-apocalíptica manteniendo la simulación simple |
 | 3 | Plataforma: PC primero; mobile se evalúa después (decisión 61) | Alcance |
-| 4 | Motor: Godot 4 | Export a PC y, si se adapta, a móvil; herramientas 2D incluidas |
+| 4 | Motor: Godot 4 (Forward Plus) | Export a PC y, si se adapta, a móvil; herramientas 3D incluidas |
 | 5 | Lógica del core separada de UI y motor | Escalabilidad y tests |
 | 6 | Todo en tiempo real | Exploración y defensa simultáneas |
 | 7 | Construcción libre en la grilla (en cualquier tile libre dentro del radio de una base); el terreno no se modifica. Base inicial rota | La estrategia está en el diseño de la base |

@@ -18,6 +18,7 @@ var piece := PackedStringArray()        # id por tile ("" = libre)
 var hp := PackedFloat32Array()
 var blocks := PackedByteArray()         # 1 = bloquea a los zombies
 var blueprints: Dictionary = {}         # idx -> {"id", "progress"}  (decisión 71: no bloquean)
+var upgrades: Dictionary = {}           # idx -> {"id", "progress"}  (mejora en sitio de material)
 var operators: Dictionary = {}          # idx -> id de personaje
 var version := 0                        # sube con cada cambio de la grilla
 var bases: Array = []                   # [{"cell": Vector2i, "radius": float}]: central y puestos avanzados
@@ -73,6 +74,7 @@ func _clear(i: int) -> void:
 	piece[i] = ""
 	hp[i] = 0.0
 	blocks[i] = 0
+	upgrades.erase(i)
 	operators.erase(i)
 	version += 1
 	cell_changed.emit(i)
@@ -122,6 +124,42 @@ func cancel_blueprint(i: int) -> void:
 	version += 1
 	cell_changed.emit(i)
 
+func can_upgrade(cell: Vector2i) -> String:
+	if not in_bounds(cell.x, cell.y):
+		return "fuera_del_mapa"
+	var i := idx(cell.x, cell.y)
+	var id := piece[i]
+	if id == "":
+		return "sin_pieza"
+	if upgrades.has(i):
+		return "ya_mejorando"
+	if defs[id].get("mejora_a", "") == "":
+		return "nivel_maximo"
+	return ""
+
+func start_upgrade(cell: Vector2i) -> String:
+	var err := can_upgrade(cell)
+	if err != "":
+		return err
+	var i := idx(cell.x, cell.y)
+	var next_id: String = defs[piece[i]]["mejora_a"]
+	upgrades[i] = {"id": next_id, "progress": 0.0}
+	version += 1
+	cell_changed.emit(i)
+	return ""
+
+func finish_upgrade(i: int) -> String:
+	var up: Dictionary = upgrades[i]
+	var next_id: String = up["id"]
+	upgrades.erase(i)
+	_put(i, next_id)
+	return next_id
+
+func cancel_upgrade(i: int) -> void:
+	upgrades.erase(i)
+	version += 1
+	cell_changed.emit(i)
+
 func remove(cell: Vector2i) -> bool:
 	if not in_bounds(cell.x, cell.y):
 		return false
@@ -158,6 +196,12 @@ func trap_damage(i: int) -> float:
 	if id == "":
 		return 0.0
 	return defs[id].get("danio_por_paso", 0.0)
+
+func trap_slow(i: int) -> float:
+	var id := piece[i]
+	if id == "":
+		return 0.0
+	return float(defs[id].get("ralentiza", 0.0))
 
 ## Un personaje puede pisar el tile (no hay pieza sólida, o es una puerta).
 func walkable_for_characters(i: int) -> bool:

@@ -19,9 +19,10 @@ Pensado para PC con teclado y mouse (decisión 61). La UI solo lee el estado y e
 
 ## Construcción (decisiones 62 y 66)
 - Construir no pausa el juego: pueden llegar zombies mientras se construye.
-- **Panel de piezas:** se abre con una tecla y muestra todas las piezas disponibles, con costo y tiempo de construcción. Al elegir una, aparece la grilla con vista previa que indica si el tile es válido (libre, dentro del radio de una base, con materiales suficientes).
-- **Barra rápida:** las últimas piezas usadas, o las que el jugador configure, con atajos numéricos para colocar sin abrir el panel.
-- Colocar o reparar crea una orden de construir para el personaje seleccionado. Las piezas instantáneas se colocan al momento y las que tienen tiempo muestran una barra de progreso mientras el personaje trabaja.
+- **Panel de piezas (`G` / `Tab`):** muestra todas las piezas disponibles por categoría y material (madera, hormigón y metal), con costo, mejora y tiempo de construcción. Al elegir una, aparece la grilla con vista previa 3D (silueta verde/roja) que indica si el tile es válido (libre, dentro del radio de una base, con materiales suficientes).
+- **Barra rápida (`1-9`):** las últimas piezas usadas, o las que el jugador fije a cada slot desde el menú `G`, con atajos numéricos para colocar sin abrir el panel.
+- **Mejora en sitio (`U`):** permite mejorar bloques, barricadas, puertas y trampas colocadas al siguiente nivel de material (madera -> hormigón -> metal).
+- Colocar, mejorar o reparar crea una orden de trabajo para el personaje seleccionado. Las piezas instantáneas se colocan al momento y las que tienen tiempo muestran una barra de progreso mientras el personaje trabaja.
 - El costo se muestra antes de confirmar.
 
 ## Mapa y exploración

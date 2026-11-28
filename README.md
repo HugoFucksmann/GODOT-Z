@@ -25,12 +25,12 @@ Dentro de la partida, **H** muestra la ayuda con todos los controles.
 - HUD: retratos, reservas, cuenta regresiva de oleada, minimapa, barra de construcción, panel de equipo, menú, pausa activa, pantalla de derrota.
 
 ## Qué falta (ver `docs/10_ROADMAP.md`)
-Otras comunidades controladas por la máquina, jefes, ciclo día/noche y los gráficos y sonidos finales (hoy son dibujo y síntesis propios: `ui/art.gd` y `ui/sfx.gd`).
+Otras comunidades controladas por la máquina, jefes, ciclo día/noche y los modelos 3D y sonidos finales (hoy son geometría 3D y síntesis propios: `ui/art.gd` y `ui/sfx.gd`).
 
 ## Estructura
 - `core/`: reglas sin `Node` (`world.gd` es el estado de la partida).
 - `data/`: catálogos y balance en JSON (todo provisorio, se calibra jugando).
-- `ui/world_view.gd`: **todo el dibujo del mundo** está acá; es el único lugar a tocar para usar sprites.
+- `ui/world_view.gd`: **toda la vista 3D del mundo** está acá; es el único lugar a tocar para usar modelos propios.
 - `ui/hud.gd`: interfaz. `scenes/`: menú y partida.
 - `tests/`: `run_tests.gd` (tests del core), `soak.gd` (simulación larga), `demo_shot.gd` (capturas).
 

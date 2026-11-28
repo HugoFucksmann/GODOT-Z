@@ -67,7 +67,7 @@ Borrador de catálogos en `data/`: `piezas.json`, `zombies.json`, `equipo.json`,
 - El cuerpo persiste hasta que se saquea y no se reanima en el MVP (decisión 76).
 
 ## Mundo y grilla
-- El mundo es una grilla de tiles; el core guarda el estado de cada tile.
+- El mundo lógico es una grilla de tiles `(x, y)`; el core guarda el estado de cada tile y la vista (`WorldView`) lo proyecta al espacio 3D `(x, altura, z)` con cámara cenital/isométrica libre (Forward Plus).
 - El mapa es un dato cargado, no código: mapa fijo ahora, generación por partida después (decisión 47).
 - Los lugares saqueables guardan su tabla de botín y un temporizador de reposición; el core los repone (decisión 48).
 - La base central es una pieza con vida en la grilla; si cae, el core evalúa derrota (decisión 53).

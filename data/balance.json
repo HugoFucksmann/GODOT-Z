@@ -7,9 +7,9 @@
   "construccion": {"alcance_personaje": 2, "obra_vida_relativa": 0.25},
   "bases": {
     "central": {"vida": 1500, "radio_construccion": 12, "radio_deposito": 6},
-    "puesto":  {"vida": 600,  "radio_construccion": 8,  "radio_deposito": 3, "max_puestos": 2, "costo_fundar": [{"materiales": 30}, {"materiales": 60}]}
+    "puesto":  {"vida": 600,  "radio_construccion": 8,  "radio_deposito": 3, "max_puestos": 3, "costo_fundar": [{"materiales": 30}, {"materiales": 60}, {"materiales": 90}]}
   },
-  "mundo": {"ancho": 128, "alto": 128, "ticks_por_segundo": 30, "margen_campo_costos": 6},
+  "mundo": {"ancho": 256, "alto": 256, "ticks_por_segundo": 30, "margen_campo_costos": 6},
   "jugador": {"velocidad": 3.2, "tiempo_saqueo": 2.0, "municion_max_por_tipo": 30, "reparar_hp_por_segundo": 15, "alcance_saqueo": 1.6, "inicio_pausado": false, "retroceso_reactivo": true, "retroceso_vida_bajo": 0.6, "retroceso_distancia": 2.5},
   "reclutamiento": {"alcance": 1.6},
   "zombies": {"factor_romper": 1.0, "danio_referencia_romper": 10},

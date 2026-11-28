@@ -22,4 +22,5 @@ static func load_all() -> Dictionary:
 		"lugares": load_json("res://data/lugares.json"),
 		"personajes": load_json("res://data/personajes.json"),
 		"mapa": load_json("res://data/mapa.json"),
+		"assets": load_json("res://data/assets.json"),
 	}

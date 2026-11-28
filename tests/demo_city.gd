@@ -18,7 +18,7 @@ func _process(_delta: float) -> bool:
 		w.explored.fill(1)
 		w.fog_version += 1
 		_game.view.center_on(Vector2(100, 55))
-		_game.view._cam.zoom = Vector2(0.75, 0.75)
+		_game.view.set_zoom(0.75)
 	if _frame == 4:
 		w.visible.fill(1)
 	return false

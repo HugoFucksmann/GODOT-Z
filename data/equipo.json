@@ -4,11 +4,11 @@
   "ataque_basico": {"id": "punos", "danio": 5, "alcance": 1, "cadencia": 1.0},
   "armas": [
     {"id": "cuchillo",  "tipo": "cuerpo_a_cuerpo", "danio": 10, "alcance": 1,  "cadencia": 1.2, "peso": 1, "valor_progreso": 2},
-    {"id": "bate",      "tipo": "cuerpo_a_cuerpo", "danio": 14, "alcance": 1.5,"cadencia": 0.9, "peso": 3, "valor_progreso": 3},
+    {"id": "bate",      "tipo": "cuerpo_a_cuerpo", "danio": 14, "alcance": 1.5,"cadencia": 0.9, "peso": 3, "empuje": 0.45, "valor_progreso": 3},
     {"id": "pistola",   "tipo": "pistola",  "municion": "balas_pistola",  "danio": 14, "alcance": 7,  "cadencia": 1.5, "peso": 2, "valor_progreso": 5},
-    {"id": "escopeta",  "tipo": "escopeta", "municion": "cartuchos",      "danio": 35, "alcance": 4,  "cadencia": 0.8, "peso": 4, "valor_progreso": 8},
+    {"id": "escopeta",  "tipo": "escopeta", "municion": "cartuchos",      "danio": 18, "alcance": 4.5,"cadencia": 0.8, "peso": 4, "perdigones": 4, "dispersion": 0.55, "empuje": 0.6, "valor_progreso": 8},
     {"id": "rifle",     "tipo": "rifle",    "municion": "balas_rifle",    "danio": 28, "alcance": 12, "cadencia": 0.7, "peso": 5, "valor_progreso": 10},
-    {"id": "arco",      "tipo": "arco",     "municion": "flechas",        "danio": 16, "alcance": 9,  "cadencia": 0.8, "peso": 3, "valor_progreso": 6}
+    {"id": "arco",      "tipo": "arco",     "municion": "flechas",        "danio": 18, "alcance": 9.5,"cadencia": 0.85,"peso": 3, "valor_progreso": 6}
   ],
   "municion": [
     {"id": "balas_pistola", "peso": 0.1},

@@ -13,18 +13,19 @@
 - El objetivo es complicarles el acceso a los zombies de forma inteligente: laberintos, barreras y trampas bien ubicadas.
 
 ## Diseño de piezas (propuesta)
-- Piezas pequeñas y combinables: muros, puertas, barricadas, torres, trampas.
+- Piezas pequeñas y combinables en **3 niveles de material** (madera, hormigón/piedra y metal): muros/bloques, barricadas, puertas, trampas (pinchos de madera/acero y alambre de púas que ralentiza), torres y torretas.
+- Mejora en el lugar (estilo 7 Days to Die): las piezas base (madera -> hormigón -> metal; puerta y pinchos de madera -> acero) pueden mejorarse sin demolerlas pagando la diferencia de materiales; mientras dura la obra de mejora, la pieza actual sigue defendiendo.
 - Producción simple de comida y agua, para no depender solo del saqueo.
 - Reglas simples de colocación (tile libre, costo, requisitos), sin restricciones de forma global.
-- Construir y reparar consume materiales de la reserva común (ver `06_ECONOMIA.md`).
-- Las propiedades de cada pieza (vida, costo, efecto, tiempo de construcción) viven en `data/`.
-- Tiempo de construcción (decisión 66): algunas piezas son instantáneas (barricadas y las que se definan) y otras lo tienen (torres, armas automáticas y similares). Mientras construye, el personaje queda ocupado.
+- Construir, mejorar y reparar consume materiales de la reserva común (ver `06_ECONOMIA.md`).
+- Las propiedades de cada pieza (vida, costo, efecto, mejora, tiempo de construcción) viven en `data/`.
+- Tiempo de construcción (decisión 66): algunas piezas son instantáneas (barricadas y muros de madera) y otras lo tienen (hormigón, metal, torres, torretas). Mientras construye o mejora, el personaje queda ocupado.
 - Construir no pausa el juego: pueden llegar zombies durante la obra (decisión 62).
-- El personaje construye o repara desde un alcance corto (1 o 2 tiles, en `data/`). Sus estadísticas no influyen (decisión 70).
+- El personaje construye, mejora o repara desde un alcance corto (1 o 2 tiles, en `data/`). Sus estadísticas no influyen (decisión 70).
 - **Obra en curso (decisión 71):** el costo se paga al empezar, tiene poca vida y no bloquea hasta terminar. Si se interrumpe se retoma; si la destruyen se pierden los materiales.
 - **Reparar (decisión 72):** consume materiales proporcionales al daño. No hay mantenimiento pasivo.
-- **Trampas (decisión 73):** permanentes, con vida y reparables. No se consumen.
-- **Comida y agua (decisión 74):** dos piezas (por ejemplo huerto y pozo) con ritmo fijo en `data/`, sin operador.
+- **Trampas (decisión 73):** permanentes, con vida, desgaste al activarse y reparables. No se consumen al primer golpe.
+- **Comida y agua (decisión 74):** dos piezas (huerto y pozo) con ritmo fijo en `data/`, sin operador.
 
 ## Base central (decisión 53)
 - Pieza fija con vida, ya colocada al empezar. Es el objetivo fijo de las oleadas.

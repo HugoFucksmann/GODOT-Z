@@ -1,7 +1,7 @@
 # Visión
 
 ## Pitch
-Juego 2D de supervivencia y defensa de base contra zombies, en tiempo real. Empezás con dos personajes y una base rota; la reconstruís, explorás un mapa oculto, saqueás ruinas, sumás gente a tu comunidad y resistís oleadas.
+Juego 3D de supervivencia y defensa de base contra zombies, en tiempo real. Empezás con dos personajes y una base rota; la reconstruís, explorás un mapa oculto, saqueás ruinas, sumás gente a tu comunidad y resistís oleadas.
 
 No es un tower defense clásico: la construcción es defensiva y simple (muros, barreras, torres, trampas), al estilo de 7 Days to Die pero mucho más liviana.
 
@@ -19,7 +19,7 @@ No hay condición de victoria: se trata de sobrevivir lo más posible. La dificu
 - **Supervivencia simple:** comida y agua básicas en una reserva común, que se producen en la base o se saquean.
 
 ## Plataforma
-- PC primero, 2D top-down, Godot 4. Mobile se evalúa después (decisión 61).
+- PC primero, 3D con cámara cenital/isométrica libre (RTS), Godot 4. Mobile se evalúa después (decisión 61).
 - Controles pensados para teclado/mouse; el táctil se define al adaptar a mobile.
 
 ## Modo de juego
