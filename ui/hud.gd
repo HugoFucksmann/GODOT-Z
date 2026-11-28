@@ -191,21 +191,24 @@ func _build() -> void:
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_root.add_child(top)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 5)
+	hb.add_theme_constant_override("separation", 4)
 	top.add_child(hb)
 
 	for rpair in [
-		["materiales", "MAT", Color(0.92, 0.68, 0.32)],
+		["madera", "MAD", Color(0.86, 0.62, 0.30)],
+		["piedra", "PIE", Color(0.76, 0.80, 0.82)],
+		["metal", "MET", Color(0.58, 0.78, 0.96)],
 		["comida", "COM", Color(0.48, 0.86, 0.45)],
-		["agua", "AGUA", Color(0.36, 0.76, 0.96)],
+		["agua", "AGU", Color(0.36, 0.76, 0.96)],
 		["medicina", "MED", Color(0.96, 0.45, 0.52)],
 	]:
 		var rk: String = str(rpair[0])
 		var rcol: Color = rpair[2]
 		var chip := PanelContainer.new()
+		chip.tooltip_text = rk.capitalize()
 		chip.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.09, 0.11, 0.13, 0.95), Color(rcol.r, rcol.g, rcol.b, 0.55), 4, 2, 1))
 		var chb := HBoxContainer.new()
-		chb.add_theme_constant_override("separation", 3)
+		chb.add_theme_constant_override("separation", 2)
 		chip.add_child(chb)
 		var tag := Label.new()
 		tag.text = str(rpair[1])
@@ -215,7 +218,7 @@ func _build() -> void:
 		var val := Label.new()
 		val.text = "0"
 		val.add_theme_font_size_override("font_size", 11)
-		val.custom_minimum_size = Vector2(22, 0)
+		val.custom_minimum_size = Vector2(18, 0)
 		chb.add_child(val)
 		hb.add_child(chip)
 		_res_lbls[rk] = val
@@ -500,7 +503,7 @@ func _build() -> void:
 	var bhdr := HBoxContainer.new()
 	bvb.add_child(bhdr)
 	var btitle := Label.new()
-	btitle.text = "MENÚ DE CONSTRUCCIÓN — 3 materiales, focos y banco de munición"
+	btitle.text = "MENÚ DE CONSTRUCCIÓN — Madera, Hormigón, Metal, Forja y Banco de munición"
 	btitle.add_theme_font_size_override("font_size", 17)
 	btitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bhdr.add_child(btitle)
@@ -735,16 +738,18 @@ Cámara (estilo RPG / Táctica)
   Shift + clic izquierdo (o arrastre): seleccionar varios personajes para órdenes grupales
   Clic derecho contextual:
       suelo = mover · Shift+clic derecho = avanzar atacando · Ctrl+clic derecho = ENCOLAR orden
-      zombie / saqueador hostil = atacar · caja o cuerpo = saquear · superviviente = reclutar
-      campamento aliado/neutral = abrir comercio y diplomacia
+      zombie / saqueador hostil = atacar · caja o cuerpo = saquear · árbol/roca/chatarra = recolectar
+      superviviente = reclutar · campamento aliado/neutral = abrir comercio y diplomacia
       pieza dañada = reparar · torre de vigía = ocupar puesto · obra = construir · bandera azul = fundar puesto
 
 Construcción y Defensa (estilo 7 Days to Die)
-  %s / Tab: abrir menú completo (bloques, barricadas, puertas, trampas, torres, focos y Banco de munición)
-  1-9: barra rápida · Clic izquierdo construye · Clic derecho o Esc cancela
-  %s: mejorar piezas (Madera -> Hormigón -> Metal, Pinchos -> Acero, Torre -> Atalaya, Torreta -> Pesada)
-  %s: demoler (devuelve 50%% o 100%% en obra) · %s: reparar dañadas en cadena
-  Foco de luz: ilumina tu perímetro durante la noche y mantiene visibilidad alrededor.
+  Recursos atados a construcción: Madera (MAD), Hormigón/Piedra (PIE) y Metal (MET). Se obtienen saqueando, en nodos del mapa o con Forja artesanal.
+  %s / Tab: abrir menú completo (marcos, muros, barricadas, puertas, trampas, torres, focos, forja y banco de munición)
+  1-9: barra rápida · Clic izquierdo (o arrastrar) construye/mejora · Clic derecho o Esc cancela
+  Marco de madera: colocación rápida y recuperable al 100%% intacto; base de la cadena Marco -> Madera -> Hormigón -> Metal
+  %s: mejorar piezas (requiere vida completa; repará primero con su material principal)
+  %s: demoler (100%% en obra o marco intacto, 50%% proporcional al daño) · %s: reparar dañadas en cadena
+  Foco de luz: ilumina tu perímetro durante la noche. Forja artesanal: produce metal cada 32s.
   Banco de munición: construilo en Producción para fabricar balas, cartuchos y flechas desde %s Equipo.
 
 Ciclo Día/Noche, Jefes y Comunidades
@@ -810,9 +815,11 @@ func _make_overlay(title: String, buttons: Array) -> Control:
 
 func _piece_tooltip(d: Dictionary) -> String:
 	var mat_txt: String = {"madera": "Madera", "piedra": "Hormigón", "metal": "Metal"}.get(d.get("material", ""), "")
-	var s: String = "%s%s\nVida %d · Costo %d materiales · Obra %ds" % [d["nombre"], (" [" + mat_txt + "]") if mat_txt != "" else "", d["vida"], d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+	var s: String = "%s%s\nVida %d · Costo %s · Obra %ds" % [d["nombre"], (" [" + mat_txt + "]") if mat_txt != "" else "", d["vida"], _format_cost_short(d["costo"]), d.get("tiempo_construccion", 0)]
+	if d.get("reembolso_completo", false):
+		s += "\nRecuperable 100% al demoler intacto"
 	if d.has("mejora_a"):
-		s += "\nMejora a: %s (%d mat)" % [world.grid.defs[d["mejora_a"]]["nombre"], d.get("costo_mejora", {}).get("materiales", 0)]
+		s += "\nMejora a: %s (%s)" % [world.grid.defs[d["mejora_a"]]["nombre"], _format_cost_short(d.get("costo_mejora", {}))]
 	if d.get("requiere_operador", false):
 		s += "\nRequiere un personaje en el puesto"
 	if d.has("danio"):
@@ -826,7 +833,8 @@ func _piece_tooltip(d: Dictionary) -> String:
 	if d.get("desbloquea_craft_municion", false):
 		s += "\nPermite fabricar munición en el menú Equipo (%s)" % GameSettings.key_name("equip")
 	if d.has("produce"):
-		s += "\nProduce %s cada %ds" % [d["produce"].keys()[0], d["intervalo_produccion"]]
+		var pk: String = str(d["produce"].keys()[0])
+		s += "\nProduce %d %s cada %ds" % [int(d["produce"][pk]), pk, d["intervalo_produccion"]]
 	return s
 
 # ------------------------------------------------------------ eventos
@@ -949,13 +957,14 @@ func _hint() -> String:
 		return "Objetivo: oleada inminente. Volvé a la base, repará muros (%s) y ocupá la torre." % k_rep
 	if world.is_night():
 		return "Objetivo: es de noche. Mantené a tu grupo cerca de la base o construí un Foco de luz (%s -> Defensas)." % k_build
-	if r.get("materiales", 0) < 20:
-		return "Objetivo: pocos materiales. Saqueá las cajas amarillas de las casas y talleres, y volvé a la base."
+	var total_mat := int(r.get("madera", 0)) + int(r.get("piedra", 0)) + int(r.get("metal", 0))
+	if total_mat < 25:
+		return "Objetivo: pocos recursos de construcción. Recolectá nodos del mapa (clic derecho) o saqueá talleres y casas."
 	if world.alive_chars().size() < 3 and world.recruits.any(func(x): return not x["taken"]):
-		return "Objetivo: hay supervivientes en el mapa; reclutalos con clic derecho (25 materiales)."
+		return "Objetivo: hay supervivientes en el mapa; reclutalos con clic derecho (%s)." % _format_cost_short(world.data["personajes"]["reclutas"]["costo"])
 	if world.founded_count() == 0 and world.explored_percent() > 6.0:
 		return "Objetivo: fundá un puesto avanzado en una bandera azul (clic derecho, zona sin zombies)."
-	return "Objetivo: reforzá defensas (%s), visitá comunidades en el mapa (%s) o armá un Banco de munición." % [k_build, k_map]
+	return "Objetivo: reforzá defensas (%s), visitá comunidades en el mapa (%s) o armá una Forja / Banco de munición." % [k_build, k_map]
 
 func _update_alerts(delta: float) -> void:
 	for it in _alert_items.duplicate():
@@ -985,7 +994,7 @@ func _update_portraits() -> void:
 				ammo_txt = " (%d)" % c.ammo.get(def["municion"], 0)
 		var arm_red := int(round(world.armor_reduction(c) * 100.0))
 		var arm_txt := " · -%d%%" % arm_red if arm_red > 0 else ""
-		var order: String = {"idle": "", "hold": "guardia", "follow": "siguiendo", "move": "moviendo", "attack_move": "avanzando", "attack": "atacando", "attack_npc": "combate", "loot": "saqueando", "build": "obra",
+		var order: String = {"idle": "", "hold": "guardia", "follow": "siguiendo", "move": "moviendo", "attack_move": "avanzando", "attack": "atacando", "attack_npc": "combate", "loot": "saqueando", "gather": "recolectando", "build": "obra",
 			"upgrade": "mejorando", "repair": "reparando", "operate": "torre", "recruit": "reclutando", "found": "fundando"}.get(c.order["type"], "")
 		var q_txt := " (+%d)" % c.order_queue.size() if not c.order_queue.is_empty() else ""
 		var is_pilot := c.alive and i == view.controlled_id
@@ -1135,9 +1144,23 @@ func _add_portrait(i: int) -> void:
 
 func _short_piece_name(d: Dictionary) -> String:
 	var n: String = d["nombre"]
-	n = n.replace("Torreta automatica", "Torreta").replace("Torreta pesada", "Torr. pes.").replace("Atalaya de hormigon", "Atalaya").replace("Barricada de ", "Barr. ").replace("Muro de ", "Muro ").replace("Puerta de ", "Puerta ").replace("Pinchos de ", "Pin. ")
+	n = n.replace("Torreta automatica", "Torreta").replace("Torreta pesada", "Torr. pes.").replace("Atalaya de hormigon", "Atalaya")
+	n = n.replace("Marco de madera", "Marco").replace("Puerta reforzada", "Pta. ref.").replace("Puerta blindada", "Pta. blin.")
+	n = n.replace("Trampa de cuchillas", "Cuchillas").replace("Concertina reforzada", "Concert.").replace("Forja artesanal", "Forja")
+	n = n.replace("Barricada de ", "Barr. ").replace("Muro de ", "Muro ").replace("Puerta de ", "Puerta ").replace("Pinchos de ", "Pin. ")
 	n = n.replace("hormigon", "horm.").replace("madera", "mad.").replace("Alambre de puas", "Alambre").replace("Banco de municion", "Munición").replace("Foco de luz", "Foco")
 	return n
+
+func _hotbar_cost(d: Dictionary) -> String:
+	var abbr := {"madera": "m", "piedra": "p", "metal": "mt"}
+	var out := ""
+	for k in ["madera", "piedra", "metal"]:
+		var v := int(d.get(k, 0))
+		if v > 0:
+			out += "%d%s" % [v, abbr[k]]
+	if out != "":
+		return out
+	return _format_cost_short(d)
 
 func _short_key(act: String) -> String:
 	var k := GameSettings.key_name(act)
@@ -1163,9 +1186,9 @@ func _sync_shortcut_labels() -> void:
 	_cat_btn.text = "%s\nPiezas" % _short_key("build_menu")
 	_cat_btn.tooltip_text = "Abrir menú completo de construcción (%s o Tab)" % k_build
 	_upgrade_btn.text = "%s\nMejorar" % _short_key("upgrade")
-	_upgrade_btn.tooltip_text = "Mejorar bloque/barricada/puerta/trampa en sitio (%s) — Madera -> Hormigón -> Metal" % k_upg
+	_upgrade_btn.tooltip_text = "Mejorar pieza en sitio (%s) — requiere vida completa (Marco -> Madera -> Hormigón -> Metal)" % k_upg
 	_demolish_btn.text = "%s\nDemoler" % _short_key("demolish")
-	_demolish_btn.tooltip_text = "Demoler pieza (%s) — devuelve 50%% de materiales según vida, 100%% en obra" % k_dem
+	_demolish_btn.tooltip_text = "Demoler pieza (%s) — devuelve 100%% en marco intacto/obra o 50%% proporcional al daño" % k_dem
 	_rep_btn.text = "%s\nReparar" % _short_key("repair")
 	_rep_btn.tooltip_text = "Reparar en cadena todas las piezas dañadas de la base (%s)" % k_rep
 	_hold_btn.text = "%s\nGuardia" % _short_key("hold")
@@ -1188,7 +1211,7 @@ func _sync_hotbar() -> void:
 		b.visible = true
 		var pid := view.hotbar[slot]
 		var d: Dictionary = world.grid.defs[pid]
-		b.text = "%d %s\n%d·%ds" % [slot + 1, _short_piece_name(d), d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+		b.text = "%d %s\n%s·%ds" % [slot + 1, _short_piece_name(d), _hotbar_cost(d["costo"]), d.get("tiempo_construccion", 0)]
 		b.tooltip_text = _piece_tooltip(d)
 	if _build_panel.visible:
 		_refresh_build_catalog()
@@ -1222,9 +1245,11 @@ func _refresh_build_catalog() -> void:
 		title_l.add_theme_font_size_override("font_size", 14)
 		title_l.add_theme_color_override("font_color", mat_cols.get(mat_id, Color.WHITE))
 		vbox.add_child(title_l)
-		var stats := "Vida %d · %d mat · Obra %ds" % [d["vida"], d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+		var stats := "Vida %d · %s · Obra %ds" % [d["vida"], _format_cost_short(d["costo"]), d.get("tiempo_construccion", 0)]
+		if d.get("reembolso_completo", false):
+			stats += " · Reembolso 100% intacto"
 		if d.has("mejora_a"):
-			stats += " · Mejora a %s (%d mat)" % [world.grid.defs[d["mejora_a"]]["nombre"], d.get("costo_mejora", {}).get("materiales", 0)]
+			stats += " · Mejora a %s (%s)" % [world.grid.defs[d["mejora_a"]]["nombre"], _format_cost_short(d.get("costo_mejora", {}))]
 		if d.has("danio"):
 			stats += " · Daño %d · Alcance %d" % [d["danio"], d["alcance"]]
 		if d.has("danio_por_paso"):
@@ -1236,7 +1261,8 @@ func _refresh_build_catalog() -> void:
 		if d.get("desbloquea_craft_municion", false):
 			stats += " · Desbloquea fabricación de munición"
 		if d.has("produce"):
-			stats += " · Produce %s" % d["produce"].keys()[0]
+			var pk: String = str(d["produce"].keys()[0])
+			stats += " · Produce %d %s / %ds" % [int(d["produce"][pk]), pk, int(d.get("intervalo_produccion", 30))]
 		var info_l := Label.new()
 		info_l.text = stats
 		info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1346,7 +1372,7 @@ func _update_equipment() -> void:
 		target_c = sel[0]
 	var r := world.reserve
 	var bench := world.has_ammo_bench()
-	var ammo_sig := "%d/%d/%d/%d/%d/%s" % [r.get("materiales", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0), str(bench)]
+	var ammo_sig := "%d/%d/%d/%d/%d/%d/%d/%s" % [r.get("madera", 0), r.get("piedra", 0), r.get("metal", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0), str(bench)]
 	var sel_inv := str(target_c.loot) + str(target_c.ammo) if target_c != null else ""
 	var target_id := target_c.id if target_c != null else -1
 	var sig := "%s|%d|%s|%s|%s|%s" % [str(world.inventory), target_id, str(view.selected), ammo_sig, sel_inv, str(world.alive_chars().map(func(c): return [c.weapon, c.armor, c.pack]))]
@@ -1370,7 +1396,7 @@ func _update_equipment() -> void:
 	hdr.add_child(cls)
 
 	var al := Label.new()
-	al.text = "Reserva — Mat: %d · Pistola: %d · Escopeta: %d · Rifle: %d · Flechas: %d" % [r.get("materiales", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0)]
+	al.text = "Reserva — Mad: %d · Pie: %d · Met: %d · Pistola: %d · Escopeta: %d · Rifle: %d · Flechas: %d" % [r.get("madera", 0), r.get("piedra", 0), r.get("metal", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0)]
 	al.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	al.add_theme_font_size_override("font_size", 12)
 	al.add_theme_color_override("font_color", Color(0.85, 0.92, 0.65))
@@ -1449,7 +1475,7 @@ func _update_equipment() -> void:
 		var rrow := HBoxContainer.new()
 		rrow.add_theme_constant_override("separation", 8)
 		var rl := Label.new()
-		rl.text = "%s x%d  (%d materiales)" % [rec["nombre"], int(rec["cantidad"]), int(rec["costo"].get("materiales", 0))]
+		rl.text = "%s x%d  (%s)" % [rec["nombre"], int(rec["cantidad"]), _format_cost_short(rec["costo"])]
 		rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		rl.add_theme_font_size_override("font_size", 12)
 		rrow.add_child(rl)
@@ -1518,6 +1544,20 @@ func _format_cost(d: Dictionary) -> String:
 	for k in d:
 		parts.append("%d %s" % [int(d[k]), str(k).replace("balas_", "balas ")])
 	return ", ".join(parts)
+
+func _format_cost_short(d: Dictionary) -> String:
+	var abbr := {"madera": "mad", "piedra": "pie", "metal": "met", "comida": "com", "agua": "agu", "medicina": "med"}
+	var parts := []
+	for k in ["madera", "piedra", "metal", "comida", "agua", "medicina"]:
+		var v := int(d.get(k, 0))
+		if v > 0:
+			parts.append("%d %s" % [v, abbr[k]])
+	for k in d:
+		if not abbr.has(k):
+			var v := int(d[k])
+			if v > 0:
+				parts.append("%d %s" % [v, str(k).replace("balas_", "balas ")])
+	return " · ".join(parts) if not parts.is_empty() else "0"
 
 func _refresh_community() -> void:
 	var prev_scroll := _comm_scroll.scroll_vertical if _comm_scroll != null else 0
@@ -1600,9 +1640,10 @@ func _refresh_community() -> void:
 		act_row.add_theme_constant_override("h_separation", 8)
 		act_row.add_theme_constant_override("v_separation", 6)
 		_comm_box.add_child(act_row)
+		var gift_cost: Dictionary = world.bal.get("comunidades_ia", {}).get("costo_regalo", {"madera": 8, "metal": 4})
 		var gift_b := Button.new()
-		gift_b.text = "Regalar 15 materiales (+25 relación)"
-		gift_b.disabled = not in_range or not world.can_afford({"materiales": 15})
+		gift_b.text = "Regalar %s (+25 relación)" % _format_cost(gift_cost)
+		gift_b.disabled = not in_range or not world.can_afford(gift_cost)
 		gift_b.pressed.connect(func():
 			var err := world.cmd_gift_community(_comm_idx)
 			if err != "":
@@ -1611,7 +1652,7 @@ func _refresh_community() -> void:
 		act_row.add_child(gift_b)
 
 		if fac == "aliada" and not bool(comm.get("recruited", false)):
-			var rec_cost: Dictionary = world.bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"materiales": 20, "comida": 6})
+			var rec_cost: Dictionary = world.bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"madera": 10, "metal": 6, "comida": 6})
 			var rec_b := Button.new()
 			rec_b.text = "Reclutar aliado (%s)" % _format_cost(rec_cost)
 			rec_b.disabled = not in_range or not world.can_afford(rec_cost)

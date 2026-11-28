@@ -15,7 +15,7 @@ const TILE := 2.0
 const CHAR_SCALE := 1.0
 const CHAR_COLORS := [Color(0.25, 0.55, 0.9), Color(0.9, 0.55, 0.15), Color(0.65, 0.4, 0.85), Color(0.3, 0.75, 0.5), Color(0.9, 0.35, 0.45), Color(0.85, 0.8, 0.3)]
 const HAIR_COLORS := [Color(0.2, 0.12, 0.07), Color(0.55, 0.35, 0.12), Color(0.1, 0.1, 0.12), Color(0.7, 0.6, 0.3), Color(0.35, 0.15, 0.1), Color(0.5, 0.5, 0.5)]
-const BUILD_ORDER := ["barricada", "muro_madera", "muro_piedra", "muro_metal", "puerta_madera", "trampa_pinchos", "alambre_puas", "torre_vigia", "torreta"]
+const BUILD_ORDER := ["marco_madera", "muro_madera", "muro_piedra", "muro_metal", "puerta_madera", "trampa_pinchos", "alambre_puas", "torre_vigia", "torreta"]
 const MAX_ZOMBIES_PER_KIND := 600
 const MAX_DECALS := 160
 const EDGE_PAN_PX := 18.0
@@ -157,12 +157,15 @@ var _building_nodes: Array = []
 var _piece_nodes: Dictionary = {}   # cell_idx -> Dictionary
 var _blueprint_nodes: Dictionary = {}
 var _container_nodes: Dictionary = {}
+var _node_meshes: Dictionary = {}
 var _site_nodes: Dictionary = {}
 var _recruit_nodes: Dictionary = {}
 var _community_nodes: Array = []
 var _npc_nodes: Dictionary = {}
 var _char_nodes: Array = []
 var _drag_building := false
+var _drag_upgrading := false
+var _last_drag_cell := Vector2i(-999, -999)
 
 var _radius_root: Node3D
 var _radius_version := -1
@@ -1153,6 +1156,7 @@ func _on_key(e: InputEventKey) -> void:
 			demolish = false
 			upgrade_mode = false
 			_drag_building = false
+			_drag_upgrading = false
 			get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("heal"):
 		var healed := false
@@ -1252,6 +1256,9 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 			if e.pressed:
 				if build_piece != "" or demolish or upgrade_mode:
 					_drag_building = build_piece != ""
+					_drag_upgrading = upgrade_mode
+					var mt := _mouse_tile()
+					_last_drag_cell = Vector2i(floori(mt.x), floori(mt.y))
 					_use_build_tool()
 				elif e.shift_pressed:
 					_boxing = true
@@ -1282,6 +1289,8 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 								world.cmd_manual_fire(ch.id, _mouse_tile())
 			else:
 				_drag_building = false
+				_drag_upgrading = false
+				_last_drag_cell = Vector2i(-999, -999)
 				_firing_held = false
 				if _boxing:
 					_boxing = false
@@ -1294,6 +1303,8 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 					demolish = false
 					upgrade_mode = false
 					_drag_building = false
+					_drag_upgrading = false
+					_last_drag_cell = Vector2i(-999, -999)
 				else:
 					_context_order(_mouse_tile(), e.shift_pressed, e.ctrl_pressed)
 
@@ -1309,11 +1320,24 @@ func _report(err: String) -> void:
 		"ya_fundado": "Ya hay un puesto ahí", "limite_puestos": "Alcanzaste el máximo de puestos",
 		"sin_danios": "No hay estructuras dañadas", "sin_pieza": "No hay ninguna estructura ahí",
 		"ya_mejorando": "Esa pieza ya se está mejorando", "nivel_maximo": "Ya está en su nivel máximo",
+		"requiere_reparar": "Repará la estructura antes de mejorarla (R o clic derecho)",
 		"requiere_banco": "Necesitás construir un Banco de munición",
 		"muy_lejos": "Acercá un personaje al campamento para interactuar",
 		"sin_recursos": "Recursos insuficientes", "hostil": "Esa comunidad es hostil",
 	}
 	flash(texts.get(err, err))
+
+func _fmt_cost(d: Dictionary) -> String:
+	var tags := {"madera": "mad", "piedra": "pie", "metal": "met", "comida": "com", "agua": "agu", "medicina": "med"}
+	var parts: Array[String] = []
+	for k in ["madera", "piedra", "metal", "comida", "agua", "medicina"]:
+		var v := int(d.get(k, 0))
+		if v > 0:
+			parts.append("%d %s" % [v, tags.get(k, k)])
+	for k in d:
+		if not tags.has(k) and int(d[k]) > 0:
+			parts.append("%d %s" % [int(d[k]), str(k)])
+	return " · ".join(parts) if not parts.is_empty() else "Gratis"
 
 func _use_build_tool() -> void:
 	var t := _mouse_tile()
@@ -1450,6 +1474,12 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 		if not st["founded"] and world.cell_explored(world.world_cell(st["pos"])) and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
 			_report(world.cmd_found(actor_ids, st["id"], queue))
 			return
+	for nid in world.resource_nodes:
+		var nd: Dictionary = world.resource_nodes[nid]
+		if int(nd.get("amount", 0)) > 0 and world.cell_explored(world.cell_of(nd["pos"])):
+			if _screen_pos(nd["pos"], 0.45).distance_to(mp) < 30.0 or nd["pos"].distance_to(t) < 1.0:
+				world.cmd_gather(ids, nid, queue)
+				return
 	var g := world.grid
 	var i := g.idx(cell.x, cell.y)
 	if g.blueprints.has(i):
@@ -1487,8 +1517,24 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
-	if not input_blocked and _drag_building and build_piece != "" and world.grid.defs.has(build_piece) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
-		world.cmd_build([], _hover, build_piece)
+	if not input_blocked and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and _hover != _last_drag_cell:
+		if _drag_building and build_piece != "" and world.grid.defs.has(build_piece):
+			_last_drag_cell = _hover
+			if world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
+				world.cmd_build([], _hover, build_piece)
+			else:
+				var ids: Array = []
+				for c in selected_chars():
+					ids.append(c.id)
+				if not ids.is_empty():
+					world.cmd_build(ids, _hover, build_piece, true)
+		elif _drag_upgrading and upgrade_mode:
+			_last_drag_cell = _hover
+			var ids: Array = []
+			for c in selected_chars():
+				ids.append(c.id)
+			if not ids.is_empty():
+				world.cmd_upgrade(ids, _hover, true)
 	if _msg_t > 0.0:
 		_msg_t -= delta
 
@@ -1498,6 +1544,7 @@ func _process(delta: float) -> void:
 	_sync_buildings()
 	_sync_pieces()
 	_sync_containers()
+	_sync_resource_nodes()
 	_sync_sites_and_recruits()
 	_sync_communities_and_npcs()
 	_sync_chars()
@@ -1817,6 +1864,10 @@ func _sync_pieces() -> void:
 				var crops: Array = pn["crops"]
 				for k in crops.size():
 					crops[k].rotation.z = sin(_t * 2.2 + k) * 0.08
+			elif pid == "trampa_cuchillas" and pn.has("rotor"):
+				(pn["rotor"] as Node3D).rotation.y = fposmod(_t * 6.0 + float(i), TAU)
+			if pn.has("dmg_marks"):
+				pn["dmg_marks"].visible = ratio < 0.68
 			if pn.has("up"):
 				var up_bar: Dictionary = pn["up"]
 				if near_cam and g.upgrades.has(i):
@@ -1864,12 +1915,28 @@ func _sync_containers() -> void:
 			if cn.has("box"):
 				cn["box"].material_override = cn.get("full_mat", _crate_full_mat) if full else _crate_empty_mat
 
+func _sync_resource_nodes() -> void:
+	for nid in _node_meshes.keys():
+		if not world.resource_nodes.has(nid):
+			_node_meshes[nid]["root"].queue_free()
+			_node_meshes.erase(nid)
+	for nid in world.resource_nodes:
+		var nd: Dictionary = world.resource_nodes[nid]
+		if not _node_meshes.has(nid):
+			var nm := Art.create_resource_node(str(nd["kind"]))
+			nm["root"].position = Vector3(nd["pos"].x * TILE, 0.0, nd["pos"].y * TILE)
+			add_child(nm["root"])
+			_node_meshes[nid] = nm
+		var nmesh: Dictionary = _node_meshes[nid]
+		var cell := world.cell_of(nd["pos"])
+		nmesh["root"].visible = int(nd.get("amount", 0)) > 0 and world.cell_explored(cell)
+
 func _sync_sites_and_recruits() -> void:
 	for pl in _poi_labels:
 		pl["node"].visible = world.cell_explored(pl["cell"])
 	for rp in _road_props:
 		rp["node"].visible = world.cell_explored(rp["cell"])
-	var cost_m: int = world.next_outpost_cost().get("materiales", 0)
+	var cost_txt := _fmt_cost(world.next_outpost_cost())
 	for st in world.sites:
 		var sn: Dictionary = _site_nodes[st["id"]]
 		var show: bool = not st["founded"] and world.cell_explored(world.world_cell(st["pos"]))
@@ -1877,7 +1944,7 @@ func _sync_sites_and_recruits() -> void:
 		if show:
 			if sn.has("flag"):
 				(sn["flag"] as Node3D).rotation.y = sin(_t * 3.5 + st["id"]) * 0.2
-			sn["lbl"].text = "Sitio: %s (%d mat)" % [st["nombre"], cost_m]
+			sn["lbl"].text = "Sitio: %s (%s)" % [st["nombre"], cost_txt]
 	for r in world.recruits:
 		var rn: Dictionary = _recruit_nodes[r["id"]]
 		rn["root"].visible = not r["taken"] and world.cell_visible(world.cell_of(r["pos"]))
@@ -2603,7 +2670,15 @@ func _update_overlays() -> void:
 		if demolish:
 			_sync_ghost("")
 			_hover_mat.albedo_color = Color(1.0, 0.2, 0.2, 0.5)
-			_hover_lbl.text = "Demoler (devuelve 50%)"
+			var d_i := g.idx(_hover.x, _hover.y) if g.in_bounds(_hover.x, _hover.y) else -1
+			var full_d := false
+			if d_i >= 0:
+				if g.blueprints.has(d_i):
+					full_d = true
+				elif g.piece[d_i] != "":
+					var dpid := g.piece[d_i]
+					full_d = bool(g.defs[dpid].get("reembolso_completo", false)) and g.hp[d_i] / g.max_hp(dpid) >= 0.99
+			_hover_lbl.text = "Recoger / cancelar (100%)" if full_d else "Demoler (devuelve 50% según vida)"
 		elif upgrade_mode:
 			_sync_ghost("")
 			var err := g.can_upgrade(_hover)
@@ -2614,10 +2689,17 @@ func _update_overlays() -> void:
 				var ok := world.can_afford(ucost)
 				_hover_mat.albedo_color = Color(0.35, 0.85, 1.0, 0.52) if ok else Color(1.0, 0.3, 0.3, 0.5)
 				var nd: Dictionary = g.defs[next_id]
-				_hover_lbl.text = "Mejorar -> %s (%d mat · %.1fs)" % [nd["nombre"], ucost.get("materiales", 0), float(g.defs[cur_pid].get("tiempo_mejora", 1.5))]
+				_hover_lbl.text = "Mejorar -> %s (%s · %.1fs)" % [nd["nombre"], _fmt_cost(ucost), float(g.defs[cur_pid].get("tiempo_mejora", 1.5))]
 			else:
 				_hover_mat.albedo_color = Color(1.0, 0.3, 0.3, 0.4)
-				_hover_lbl.text = "Sin pieza" if err == "sin_pieza" else ("Ya mejorando" if err == "ya_mejorando" else "Nivel máximo")
+				if err == "requiere_reparar":
+					_hover_lbl.text = "Reparar antes de mejorar (clic der. / R)"
+				elif err == "sin_pieza":
+					_hover_lbl.text = "Sin pieza"
+				elif err == "ya_mejorando":
+					_hover_lbl.text = "Ya mejorando"
+				else:
+					_hover_lbl.text = "Nivel máximo"
 		else:
 			var err := g.can_build(_hover, build_piece)
 			var ok := err == "" and world.can_afford(world.cost_of(build_piece))
@@ -2627,7 +2709,7 @@ func _update_overlays() -> void:
 			_ghost_mat.albedo_color = Color(0.3, 1.0, 0.45, 0.42) if ok else Color(1.0, 0.25, 0.25, 0.42)
 			_ghost_mat.emission = Color(0.2, 0.9, 0.4) if ok else Color(0.9, 0.2, 0.2)
 			var d: Dictionary = g.defs[build_piece]
-			_hover_lbl.text = "%s · %d mat · %ds" % [d["nombre"], d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+			_hover_lbl.text = "%s · %s · %ds" % [d["nombre"], _fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0))]
 			if d.has("alcance"):
 				show_range = true
 				range_pos = (Vector2(_hover) + Vector2(0.5, 0.5)) * TILE

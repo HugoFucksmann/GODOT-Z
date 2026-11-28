@@ -30,10 +30,10 @@
     {"id": "flechas",       "peso": 0.1}
   ],
   "recetas_municion": [
-    {"id": "balas_pistola", "nombre": "Balas de pistola", "cantidad": 12, "costo": {"materiales": 4}},
-    {"id": "cartuchos",     "nombre": "Cartuchos",        "cantidad": 8,  "costo": {"materiales": 5}},
-    {"id": "balas_rifle",   "nombre": "Balas de rifle",   "cantidad": 8,  "costo": {"materiales": 6}},
-    {"id": "flechas",       "nombre": "Flechas",          "cantidad": 10, "costo": {"materiales": 3}}
+    {"id": "balas_pistola", "nombre": "Balas de pistola", "cantidad": 12, "costo": {"metal": 3, "piedra": 2}},
+    {"id": "cartuchos",     "nombre": "Cartuchos",        "cantidad": 8,  "costo": {"metal": 4, "piedra": 2}},
+    {"id": "balas_rifle",   "nombre": "Balas de rifle",   "cantidad": 8,  "costo": {"metal": 5, "piedra": 2}},
+    {"id": "flechas",       "nombre": "Flechas",          "cantidad": 10, "costo": {"madera": 3, "piedra": 1}}
   ],
   "capacidad": [
     {"id": "mochila_chica",   "tier": 1, "bonus_capacidad": 10, "peso": 0, "valor_progreso": 2},
@@ -47,5 +47,5 @@
     {"id": "chaleco_policial",    "tier": 2, "reduccion_danio": 0.25, "peso": 4, "valor_progreso": 5},
     {"id": "armadura_militar",    "tier": 3, "reduccion_danio": 0.40, "peso": 6, "valor_progreso": 9}
   ],
-  "peso_recursos": {"materiales": 0.2, "comida": 0.3, "agua": 0.3, "medicina": 0.2}
+  "peso_recursos": {"madera": 0.2, "piedra": 0.25, "metal": 0.25, "comida": 0.3, "agua": 0.3, "medicina": 0.2}
 }

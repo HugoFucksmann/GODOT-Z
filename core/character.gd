@@ -20,7 +20,7 @@ var pack := ""                         # ítem de capacidad equipado
 var ammo: Dictionary = {}              # id munición -> cantidad
 var loot: Dictionary = {}              # recurso -> cantidad (botín en la mochila)
 
-# Órdenes: {"type": "idle|hold|move|attack_move|attack|loot|build|upgrade|repair|operate|recruit|found|attack_npc|follow", ...}
+# Órdenes: {"type": "idle|hold|move|attack_move|attack|loot|gather|build|upgrade|repair|operate|recruit|found|attack_npc|follow", ...}
 var order: Dictionary = {"type": "idle"}
 var order_queue: Array = []
 var follow_id := -1

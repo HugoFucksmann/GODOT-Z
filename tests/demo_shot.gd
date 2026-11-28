@@ -16,7 +16,9 @@ func _process(_delta: float) -> bool:
 	var c := w.grid.central
 	if _frame == 5:
 		_game.speed = 4.0
-		w.reserve["materiales"] = 200
+		w.reserve["madera"] = 200
+		w.reserve["piedra"] = 100
+		w.reserve["metal"] = 100
 		for a in range(-5, 6):
 			for pt in [Vector2i(c.x + a, c.y - 5), Vector2i(c.x + a, c.y + 5), Vector2i(c.x - 5, c.y + a), Vector2i(c.x + 5, c.y + a)]:
 				w.cmd_build([], pt, "muro_madera")

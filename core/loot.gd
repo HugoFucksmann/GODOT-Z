@@ -3,7 +3,8 @@ extends RefCounted
 ## Sorteo del contenido de un contenedor según la tabla del tipo de lugar (decisión 48).
 
 const QTY := {
-	"materiales": [3, 8], "comida": [2, 5], "agua": [2, 5], "medicina": [1, 2], "municion": [6, 15],
+	"madera": [4, 9], "piedra": [3, 7], "metal": [2, 6],
+	"comida": [2, 5], "agua": [2, 5], "medicina": [1, 2], "municion": [6, 15],
 }
 
 static func pick_weighted(weights: Dictionary, rng: RandomNumberGenerator) -> String:
@@ -76,7 +77,7 @@ static func roll(c: LootContainer, lugar_def: Dictionary, lugares: Dictionary, e
 	for r_i in rolls:
 		var cat := guaranteed if (r_i == 0 and guaranteed != "") else pick_weighted(lugar_def["tabla_botin"], rng)
 		match cat:
-			"materiales", "comida", "agua", "medicina":
+			"madera", "piedra", "metal", "comida", "agua", "medicina":
 				var q: Array = QTY[cat]
 				var amt := int(round(float(rng.randi_range(q[0], q[1])) * qty_mul))
 				c.resources[cat] = c.resources.get(cat, 0) + maxi(amt, 1)

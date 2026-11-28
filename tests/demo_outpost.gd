@@ -15,7 +15,9 @@ func _process(_delta: float) -> bool:
 	if _frame == 3:
 		_game.speed = 4.0
 		w.swarm.clear()
-		w.reserve["materiales"] = 200
+		w.reserve["madera"] = 100
+		w.reserve["piedra"] = 100
+		w.reserve["metal"] = 100
 		w.cmd_found([0], 0)
 		w.cmd_move([1], w.sites[0]["pos"] + Vector2(-3, 2))
 		w.explored.fill(1)

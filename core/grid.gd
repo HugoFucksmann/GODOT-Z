@@ -27,6 +27,7 @@ var blueprints: Dictionary = {}         # idx -> {"id", "progress"}  (decisión 
 var upgrades: Dictionary = {}           # idx -> {"id", "progress"}  (mejora en sitio de material)
 var operators: Dictionary = {}          # idx -> id de personaje
 var version := 0                        # sube con cada cambio de la grilla
+var field_dirty := false                # marcado cuando un muro bloqueante recibe daño o se repara
 var bases: Array = []                   # [{"cell": Vector2i, "radius": float}]: central y puestos avanzados
 
 func _init(w: int, h: int, piece_defs: Array, central_def: Dictionary, radio_construccion: float, central_cell: Vector2i = Vector2i(-1, -1)) -> void:
@@ -174,6 +175,8 @@ func can_upgrade(cell: Vector2i) -> String:
 		return "ya_mejorando"
 	if defs[id].get("mejora_a", "") == "":
 		return "nivel_maximo"
+	if hp[i] < max_hp(id) - 0.5:
+		return "requiere_reparar"
 	return ""
 
 func start_upgrade(cell: Vector2i) -> String:
@@ -217,6 +220,8 @@ func remove(cell: Vector2i) -> bool:
 func damage(i: int, amount: float) -> bool:
 	hp[i] -= amount
 	if hp[i] > 0.0:
+		if blocks[i] == 1:
+			field_dirty = true
 		return false
 	var id := piece[i]
 	if i == central_idx:
@@ -229,6 +234,8 @@ func damage(i: int, amount: float) -> bool:
 
 func repair(i: int, amount: float) -> void:
 	hp[i] = minf(hp[i] + amount, max_hp(piece[i]))
+	if blocks[i] == 1:
+		field_dirty = true
 
 func trap_damage(i: int) -> float:
 	var id := piece[i]

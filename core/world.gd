@@ -47,6 +47,7 @@ var swarm: ZombieSwarm
 var nav := AStarGrid2D.new()
 var chars: Array[Character] = []
 var containers: Dictionary = {}               # id -> LootContainer
+var resource_nodes: Dictionary = {}           # id -> {"id","kind","pos","amount","max_amount","respawn_in"}
 var buildings: Array = []                     # {"rect": Rect2i, "lugar": String}
 var recruits: Array = []                      # {"id","pos","stats","taken"}
 var sites: Array = []                         # {"id","nombre","pos","founded"}
@@ -77,8 +78,12 @@ var manual_control_id := -1
 var manual_move_dir := Vector2.ZERO
 var manual_sprint := false
 
+const NODE_RESPAWN_TIME := 420.0
+const NODE_GATHER_TIME := 1.8
+
 var _tick_n := 0
 var _next_container_id := 1
+var _next_node_id := 1
 var _next_npc_id := 1
 var _break_ref: float
 var _factor_romper: float
@@ -463,7 +468,65 @@ func _build_map() -> void:
 			"stats": {"vida": rng.randi_range(spec["vida"][0], spec["vida"][1]), "armas": doms,
 				"manejo": rng.randi_range(spec["manejo_defensas"][0], spec["manejo_defensas"][1])}})
 		rid += 1
+	_spawn_resource_nodes(corridors, occupied)
 	_build_communities()
+
+func _spawn_resource_nodes(corridors: Array, occupied: Array[Rect2i]) -> void:
+	var target_total := 66
+	var center := Vector2(grid.central) + Vector2(0.5, 0.5)
+	var min_base_r := grid.build_radius + 4.0
+	var placed := 0
+	for _try in 900:
+		if placed >= target_total:
+			break
+		var cx := rng.randi_range(4, grid.width - 5)
+		var cy := rng.randi_range(4, grid.height - 5)
+		var cell := Vector2i(cx, cy)
+		var i := grid.idx(cx, cy)
+		if grid.is_terrain_blocked(i) or grid.terrain[i] == Grid.TERRAIN_BRIDGE or grid.piece[i] != "":
+			continue
+		var p := Vector2(cx + 0.5, cy + 0.5)
+		if p.distance_to(center) < min_base_r:
+			continue
+		var bad := false
+		for o in occupied:
+			if o.grow(1).has_point(cell):
+				bad = true
+				break
+		if bad:
+			continue
+		for seg in corridors:
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p, seg[0], seg[1])) < float(seg[2]) + 1.2:
+				bad = true
+				break
+		if bad:
+			continue
+		for st in sites:
+			if p.distance_to(st["pos"]) < 5.5:
+				bad = true
+				break
+		if bad:
+			continue
+		for nid in resource_nodes:
+			if p.distance_to(resource_nodes[nid]["pos"]) < 5.0:
+				bad = true
+				break
+		if bad:
+			continue
+		var r := rng.randf()
+		var kind := "madera" if r < 0.42 else ("piedra" if r < 0.76 else "metal")
+		var amt := rng.randi_range(14, 24) if kind == "madera" else (rng.randi_range(12, 20) if kind == "piedra" else rng.randi_range(8, 16))
+		var node_id := _next_node_id
+		_next_node_id += 1
+		resource_nodes[node_id] = {
+			"id": node_id,
+			"kind": kind,
+			"pos": p,
+			"amount": amt,
+			"max_amount": amt,
+			"respawn_in": -1.0,
+		}
+		placed += 1
 
 func _build_communities() -> void:
 	var ci := 0
@@ -841,6 +904,16 @@ func cmd_recruit(cids: Array, recruit_id: int) -> String:
 	_assign(chars[cid], {"type": "recruit", "rid": recruit_id})
 	return ""
 
+func cmd_gather(cids: Array, node_id: int, queue: bool = false) -> void:
+	if not resource_nodes.has(node_id):
+		return
+	var node: Dictionary = resource_nodes[node_id]
+	if int(node.get("amount", 0)) <= 0:
+		return
+	for id in cids:
+		if chars[id].alive:
+			_assign(chars[id], {"type": "gather", "nid": node_id}, queue)
+
 ## Devuelve "" si salió bien o el motivo.
 func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = false) -> String:
 	if not grid.defs.has(piece_id):
@@ -855,6 +928,7 @@ func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = fals
 	if t <= 0.0:
 		_pay(d["costo"])
 		grid.place(cell, piece_id)
+		_evict_blocked_units(cell)
 		piece_built.emit(cell, piece_id)
 		sfx.emit("build")
 		return ""
@@ -989,10 +1063,15 @@ func cmd_demolish(cell: Vector2i) -> bool:
 			refund[k] = int(cost[k])
 	elif grid.piece[i] != "" and i != grid.central_idx and grid.piece[i] != "puesto":
 		var pid := grid.piece[i]
+		var pdef: Dictionary = grid.defs[pid]
 		var ratio := clampf(grid.hp[i] / grid.max_hp(pid), 0.0, 1.0)
-		var cost: Dictionary = grid.defs[pid].get("costo", {})
+		var cost: Dictionary = pdef.get("costo", {})
+		var full_refund := bool(pdef.get("reembolso_completo", false)) and ratio >= 0.99
+		var primary_mat := str(pdef.get("material", ""))
 		for k in cost:
-			var amt := int(floor(float(cost[k]) * 0.5 * ratio))
+			var amt := int(cost[k]) if full_refund else int(round(float(cost[k]) * 0.5 * ratio))
+			if not full_refund and amt == 0 and int(cost[k]) >= 2 and ratio >= 0.5 and k == primary_mat:
+				amt = 1
 			if amt > 0:
 				refund[k] = amt
 		if grid.upgrades.has(i):
@@ -1140,7 +1219,7 @@ func cmd_gift_community(comm_idx: int) -> String:
 		return "hostil"
 	if not _char_near_community(comm):
 		return "muy_lejos"
-	var cost := {"materiales": 15}
+	var cost: Dictionary = bal.get("comunidades_ia", {}).get("costo_regalo", {"madera": 8, "metal": 4})
 	if not can_afford(cost):
 		return "sin_materiales"
 	_pay(cost)
@@ -1169,7 +1248,7 @@ func cmd_recruit_community(comm_idx: int) -> String:
 		return "muy_lejos"
 	if alive_chars().size() >= bal["comunidad"]["max_personajes"]:
 		return "comunidad_llena"
-	var cost: Dictionary = bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"materiales": 20, "comida": 6})
+	var cost: Dictionary = bal.get("comunidades_ia", {}).get("costo_reclutar_aliado", {"madera": 10, "metal": 6, "comida": 6})
 	if not can_afford(cost):
 		return "sin_recursos"
 	_pay(cost)
@@ -1257,8 +1336,9 @@ func tick() -> void:
 			_damage_npc_by_zombie(npcs[k], swarm.npc_dmg[k])
 	_update_survival(tick_dt)
 	_update_containers(tick_dt)
+	_update_resource_nodes(tick_dt)
 	_since_field += tick_dt
-	if field.version != grid.version and _since_field >= FIELD_MIN_INTERVAL:
+	if (field.version != grid.version and _since_field >= FIELD_MIN_INTERVAL) or (grid.field_dirty and _since_field >= 1.5):
 		_recompute_field()
 	if _tick_n % FOG_EVERY == 0:
 		_update_fog()
@@ -1273,7 +1353,7 @@ func _spawn_boss_drop(p: Vector2) -> void:
 	cont.lugar = "deposito_militar"
 	cont.is_body = true
 	cont.body_name = "Botín de Titán"
-	cont.resources = {"materiales": rng.randi_range(12, 22), "medicina": rng.randi_range(1, 3)}
+	cont.resources = {"piedra": rng.randi_range(6, 12), "metal": rng.randi_range(8, 16), "medicina": rng.randi_range(1, 3)}
 	cont.ammo = {"balas_rifle": rng.randi_range(10, 20), "cartuchos": rng.randi_range(8, 14)}
 	var gear_pool: Array = []
 	for grp in [data["equipo"]["armas"], data["equipo"]["armaduras"], data["equipo"]["capacidad"]]:
@@ -1290,6 +1370,7 @@ func _spawn_boss_drop(p: Vector2) -> void:
 
 func _recompute_field() -> void:
 	field.recompute(grid, _break_ref, _factor_romper)
+	grid.field_dirty = false
 	_since_field = 0.0
 
 func _end(reason: String) -> void:
@@ -1635,7 +1716,7 @@ func _damage_npc_by_zombie(npc: Dictionary, amount: float) -> void:
 		cont.is_body = true
 		cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
 		cont.ammo = {"balas_pistola": rng.randi_range(6, 12)}
-		cont.resources = {"materiales": rng.randi_range(3, 7), "comida": rng.randi_range(1, 3)}
+		cont.resources = {"metal": rng.randi_range(2, 5), "madera": rng.randi_range(2, 4), "comida": rng.randi_range(1, 3)}
 		containers[cont.id] = cont
 		sfx.emit("death")
 		_check_community_defeated(comm)
@@ -1673,7 +1754,7 @@ func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
 				cont.is_body = true
 				cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
 				cont.ammo = {"balas_pistola": rng.randi_range(6, 12)}
-				cont.resources = {"materiales": rng.randi_range(3, 7), "comida": rng.randi_range(1, 3)}
+				cont.resources = {"metal": rng.randi_range(2, 5), "madera": rng.randi_range(2, 4), "comida": rng.randi_range(1, 3)}
 				containers[cont.id] = cont
 				sfx.emit("death")
 				_check_community_defeated(comm)
@@ -1787,6 +1868,8 @@ func _update_char(c: Character, dt: float) -> void:
 				_do_attack_npc(c, dt)
 			"loot":
 				_do_loot(c, dt)
+			"gather":
+				_do_gather(c, dt)
 			"build":
 				_do_build(c, dt)
 			"upgrade":
@@ -2464,6 +2547,90 @@ func _take_from(c: Character, cont: LootContainer) -> void:
 				if l["id"] == cont.lugar:
 					cont.restock_in = l["reposicion"]
 
+func _free_cell_for_zombie(cell: Vector2i) -> Vector2i:
+	var gi := grid.idx(cell.x, cell.y)
+	if grid.in_bounds(cell.x, cell.y) and grid.blocks[gi] == 0 and not grid.is_terrain_blocked(gi):
+		return cell
+	for r in range(1, 5):
+		var best := cell
+		var bd := INF
+		for dy in range(-r, r + 1):
+			for dx in range(-r, r + 1):
+				if maxi(absi(dx), absi(dy)) != r:
+					continue
+				var n := cell + Vector2i(dx, dy)
+				if not grid.in_bounds(n.x, n.y):
+					continue
+				var ni := grid.idx(n.x, n.y)
+				if grid.blocks[ni] == 0 and not grid.is_terrain_blocked(ni):
+					var d := float(dx * dx + dy * dy)
+					if d < bd:
+						bd = d
+						best = n
+		if bd < INF:
+			return best
+	return cell
+
+func _evict_blocked_units(cell: Vector2i) -> void:
+	if not grid.in_bounds(cell.x, cell.y):
+		return
+	var i := grid.idx(cell.x, cell.y)
+	if not grid.walkable_for_characters(i):
+		var free_c := _free_cell_near(cell)
+		if free_c != cell:
+			for c in chars:
+				if not c.alive or cell_of(c.pos) != cell:
+					continue
+				if c.order["type"] == "operate" and grid.operators.get(i, -1) == c.id:
+					continue
+				c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
+				c.path = PackedVector2Array()
+				c.path_i = 0
+				c.repath_t = 0.0
+	if grid.blocks[i] == 1:
+		var z_free := _free_cell_for_zombie(cell)
+		if z_free != cell:
+			var z_dest := Vector2(z_free) + Vector2(0.5, 0.5)
+			for zi in swarm.count:
+				if cell_of(swarm.pos[zi]) == cell:
+					swarm.pos[zi] = z_dest
+
+func _do_gather(c: Character, dt: float) -> void:
+	var nid: int = int(c.order.get("nid", -1))
+	if not resource_nodes.has(nid):
+		_finish_order(c)
+		return
+	var node: Dictionary = resource_nodes[nid]
+	if int(node.get("amount", 0)) <= 0:
+		_finish_order(c)
+		return
+	if not _approach(c, dt, node["pos"], bal["jugador"]["alcance_saqueo"]):
+		return
+	c.work += dt
+	if c.work < NODE_GATHER_TIME:
+		return
+	c.work = 0.0
+	var kind := str(node["kind"])
+	var pr: Dictionary = data["equipo"]["peso_recursos"]
+	var unit_w := float(pr.get(kind, 0.25))
+	var free_w := maxf(capacity(c) - carried_weight(c), 0.0)
+	var can_take := mini(mini(int(node["amount"]), 4), int(floor(free_w / maxf(unit_w, 0.01))))
+	if can_take <= 0:
+		alert.emit("%s tiene la mochila llena" % c.char_name, 1)
+		_finish_order(c)
+		return
+	c.loot[kind] = c.loot.get(kind, 0) + can_take
+	node["amount"] = int(node["amount"]) - can_take
+	sfx.emit("loot")
+	swarm.emit_noise(c.pos, 3.0)
+	if int(node["amount"]) <= 0:
+		node["amount"] = 0
+		node["respawn_in"] = NODE_RESPAWN_TIME
+		_finish_order(c)
+	elif capacity(c) - carried_weight(c) < unit_w:
+		alert.emit("%s tiene la mochila llena" % c.char_name, 1)
+		_finish_order(c)
+
 func _do_build(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
 	if not grid.blueprints.has(i):
@@ -2480,6 +2647,7 @@ func _do_build(c: Character, dt: float) -> void:
 		var bcell := grid.cell_of(i)
 		var bpid: String = bp["id"]
 		grid.finish_blueprint(i)
+		_evict_blocked_units(bcell)
 		piece_built.emit(bcell, bpid)
 		_finish_order(c)
 
@@ -2498,8 +2666,35 @@ func _do_upgrade(c: Character, dt: float) -> void:
 	if up["progress"] >= need:
 		sfx.emit("upgrade")
 		var next_id := grid.finish_upgrade(i)
+		_evict_blocked_units(cell)
 		piece_built.emit(cell, next_id)
 		_finish_order(c)
+
+func _repair_mat_and_units(pid: String) -> Array:
+	var d: Dictionary = grid.defs.get(pid, {})
+	var cost: Dictionary = d.get("costo", {})
+	var mat := str(d.get("material", ""))
+	if not (mat in ["madera", "piedra", "metal"]):
+		var best_k := "madera"
+		var best_v := -1
+		for k in ["madera", "piedra", "metal"]:
+			var v := int(cost.get(k, 0))
+			if v > best_v:
+				best_v = v
+				best_k = k
+		mat = best_k
+	var units := int(cost.get(mat, 0))
+	if units <= 0:
+		if pid == Grid.CENTRAL_ID:
+			units = 10
+		elif pid == "puesto":
+			units = 8
+		else:
+			var sum_u := 0
+			for k in ["madera", "piedra", "metal"]:
+				sum_u += int(cost.get(k, 0))
+			units = maxi(sum_u, 1)
+	return [mat, maxi(units, 1)]
 
 func _do_repair(c: Character, dt: float) -> void:
 	var i: int = c.order["i"]
@@ -2519,14 +2714,16 @@ func _do_repair(c: Character, dt: float) -> void:
 	if not _approach(c, dt, Vector2(cell) + Vector2(0.5, 0.5), bal["construccion"]["alcance_personaje"] - 0.2):
 		return
 	var amount := minf(bal["jugador"]["reparar_hp_por_segundo"] * dt, grid.max_hp(id) - grid.hp[i])
-	var mats: float = grid.defs[id].get("costo", {}).get("materiales", 1)
+	var rinfo := _repair_mat_and_units(id)
+	var mat_key := str(rinfo[0])
+	var mats := float(rinfo[1])
 	c.repair_acc += amount / grid.max_hp(id) * mats
 	while c.repair_acc >= 1.0:
-		if reserve.get("materiales", 0) < 1:
-			alert.emit("Sin materiales para reparar", 1)
+		if reserve.get(mat_key, 0) < 1:
+			alert.emit("Falta %s para reparar" % mat_key, 1)
 			_finish_order(c)
 			return
-		reserve["materiales"] -= 1
+		reserve[mat_key] -= 1
 		c.repair_acc -= 1.0
 	grid.repair(i, amount)
 
@@ -2560,6 +2757,7 @@ func _do_found(c: Character, dt: float) -> void:
 		var cell := world_cell(s["pos"])
 		_pay(cost)
 		grid._put(grid.idx(cell.x, cell.y), "puesto")
+		_evict_blocked_units(cell)
 		grid.add_base(cell, bal["bases"]["puesto"]["radio_construccion"])
 		s["founded"] = true
 		alert.emit("Fundaste el puesto avanzado: %s" % s["nombre"], 0)
@@ -2692,6 +2890,23 @@ func _update_containers(dt: float) -> void:
 			for l in lug["lugares"]:
 				if l["id"] == c.lugar:
 					Loot.roll(c, l, lug, data["equipo"], rng, c.zone_tier)
+
+func _update_resource_nodes(dt: float) -> void:
+	for nid in resource_nodes:
+		var node: Dictionary = resource_nodes[nid]
+		if float(node.get("respawn_in", -1.0)) <= 0.0:
+			continue
+		var near := false
+		for ch in chars:
+			if ch.alive and ch.pos.distance_to(node["pos"]) < 15.0:
+				near = true
+				break
+		if near:
+			continue
+		node["respawn_in"] = float(node["respawn_in"]) - dt
+		if float(node["respawn_in"]) <= 0.0:
+			node["respawn_in"] = -1.0
+			node["amount"] = int(node["max_amount"])
 
 func _mark_circle(cx: int, cy: int, r: float) -> void:
 	var ri := int(ceil(r))

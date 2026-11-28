@@ -96,6 +96,13 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"hp": n["hp"], "max_hp": n["max_hp"], "alive": n["alive"], "faction": n["faction"],
 			"dmg": n["dmg"], "range": n["range"], "cd": n["cd"], "is_raider": n["is_raider"],
 		})
+	var nodes_arr := []
+	for nid in w.resource_nodes:
+		var nd: Dictionary = w.resource_nodes[nid]
+		nodes_arr.append({
+			"id": int(nd["id"]), "kind": str(nd["kind"]), "pos": _v2(nd["pos"]),
+			"amount": int(nd["amount"]), "max": int(nd["max_amount"]), "respawn": float(nd["respawn_in"]),
+		})
 	var out := {
 		"v": VERSION, "seed": w.seed_value, "time": w.game_time, "day_time": w.day_time, "was_night": w._was_night,
 		"wave_n": w.wave_n, "next_wave_t": w.next_wave_t, "wave_angle": w.next_wave_angle,
@@ -103,6 +110,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 		"reserve": w.reserve, "inventory": w.inventory, "explored": Marshalls.raw_to_base64(w.explored),
 		"pieces": pieces, "blueprints": bps, "upgrades": ups, "operators": ops,
 		"chars": chars, "containers": conts, "next_container": w._next_container_id,
+		"nodes": nodes_arr, "next_node": w._next_node_id,
 		"recruits": rec, "buildings": blds,
 		"communities": comms, "npcs": npcs_arr, "next_npc": w._next_npc_id,
 		"zombies": zs, "next_uid": sw._next_uid, "kills": sw.kills, "trap_kills": sw.trap_kills,
@@ -220,6 +228,15 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.body_name = cd["bname"]
 		w.containers[c.id] = c
 	w._next_container_id = int(d.get("next_container", 1))
+	w.resource_nodes.clear()
+	for nd in d.get("nodes", []):
+		var nid := int(nd["id"])
+		w.resource_nodes[nid] = {
+			"id": nid, "kind": str(nd["kind"]), "pos": _fv(nd["pos"]),
+			"amount": int(nd["amount"]), "max_amount": int(nd.get("max", nd["amount"])),
+			"respawn_in": float(nd.get("respawn", -1.0)),
+		}
+	w._next_node_id = int(d.get("next_node", 1))
 	w.recruits.clear()
 	for r in d.get("recruits", []):
 		var st: Dictionary = r["stats"]

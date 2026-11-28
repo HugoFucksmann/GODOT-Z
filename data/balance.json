@@ -1,13 +1,13 @@
 {
   "_nota": "Configuracion completa del juego. Tiempos en segundos, distancias en tiles.",
   "comunidad": {"max_personajes": 6, "personajes_iniciales": 2, "capacidad_base": 20},
-  "reserva_inicial": {"materiales": 60, "comida": 20, "agua": 20, "medicina": 2, "balas_pistola": 40, "cartuchos": 20, "balas_rifle": 0, "flechas": 0},
+  "reserva_inicial": {"madera": 40, "piedra": 25, "metal": 15, "comida": 20, "agua": 20, "medicina": 2, "balas_pistola": 40, "cartuchos": 20, "balas_rifle": 0, "flechas": 0},
   "hambre_sed": {"consumo_comida_por_personaje_cada": 60, "consumo_agua_por_personaje_cada": 60, "umbral": 0, "perdida_vida_por_segundo": 1},
   "medicina": {"curacion": 50},
   "construccion": {"alcance_personaje": 2, "obra_vida_relativa": 0.25},
   "bases": {
     "central": {"vida": 1500, "radio_construccion": 12, "radio_deposito": 6},
-    "puesto":  {"vida": 600,  "radio_construccion": 8,  "radio_deposito": 3, "max_puestos": 2, "costo_fundar": [{"materiales": 30}, {"materiales": 60}]}
+    "puesto":  {"vida": 600,  "radio_construccion": 8,  "radio_deposito": 3, "max_puestos": 2, "costo_fundar": [{"madera": 18, "piedra": 10, "metal": 6}, {"madera": 30, "piedra": 20, "metal": 12}]}
   },
   "mundo": {"ancho": 256, "alto": 256, "ticks_por_segundo": 30, "margen_campo_costos": 6},
   "ciclo_dia": {
@@ -53,6 +53,7 @@
     "alcance_interaccion": 6.0,
     "radio_agresion_hostil": 13.0,
     "intervalo_incursion": 260.0,
-    "costo_reclutar_aliado": {"materiales": 20, "comida": 6}
+    "costo_regalo": {"madera": 8, "metal": 4},
+    "costo_reclutar_aliado": {"madera": 10, "metal": 6, "comida": 6}
   }
 }

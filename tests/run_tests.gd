@@ -70,6 +70,7 @@ func _init() -> void:
 	test_expanded_weapons_and_noise()
 	test_fatigue_and_encumbrance()
 	test_bugfixes_ai_los_blueprints_and_map()
+	test_7d2d_construction_and_resources()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -184,7 +185,7 @@ func test_map_generated() -> void:
 	check(w.recruits.size() >= 2, "hay reclutas (%d)" % w.recruits.size())
 	check(w.buildings.size() > 10, "hay edificios (%d)" % w.buildings.size())
 	check(w.chars.size() == 2 and w.chars[0].weapon != "", "arrancan 2 personajes armados")
-	check(w.reserve["materiales"] == 60, "reserva inicial")
+	check(w.reserve["madera"] == 40 and w.reserve["piedra"] == 25 and w.reserve["metal"] == 15, "reserva inicial de 3 materiales")
 
 func test_character_pathing() -> void:
 	print("personajes: caminar rodeando muros")
@@ -228,18 +229,18 @@ func test_loot_and_deposit() -> void:
 	cont.id = 999
 	cont.pos = Vector2(w.grid.central) + Vector2(14.5, 0.5)
 	cont.lugar = "casa"
-	cont.resources = {"materiales": 7, "comida": 3}
+	cont.resources = {"madera": 7, "comida": 3}
 	cont.items = ["bate"]
 	w.containers[999] = cont
-	var before: int = w.reserve["materiales"]
+	var before: int = w.reserve["madera"]
 	w.cmd_loot([0], 999)
-	_run(w, 400, func(): return w.chars[0].loot.has("materiales"))
-	check(w.chars[0].loot.get("materiales", 0) == 7, "se llevó los materiales en la mochila")
+	_run(w, 400, func(): return w.chars[0].loot.has("madera"))
+	check(w.chars[0].loot.get("madera", 0) == 7, "se llevó la madera en la mochila")
 	check(w.inventory.has("bate"), "el equipo va al inventario común")
 	check(cont.restock_in > 0.0, "el contenedor vacío queda para reponerse")
 	w.cmd_move([0], w.central_pos() + Vector2(0, 3))
-	_run(w, 600, func(): return w.reserve["materiales"] > before)
-	check(w.reserve["materiales"] == before + 7, "al entrar en la base deposita en la reserva")
+	_run(w, 600, func(): return w.reserve["madera"] > before)
+	check(w.reserve["madera"] == before + 7, "al entrar en la base deposita en la reserva")
 	check(w.cmd_equip(1, "bate") == "", "el compañero también domina cuerpo a cuerpo")
 	w.inventory.append("bate")
 	w.inventory.append("rifle")
@@ -248,26 +249,28 @@ func test_loot_and_deposit() -> void:
 	check(w.chars[0].weapon == "bate" and w.inventory.has("pistola"), "intercambia con el arma anterior")
 
 func test_build_cmds() -> void:
-	print("construcción con materiales y obra")
+	print("construcción con madera/piedra/metal y obra")
 	var w := World.new(_data, 9, false, false)
 	var c := w.grid.central
-	var m0: int = w.reserve["materiales"]
+	var m0: int = w.reserve["madera"]
 	check(w.cmd_build([], Vector2i(c.x + 3, c.y), "barricada") == "", "barricada instantánea sin personaje")
-	check(w.reserve["materiales"] == m0 - 1, "paga el costo")
+	check(w.reserve["madera"] == m0 - 2, "paga el costo en madera")
 	check(w.cmd_build([], Vector2i(c.x + 4, c.y), "muro_metal") == "sin_personaje", "una obra con tiempo necesita personaje")
 	check(w.cmd_build([0], Vector2i(c.x + 4, c.y), "muro_metal") == "", "inicia una obra")
 	var i := w.grid.idx(c.x + 4, c.y)
 	check(w.grid.blueprints.has(i) and w.grid.blocks[i] == 0, "la obra no bloquea hasta terminar")
 	_run(w, 900, func(): return w.grid.piece[i] == "muro_metal")
 	check(w.grid.piece[i] == "muro_metal" and w.grid.blocks[i] == 1, "se terminó la obra")
-	w.reserve["materiales"] = 0
+	w.reserve["madera"] = 0
+	w.reserve["piedra"] = 0
+	w.reserve["metal"] = 0
 	check(w.cmd_build([0], Vector2i(c.x + 5, c.y), "muro_madera") == "sin_materiales", "sin materiales no construye")
-	# Reparar consume materiales.
-	w.reserve["materiales"] = 10
+	# Reparar muro de metal consume metal.
+	w.reserve["metal"] = 10
 	w.grid.hp[i] = 100.0
 	w.cmd_repair([0], Vector2i(c.x + 4, c.y))
 	_run(w, 900, func(): return w.grid.hp[i] >= 400.0)
-	check(w.grid.hp[i] >= 399.0 and w.reserve["materiales"] < 10, "reparar sube la vida y gasta materiales")
+	check(w.grid.hp[i] >= 399.0 and w.reserve["metal"] < 10, "reparar sube la vida y gasta el material de la pieza")
 
 func test_wave() -> void:
 	print("oleadas")
@@ -334,7 +337,9 @@ func test_outpost() -> void:
 	check(w.grid.can_build(cell + Vector2i(2, 0), "muro_madera") == "fuera_de_radio", "antes de fundar no se construye ahí")
 	w.chars[0].pos = s["pos"] + Vector2(3, 0)
 	w.swarm.add("caminante", s["pos"] + Vector2(4, 2), ZombieSwarm.Mode.MAP, s["pos"] + Vector2(4, 2), 0.0)
-	var m0: int = w.reserve["materiales"]
+	var mad0: int = w.reserve["madera"]
+	var pie0: int = w.reserve["piedra"]
+	var met0: int = w.reserve["metal"]
 	check(w.cmd_found([0], 0) == "", "se puede ordenar fundar")
 	_run(w, 200, func(): return w.chars[0].is_idle())
 	check(not s["founded"], "con un zombie cerca no se funda")
@@ -342,7 +347,7 @@ func test_outpost() -> void:
 	w.cmd_found([0], 0)
 	_run(w, 200, func(): return s["founded"])
 	check(s["founded"] and w.grid.piece[w.grid.idx(cell.x, cell.y)] == "puesto", "se funda sin zombies cerca")
-	check(w.reserve["materiales"] == m0 - 30, "paga el primer costo")
+	check(w.reserve["madera"] == mad0 - 18 and w.reserve["piedra"] == pie0 - 10 and w.reserve["metal"] == met0 - 6, "paga el primer costo en 3 materiales")
 	check(w.grid.place(cell + Vector2i(2, 0), "muro_madera") == "", "ahora se construye dentro de su radio")
 	check(not w.grid.remove(cell), "el puesto no se demuele")
 	check(w.in_deposit_zone(s["pos"] + Vector2(1, 0)), "tiene zona de depósito")
@@ -358,7 +363,7 @@ func test_save_load() -> void:
 	w.inventory.append("bate")
 	w.reserve["comida"] = 7
 	w.chars[1].pos = Vector2(c) + Vector2(20, 0)
-	w.chars[1].loot = {"materiales": 5}
+	w.chars[1].loot = {"madera": 5}
 	for _t in 90:
 		w.tick()
 	var d := WorldSave.to_dict(w)
@@ -372,7 +377,7 @@ func test_save_load() -> void:
 			same_res = false
 	check(same_res, "reserva")
 	check(w2.inventory == w.inventory, "inventario")
-	check(w2.chars.size() == w.chars.size() and w2.chars[1].loot.get("materiales", 0) == 5, "personajes y mochila")
+	check(w2.chars.size() == w.chars.size() and w2.chars[1].loot.get("madera", 0) == 5, "personajes y mochila")
 	check(w2.swarm.count == w.swarm.count, "zombies (%d)" % w2.swarm.count)
 	check(w2.containers.size() == w.containers.size(), "contenedores")
 	check(w2.buildings.size() == w.buildings.size(), "edificios")
@@ -449,15 +454,15 @@ func test_shotgun_knockback_demolish_and_traps() -> void:
 	# Reembolso de demolición: 100% en obra sin terminar, 50% proporcional en pieza construida
 	var c := w.grid.central
 	var bp_cell := Vector2i(c.x + 3, c.y + 1)
-	var m0: int = w.reserve["materiales"]
+	var m0: int = w.reserve["metal"]
 	check(w.cmd_build([0], bp_cell, "muro_metal") == "", "inicia obra para demoler")
 	check(w.cmd_demolish(bp_cell), "demuele obra en curso")
-	check(w.reserve["materiales"] == m0, "demoler obra sin terminar devuelve 100% de materiales")
+	check(w.reserve["metal"] == m0, "demoler obra sin terminar devuelve 100% de recursos")
 	var wall_cell := Vector2i(c.x + 3, c.y - 1)
 	w.grid.place(wall_cell, "muro_madera")
-	var m1: int = w.reserve["materiales"]
+	var m1: int = w.reserve["madera"]
 	check(w.cmd_demolish(wall_cell), "demuele muro sano")
-	check(w.reserve["materiales"] > m1, "demoler pieza construida devuelve materiales")
+	check(w.reserve["madera"] > m1, "demoler pieza construida devuelve madera")
 	# Desgaste de trampa al activarse
 	var trap_cell := Vector2i(c.x + 5, c.y)
 	w.grid.place(trap_cell, "trampa_pinchos")
@@ -479,7 +484,7 @@ func test_repair_damaged_and_tower_cover() -> void:
 	var i2 := w.grid.idx(c2.x, c2.y)
 	w.grid.hp[i1] = 60.0
 	w.grid.hp[i2] = 60.0
-	w.reserve["materiales"] = 50
+	w.reserve["madera"] = 50
 	check(w.cmd_repair_damaged([0]) == "", "inicia reparación en cadena")
 	_run(w, 900, func(): return w.grid.hp[i1] >= 120.0 and w.grid.hp[i2] >= 120.0)
 	check(w.grid.hp[i1] >= 119.0 and w.grid.hp[i2] >= 119.0, "repara todas las estructuras dañadas en secuencia")
@@ -500,7 +505,9 @@ func test_three_materials_upgrade_and_wire() -> void:
 	var w := World.new(_data, 59, false, false)
 	var c := w.grid.central
 	var wc := Vector2i(c.x + 2, c.y)
-	w.reserve["materiales"] = 50
+	w.reserve["madera"] = 50
+	w.reserve["piedra"] = 50
+	w.reserve["metal"] = 50
 	check(w.cmd_build([0], wc, "muro_madera") == "", "construye muro de madera")
 	var wi := w.grid.idx(wc.x, wc.y)
 	check(w.cmd_upgrade([0], wc) == "", "inicia mejora de madera a hormigón")
@@ -594,7 +601,9 @@ func test_defense_upgrades_and_trap_events() -> void:
 	print("mejora de torres/torretas, shot_kind y eventos de trampa")
 	var w := World.new(_data, 71, false, false)
 	var c := w.grid.central
-	w.reserve["materiales"] = 120
+	w.reserve["madera"] = 120
+	w.reserve["piedra"] = 120
+	w.reserve["metal"] = 120
 	var tc := Vector2i(c.x + 2, c.y)
 	var uc := Vector2i(c.x + 4, c.y)
 	check(w.grid.place(tc, "torre_vigia") == "", "coloca torre vigía")
@@ -692,7 +701,9 @@ func test_boss_wave_and_reanimation() -> void:
 func test_ammo_bench_turret_ammo_unequip_and_queue() -> void:
 	print("banco de munición, consumo en torretas, desequipar y cola de órdenes")
 	var w := World.new(_data, 89, false, false)
-	w.reserve["materiales"] = 80
+	w.reserve["madera"] = 80
+	w.reserve["piedra"] = 80
+	w.reserve["metal"] = 80
 	check(w.cmd_craft_ammo("balas_pistola") == "requiere_banco", "no fabrica munición sin Banco de munición")
 	var c := w.grid.central
 	check(w.grid.place(Vector2i(c.x + 2, c.y), "mesa_municion") == "" and w.has_ammo_bench(), "coloca Banco de munición")
@@ -701,8 +712,8 @@ func test_ammo_bench_turret_ammo_unequip_and_queue() -> void:
 	check(w.reserve["balas_pistola"] == b0 + 12, "suma munición fabricada a la reserva")
 	# Desequipar y soltar carga
 	check(w.cmd_unequip(0, "arma") == "" and w.chars[0].weapon == "" and w.inventory.has("pistola"), "desequipa arma al inventario común")
-	w.chars[0].loot = {"materiales": 5}
-	check(w.cmd_drop_loot(0, "materiales", 3) and w.chars[0].loot.get("materiales", 0) == 2, "suelta carga de la mochila")
+	w.chars[0].loot = {"madera": 5}
+	check(w.cmd_drop_loot(0, "madera", 3) and w.chars[0].loot.get("madera", 0) == 2, "suelta carga de la mochila")
 	# Cola de órdenes
 	var p1 := Vector2(c) + Vector2(6.5, 0.5)
 	var p2 := Vector2(c) + Vector2(6.5, 5.5)
@@ -737,11 +748,13 @@ func test_communities_diplomacy_trade_and_raids() -> void:
 	var ncomm: Dictionary = w.communities[neutral_idx]
 	check(w.cmd_trade(neutral_idx, 0) == "muy_lejos", "trueque exige personaje cerca")
 	w.chars[0].pos = ncomm["pos"] + Vector2(1.5, 0.0)
-	w.reserve["materiales"] = 120
+	w.reserve["madera"] = 120
+	w.reserve["piedra"] = 120
+	w.reserve["metal"] = 120
 	w.reserve["comida"] = 40
 	var rifle_before: int = w.reserve.get("balas_rifle", 0)
 	check(w.cmd_trade(neutral_idx, 0) == "" and w.reserve.get("balas_rifle", 0) > rifle_before, "realiza trueque con comunidad neutral")
-	check(w.cmd_gift_community(neutral_idx) == "" and w.cmd_gift_community(neutral_idx) == "", "regala materiales para subir relación")
+	check(w.cmd_gift_community(neutral_idx) == "" and w.cmd_gift_community(neutral_idx) == "", "regala recursos para subir relación")
 	check(ncomm["faction"] == "aliada", "comunidad neutral pasa a aliada al subir relación")
 	var chars_before := w.chars.size()
 	check(w.cmd_recruit_community(neutral_idx) == "" and w.chars.size() == chars_before + 1, "recluta aliado de comunidad amiga")
@@ -906,7 +919,9 @@ func test_loot_tables_and_zone_progression() -> void:
 		"hospital": "medicina",
 		"farmacia": "medicina",
 		"supermercado": "comida",
-		"ferreteria": "materiales",
+		"ferreteria": "madera",
+		"taller_gasolinera": "metal",
+		"almacen": "piedra",
 	}
 	var all_guar_ok := true
 	for lid in guar_map:
@@ -1070,7 +1085,7 @@ func test_fatigue_and_encumbrance() -> void:
 	ch.pos = Vector2(50.5, 50.5)
 	ch.fatigue = 0.0
 	ch.stamina = ch.max_stamina
-	ch.loot = {"materiales": 40} # 8.0 / 20.0 = 40%
+	ch.loot = {"madera": 40} # 8.0 / 20.0 = 40%
 	check(not w.is_encumbered(ch) and is_equal_approx(w.encumbrance_speed_mul(ch), 1.0), "por debajo del 80% no hay penalización de movimiento")
 	var x0_light := ch.pos.x
 	w.set_manual_control(0, Vector2.RIGHT, false)
@@ -1079,7 +1094,7 @@ func test_fatigue_and_encumbrance() -> void:
 	var dist_light := ch.pos.x - x0_light
 	w.set_manual_control(0, Vector2.ZERO, false)
 	ch.pos = Vector2(50.5, 50.5)
-	ch.loot = {"materiales": 80} # 16.0 / 20.0 = 80%
+	ch.loot = {"madera": 80} # 16.0 / 20.0 = 80%
 	check(w.is_encumbered(ch) and w.encumbrance_speed_mul(ch) < 0.80, "al llegar al 80% se activa sobrecarga y baja la velocidad")
 	var x0_heavy := ch.pos.x
 	w.set_manual_control(0, Vector2.RIGHT, false)
@@ -1101,7 +1116,7 @@ func test_fatigue_and_encumbrance() -> void:
 		w.tick()
 	var auto_light := c1.pos.x - 50.5
 	c1.pos = Vector2(50.5, 52.5)
-	c1.loot = {"materiales": 90} # 18.0 / 20.0 = 90%
+	c1.loot = {"madera": 90} # 18.0 / 20.0 = 90%
 	w.cmd_move([1], Vector2(62.5, 52.5))
 	for _t in 25:
 		w.tick()
@@ -1139,7 +1154,7 @@ func test_bugfixes_ai_los_blueprints_and_map() -> void:
 	var w := _bare_world()
 	var c := w.grid.central
 	var bp_cell := Vector2i(c.x + 2, c.y)
-	w.reserve["materiales"] = 50
+	w.reserve["madera"] = 50
 	w.grid.start_blueprint(bp_cell, "muro_madera")
 	var bp_idx := w.grid.idx(bp_cell.x, bp_cell.y)
 	var bp_hp0: float = float(w.grid.blueprints[bp_idx]["hp"])
@@ -1212,6 +1227,101 @@ func test_bugfixes_ai_los_blueprints_and_map() -> void:
 		wr.tick()
 	check(is_equal_approx(wr.grid.hp[wr.grid.central_idx], 1500.0), "saqueador no daña la base central atravesando muros")
 	check(wr.grid.hp[wall_i] < wall_hp0, "saqueador dispara contra el muro del jugador que bloquea la línea de tiro")
+
+func test_7d2d_construction_and_resources() -> void:
+	print("construcción estilo 7D2D, 3 recursos, marcos, forja, desalojo y nodos del mapa")
+	var w := World.new(_data, 311, false, false)
+	var c := w.grid.central
+	w.reserve["madera"] = 60
+	w.reserve["piedra"] = 60
+	w.reserve["metal"] = 60
+
+	# 1. Marco de madera instantáneo con reembolso 100% intacto y mejora Marco -> Madera -> Hormigón -> Metal
+	var fc := Vector2i(c.x + 2, c.y)
+	var mad0: int = w.reserve["madera"]
+	check(w.cmd_build([], fc, "marco_madera") == "", "coloca marco de madera instantáneo")
+	check(w.reserve["madera"] == mad0 - 1, "marco de madera cuesta 1 madera")
+	check(w.cmd_demolish(fc) and w.reserve["madera"] == mad0, "demoler marco intacto devuelve 100% de madera")
+	check(w.cmd_build([], fc, "marco_madera") == "", "vuelve a colocar marco de madera")
+	var fi := w.grid.idx(fc.x, fc.y)
+	check(w.cmd_upgrade([0], fc) == "", "mejora marco_madera -> muro_madera")
+	_run(w, 120, func(): return w.grid.piece[fi] == "muro_madera")
+	check(w.grid.piece[fi] == "muro_madera", "completa mejora de marco a muro de madera")
+
+	# 2. Reparar antes de mejorar + reparación por material principal
+	w.grid.damage(fi, 30.0)
+	check(w.cmd_upgrade([0], fc) == "requiere_reparar", "no permite mejorar pieza dañada sin reparar antes")
+	var mad_rep0: int = w.reserve["madera"]
+	w.cmd_repair([0], fc)
+	_run(w, 240, func(): return w.grid.hp[fi] >= w.grid.max_hp("muro_madera") - 0.1)
+	check(w.reserve["madera"] < mad_rep0 and w.cmd_upgrade([0], fc) == "", "repara con madera y habilita mejora")
+
+	# Reparar pieza de metal falla si falta metal, aunque haya madera/piedra
+	var mc := Vector2i(c.x + 3, c.y + 1)
+	w.grid.place(mc, "muro_metal")
+	var mi := w.grid.idx(mc.x, mc.y)
+	w.grid.damage(mi, 250.0)
+	var saved_metal: int = w.reserve["metal"]
+	w.reserve["metal"] = 0
+	w.chars[0].repair_acc = 0.0
+	w.cmd_repair([0], mc)
+	_run(w, 120, func(): return w.chars[0].is_idle())
+	check(w.grid.hp[mi] < w.grid.max_hp("muro_metal"), "sin metal no completa reparación de muro metálico")
+	w.reserve["metal"] = saved_metal
+
+	# 3. Desalojo de unidades al completar una pieza bloqueante
+	var ec := Vector2i(c.x + 4, c.y)
+	w.chars[1].pos = Vector2(ec) + Vector2(0.5, 0.5)
+	var z_evict := w.swarm.add("caminante", Vector2(ec) + Vector2(0.5, 0.5))
+	check(w.cmd_build([], ec, "muro_madera") == "", "construye muro donde había unidades")
+	check(w.cell_of(w.chars[1].pos) != ec, "desaloja al superviviente del tile sólido construido")
+	var ezi := w.swarm.index_of(z_evict)
+	check(ezi >= 0 and w.cell_of(w.swarm.pos[ezi]) != ec, "desaloja al zombie del tile sólido construido")
+
+	# 4. Brecha sucia en CostField al dañar muro bloqueante
+	var bi := w.grid.idx(ec.x, ec.y)
+	var ver0 := w.field.version
+	w.grid.damage(bi, 40.0)
+	check(w.grid.field_dirty, "dañar pieza bloqueante marca brecha sucia en CostField")
+	w.tick()
+	check(not w.grid.field_dirty and w.field.version >= ver0, "tick limpia field_dirty recalculando CostField")
+
+	# 5. Forja artesanal produce metal, puerta reforzada, cuchillas y concertina reforzada
+	var fgc := Vector2i(c.x - 2, c.y)
+	check(w.grid.place(fgc, "forja") == "", "coloca forja artesanal")
+	var met_before: int = w.reserve["metal"]
+	var fi_fg := w.grid.idx(fgc.x, fgc.y)
+	w._producers[fi_fg] = 31.9
+	w.tick()
+	check(w.reserve["metal"] == met_before + 1, "forja artesanal produce metal")
+	check(w.grid.place(Vector2i(c.x - 2, c.y + 1), "puerta_piedra") == "", "coloca puerta reforzada (piedra)")
+	var ktc := Vector2i(c.x + 6, c.y)
+	check(w.grid.place(ktc, "trampa_cuchillas") == "", "coloca trampa de cuchillas")
+	w.swarm.add("bruto", Vector2(ktc) + Vector2(0.5, 0.5))
+	var kti := w.swarm.count - 1
+	var bhp0 := w.swarm.hp[kti]
+	w.tick()
+	check(w.swarm.hp[kti] < bhp0 and w.swarm.slow_t[kti] > 0.0, "trampa de cuchillas daña y ralentiza zombies")
+	var arc := Vector2i(c.x + 7, c.y)
+	check(w.grid.place(arc, "alambre_reforzado") == "", "coloca concertina reforzada")
+
+	# 6. Nodos de recursos en mapa: recolección a mochila + persistencia WorldSave
+	var wm := World.new(_data, 317)
+	check(wm.resource_nodes.size() >= 30, "mapa genera nodos de madera/piedra/metal (%d)" % wm.resource_nodes.size())
+	var target_nid := -1
+	for nid in wm.resource_nodes:
+		target_nid = int(nid)
+		break
+	var node: Dictionary = wm.resource_nodes[target_nid]
+	var amt0: int = int(node["amount"])
+	var nkind := str(node["kind"])
+	wm.chars[0].pos = node["pos"] + Vector2(1.0, 0.0)
+	wm.chars[0].loot.clear()
+	wm.cmd_gather([0], target_nid)
+	_run(wm, 150, func(): return wm.chars[0].loot.get(nkind, 0) > 0)
+	check(wm.chars[0].loot.get(nkind, 0) > 0 and int(wm.resource_nodes[target_nid]["amount"]) < amt0, "cmd_gather extrae recurso del nodo hacia la mochila")
+	var wm_save := WorldSave.from_dict(_data, JSON.parse_string(JSON.stringify(WorldSave.to_dict(wm))))
+	check(wm_save.resource_nodes.size() == wm.resource_nodes.size() and int(wm_save.resource_nodes[target_nid]["amount"]) == int(wm.resource_nodes[target_nid]["amount"]), "WorldSave persiste nodos de recursos y su cantidad")
 
 
 

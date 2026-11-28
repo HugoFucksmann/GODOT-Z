@@ -9,6 +9,6 @@
     "manejo_defensas": [0, 3],
     "cantidad_tipos_arma": [1, 3],
     "tipos_arma_posibles": ["cuerpo_a_cuerpo", "pistola", "escopeta", "rifle", "arco"],
-    "costo": {"materiales": 25}
+    "costo": {"madera": 15, "piedra": 5, "metal": 5}
   }
 }

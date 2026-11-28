@@ -756,6 +756,25 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 		return info
 	var s := tile_size
 	match id:
+		"marco_madera":
+			var fc := Color(0.72, 0.54, 0.28)
+			var fc_d := Color(0.54, 0.39, 0.18)
+			var off := s * 0.42
+			for sx in [-off, off]:
+				for sz in [-off, off]:
+					root.add_child(_box_node(Vector3(0.14, 1.85, 0.14), fc, Vector3(sx, 0.925, sz)))
+			for hy in [0.08, 1.80]:
+				root.add_child(_box_node(Vector3(s * 0.92, 0.12, 0.12), fc, Vector3(0, hy, off)))
+				root.add_child(_box_node(Vector3(s * 0.92, 0.12, 0.12), fc, Vector3(0, hy, -off)))
+				root.add_child(_box_node(Vector3(0.12, 0.12, s * 0.92), fc, Vector3(off, hy, 0)))
+				root.add_child(_box_node(Vector3(0.12, 0.12, s * 0.92), fc, Vector3(-off, hy, 0)))
+			for sz in [-off, off]:
+				var d1 := _box_node(Vector3(s * 1.12, 0.10, 0.08), fc_d, Vector3(0, 0.94, sz))
+				d1.rotation.z = 0.78
+				root.add_child(d1)
+				var d2 := _box_node(Vector3(s * 1.12, 0.10, 0.08), fc_d, Vector3(0, 0.94, sz))
+				d2.rotation.z = -0.78
+				root.add_child(d2)
 		"muro_madera":
 			var n := 4
 			var w := s * 0.92 / n
@@ -798,6 +817,13 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(_box_node(Vector3(s * 0.92, 0.24, 0.34), Color(0.24, 0.15, 0.08), Vector3(0, 1.95, 0)))
 			root.add_child(_box_node(Vector3(s * 0.68, 1.75, 0.14), Color(0.45, 0.62, 0.36), Vector3(0, 0.9, 0)))
 			root.add_child(_box_node(Vector3(0.1, 0.1, 0.22), Color(0.85, 0.75, 0.3), Vector3(0.22, 0.9, 0), 0.3, 0.8))
+		"puerta_piedra":
+			root.add_child(_box_node(Vector3(0.26, 2.04, 0.36), Color(0.46, 0.46, 0.44), Vector3(-s * 0.4, 1.02, 0), 0.92, 0.0))
+			root.add_child(_box_node(Vector3(0.26, 2.04, 0.36), Color(0.46, 0.46, 0.44), Vector3(s * 0.4, 1.02, 0), 0.92, 0.0))
+			root.add_child(_box_node(Vector3(s * 0.94, 0.26, 0.38), Color(0.46, 0.46, 0.44), Vector3(0, 1.96, 0), 0.92, 0.0))
+			root.add_child(_box_node(Vector3(s * 0.68, 1.78, 0.18), Color(0.38, 0.27, 0.16), Vector3(0, 0.91, 0)))
+			for by in [0.5, 1.35]:
+				root.add_child(_box_node(Vector3(s * 0.64, 0.12, 0.22), Color(0.26, 0.29, 0.33), Vector3(0, by, 0), 0.4, 0.7))
 		"puerta_metal":
 			root.add_child(_box_node(Vector3(0.26, 2.08, 0.38), Color(0.28, 0.32, 0.38), Vector3(-s * 0.4, 1.04, 0), 0.4, 0.75))
 			root.add_child(_box_node(Vector3(0.26, 2.08, 0.38), Color(0.28, 0.32, 0.38), Vector3(s * 0.4, 1.04, 0), 0.4, 0.75))
@@ -816,6 +842,17 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 					var sp := _cyl_node(0.1, 0.01, 0.72, Color(0.74, 0.78, 0.84), Vector3(sx, 0.4, sz), 5)
 					sp.material_override = mat(Color(0.74, 0.78, 0.84), 0.3, 0.85)
 					root.add_child(sp)
+		"trampa_cuchillas":
+			root.add_child(_box_node(Vector3(s * 0.88, 0.12, s * 0.88), Color(0.22, 0.24, 0.28), Vector3(0, 0.06, 0), 0.4, 0.8))
+			root.add_child(_cyl_node(0.32, 0.26, 0.32, Color(0.72, 0.22, 0.18), Vector3(0, 0.24, 0), 10))
+			var rotor := Node3D.new()
+			rotor.position = Vector3(0, 0.36, 0)
+			for rot_a in [0.0, PI * 0.5]:
+				var blade := _box_node(Vector3(s * 0.9, 0.06, 0.16), Color(0.82, 0.86, 0.9), Vector3.ZERO, 0.25, 0.92)
+				blade.rotation.y = rot_a
+				rotor.add_child(blade)
+			root.add_child(rotor)
+			info["rotor"] = rotor
 		"alambre_puas":
 			for sx in [-0.62, 0.62]:
 				for sz in [-0.62, 0.62]:
@@ -825,6 +862,19 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 				wbar.rotation_degrees = Vector3(0, 0, 90)
 				wbar.material_override = mat(Color(0.56, 0.6, 0.64), 0.45, 0.7)
 				root.add_child(wbar)
+		"alambre_reforzado":
+			for sx in [-0.64, 0.64]:
+				for sz in [-0.64, 0.64]:
+					root.add_child(_cyl_node(0.07, 0.05, 0.82, Color(0.24, 0.28, 0.34), Vector3(sx, 0.41, sz), 6))
+			for cz in [-0.42, 0.0, 0.42]:
+				var w2 := _cyl_node(0.24, 0.24, s * 0.88, Color(0.66, 0.72, 0.78), Vector3(0, 0.34, cz), 10)
+				w2.rotation_degrees = Vector3(0, 0, 90)
+				w2.material_override = mat(Color(0.66, 0.72, 0.78), 0.32, 0.85)
+				root.add_child(w2)
+			var top_w := _cyl_node(0.22, 0.22, s * 0.84, Color(0.72, 0.77, 0.82), Vector3(0, 0.62, 0), 10)
+			top_w.rotation_degrees = Vector3(0, 0, 90)
+			top_w.material_override = mat(Color(0.72, 0.77, 0.82), 0.32, 0.85)
+			root.add_child(top_w)
 		"torre_vigia":
 			var wood := Color(0.42, 0.28, 0.14)
 			for sx in [-0.6, 0.6]:
@@ -944,6 +994,20 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(flood)
 			info["floodlight"] = flood
 			info["pool"] = pool
+		"forja":
+			root.add_child(_box_node(Vector3(s * 0.86, 0.22, s * 0.86), Color(0.36, 0.35, 0.33), Vector3(0, 0.11, 0), 0.94, 0.0))
+			root.add_child(_box_node(Vector3(s * 0.66, 0.96, s * 0.62), Color(0.46, 0.42, 0.38), Vector3(-0.08, 0.68, -0.08), 0.92, 0.0))
+			root.add_child(_cyl_node(0.32, 0.22, 1.05, Color(0.38, 0.34, 0.32), Vector3(-0.14, 1.62, -0.14), 8))
+			var ember := _box_node(Vector3(0.42, 0.34, 0.26), Color(1.0, 0.46, 0.12), Vector3(0.06, 0.44, 0.22))
+			ember.material_override = mat(Color(1.0, 0.46, 0.12), 0.5, 0.0, false, Color(1.0, 0.38, 0.08), 2.4)
+			root.add_child(ember)
+			root.add_child(_box_node(Vector3(0.38, 0.34, 0.24), Color(0.22, 0.25, 0.28), Vector3(0.42, 0.39, 0.34), 0.4, 0.8))
+			var flight := OmniLight3D.new()
+			flight.position = Vector3(0.15, 0.85, 0.35)
+			flight.light_color = Color(1.0, 0.55, 0.2)
+			flight.light_energy = 1.6
+			flight.omni_range = 7.5
+			root.add_child(flight)
 		"mesa_municion":
 			root.add_child(_box_node(Vector3(s * 0.88, 0.16, s * 0.62), Color(0.32, 0.35, 0.38), Vector3(0, 0.76, 0), 0.5, 0.6))
 			for lx in [-s * 0.36, s * 0.36]:
@@ -954,6 +1018,17 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(_box_node(Vector3(0.26, 0.08, 0.22), Color(0.85, 0.72, 0.25), Vector3(0.04, 0.88, 0.14), 0.3, 0.85))
 		_:
 			root.add_child(_box_node(Vector3(s * 0.85, 1.0, s * 0.85), Color.WHITE, Vector3(0, 0.5, 0)))
+
+	var dmg_marks := Node3D.new()
+	dmg_marks.visible = false
+	var crack_mat := mat(Color(0.08, 0.06, 0.05, 0.92), 0.95)
+	for sz_z in [-s * 0.25, s * 0.25]:
+		var cr := _box_node(Vector3(s * 0.76, 0.09, 0.06), Color(0.08, 0.06, 0.05), Vector3(0, 0.95, sz_z))
+		cr.rotation.z = 0.55 if sz_z > 0 else -0.55
+		cr.material_override = crack_mat
+		dmg_marks.add_child(cr)
+	root.add_child(dmg_marks)
+	info["dmg_marks"] = dmg_marks
 
 	var bar_y := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
 	var hp := _make_hp_bar(s * 0.85, bar_y)
@@ -1356,4 +1431,53 @@ static func create_road_prop(kind: String, tint: Color = Color(0.45, 0.22, 0.18)
 			lb.material_override = mat(Color(1.0, 0.86, 0.55), 0.4, 0.0, false, Color(1.0, 0.78, 0.4), 1.6)
 			root.add_child(lb)
 	return root
+
+static func create_resource_node(kind: String) -> Dictionary:
+	var root := Node3D.new()
+	var custom := _try_load_model("props", "nodo_" + kind)
+	var ring_col := Color(0.85, 0.62, 0.28, 0.55)
+	if kind == "piedra":
+		ring_col = Color(0.75, 0.78, 0.76, 0.55)
+	elif kind == "metal":
+		ring_col = Color(0.45, 0.76, 0.95, 0.62)
+	var body := Node3D.new()
+	root.add_child(body)
+	if custom != null:
+		body.add_child(custom)
+	else:
+		match kind:
+			"madera":
+				for lz in [-0.28, 0.24]:
+					var log_m := _cyl_node(0.2, 0.18, 1.25, Color(0.45, 0.29, 0.15), Vector3(0, 0.2, lz), 8)
+					log_m.rotation_degrees = Vector3(0, 12 if lz > 0 else -8, 90)
+					body.add_child(log_m)
+				var top_log := _cyl_node(0.18, 0.17, 1.15, Color(0.54, 0.36, 0.19), Vector3(-0.04, 0.48, -0.02), 8)
+				top_log.rotation_degrees = Vector3(0, 6, 90)
+				body.add_child(top_log)
+				body.add_child(_cyl_node(0.26, 0.22, 0.45, Color(0.4, 0.25, 0.12), Vector3(0.48, 0.225, 0.35), 7))
+			"piedra":
+				body.add_child(_box_node(Vector3(0.92, 0.68, 0.84), Color(0.52, 0.53, 0.51), Vector3(-0.1, 0.34, 0), 0.94, 0.0))
+				var r2 := _box_node(Vector3(0.58, 0.52, 0.54), Color(0.62, 0.63, 0.6), Vector3(0.32, 0.26, 0.22), 0.94, 0.0)
+				r2.rotation.y = 0.5
+				body.add_child(r2)
+				var r3 := _box_node(Vector3(0.44, 0.38, 0.46), Color(0.42, 0.43, 0.42), Vector3(-0.22, 0.72, -0.08), 0.94, 0.0)
+				r3.rotation.y = -0.35
+				body.add_child(r3)
+			_:
+				var beam := _box_node(Vector3(1.18, 0.26, 0.32), Color(0.44, 0.34, 0.28), Vector3(0, 0.22, -0.14), 0.55, 0.7)
+				beam.rotation_degrees = Vector3(6, 18, -8)
+				body.add_child(beam)
+				var plate := _box_node(Vector3(0.84, 0.14, 0.66), Color(0.48, 0.56, 0.64), Vector3(0.08, 0.34, 0.12), 0.42, 0.8)
+				plate.rotation_degrees = Vector3(-12, -16, 10)
+				body.add_child(plate)
+				var drum := _cyl_node(0.24, 0.24, 0.68, Color(0.34, 0.42, 0.48), Vector3(-0.34, 0.32, 0.22), 8)
+				drum.rotation_degrees = Vector3(14, 0, 72)
+				body.add_child(drum)
+	var ring := MeshInstance3D.new()
+	ring.mesh = ring_mesh(0.62, 0.76, 20)
+	ring.position = Vector3(0, 0.035, 0)
+	ring.material_override = mat(ring_col, 1.0, 0.0, true)
+	root.add_child(ring)
+	return {"root": root, "body": body, "ring": ring}
+
 
