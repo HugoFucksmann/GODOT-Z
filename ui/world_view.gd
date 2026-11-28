@@ -120,6 +120,7 @@ var hotbar: Array[String] = []
 var _hotbar_cursor := 0
 var show_help := true
 var input_blocked := false
+var hard_input_blocked := false
 var sim_paused := false
 
 var _cam_pivot: Node3D
@@ -648,7 +649,7 @@ func _make_decor() -> void:
 			continue
 		var roll := rng.randf()
 		var kind := "tree" if roll < 0.52 else ("bush" if roll < 0.74 else ("rock" if roll < 0.88 else ("dead_tree" if roll < 0.95 else "tree")))
-		_decor_by_kind[kind].append({"p": p, "s": rng.randf_range(0.85, 1.35), "yaw": rng.randf() * TAU})
+		_decor_by_kind[kind].append({"p": p, "s": rng.randf_range(0.85, 1.35), "yaw": rng.randf() * TAU, "vis": -1})
 
 	for kind in _decor_by_kind:
 		var list: Array = _decor_by_kind[kind]
@@ -783,7 +784,11 @@ func _make_overlays() -> void:
 	add_child(_wave_marker)
 
 	_aim_reticle = Node3D.new()
-	_aim_reticle_mat = Art.mat(Color(0.42, 0.96, 0.72, 0.9), 1.0, 0.0, true)
+	_aim_reticle_mat = StandardMaterial3D.new()
+	_aim_reticle_mat.albedo_color = Color(0.42, 0.96, 0.72, 0.9)
+	_aim_reticle_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_aim_reticle_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_aim_reticle_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	var ret_ring := MeshInstance3D.new()
 	ret_ring.mesh = Art.ring_mesh(0.42, 0.54, 24)
 	ret_ring.material_override = _aim_reticle_mat
@@ -808,7 +813,11 @@ func _make_overlays() -> void:
 	var al_bm := BoxMesh.new()
 	al_bm.size = Vector3(0.045, 0.035, 1.0)
 	_aim_line.mesh = al_bm
-	_aim_line_mat = Art.mat(Color(0.42, 0.96, 0.72, 0.45), 1.0, 0.0, true)
+	_aim_line_mat = StandardMaterial3D.new()
+	_aim_line_mat.albedo_color = Color(0.42, 0.96, 0.72, 0.45)
+	_aim_line_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_aim_line_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_aim_line_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	_aim_line.material_override = _aim_line_mat
 	_aim_line.visible = false
 	add_child(_aim_line)
@@ -882,6 +891,7 @@ func clear_manual_input() -> void:
 	_boxing = false
 	_panning = false
 	_rotating = false
+	_drag_building = false
 	if world != null:
 		world.manual_move_dir = Vector2.ZERO
 
@@ -1021,6 +1031,9 @@ func hold_selected() -> void:
 		flash("Seleccioná un personaje (clic izquierdo)")
 		return
 	world.cmd_hold(ids)
+	for id in ids:
+		if int(id) != controlled_id:
+			selected.erase(id)
 	flash("Posición de guardia activada")
 
 func cycle_base_focus() -> void:
@@ -1082,7 +1095,19 @@ func _unhandled_input(e: InputEvent) -> void:
 			_cam_pivot.position -= (right * e.relative.x + fwd * e.relative.y) * speed_scale
 
 func _on_key(e: InputEventKey) -> void:
+	if hard_input_blocked:
+		return
 	var k := e.keycode
+	if input_blocked:
+		if k == GameSettings.key_of("build_menu") or k == KEY_TAB:
+			build_menu_toggled.emit()
+		elif k == GameSettings.key_of("equip"):
+			equipment_toggled.emit()
+		elif k == GameSettings.key_of("tactical_map"):
+			tactical_map_toggled.emit()
+		elif k == GameSettings.key_of("help"):
+			help_toggled.emit()
+		return
 	if k >= KEY_1 and k <= KEY_9:
 		var i := k - KEY_1
 		if e.ctrl_pressed:
@@ -1233,7 +1258,19 @@ func _on_mouse_button(e: InputEventMouseButton) -> void:
 					_box_double_click = e.double_click
 					_box_screen_start = get_viewport().get_mouse_position()
 				else:
-					var picked_c := _pick_char_at_screen(get_viewport().get_mouse_position(), 24.0)
+					var mp := get_viewport().get_mouse_position()
+					var enemy_near := false
+					for zi in world.swarm.count:
+						var zp := world.swarm.pos[zi]
+						if world.cell_visible(world.cell_of(zp)) and _screen_pos(zp, 0.85).distance_to(mp) < 28.0:
+							enemy_near = true
+							break
+					if not enemy_near:
+						for npc in world.npcs:
+							if npc["alive"] and npc["faction"] == "hostil" and world.cell_visible(world.cell_of(npc["pos"])) and _screen_pos(npc["pos"], 0.85).distance_to(mp) < 28.0:
+								enemy_near = true
+								break
+					var picked_c := -1 if enemy_near else _pick_char_at_screen(mp, 24.0)
 					if picked_c >= 0 and (picked_c != controlled_id or not _follow_cam or camera_center().distance_to(world.chars[picked_c].pos) >= 1.5):
 						_firing_held = false
 						focus_principal(picked_c)
@@ -1341,7 +1378,7 @@ func _finish_selection(additive: bool, select_screen_on_unit: bool = false) -> v
 func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
 	var mp := get_viewport().get_mouse_position()
 	for comm in world.communities:
-		if comm["alive"] and comm["faction"] != "hostil":
+		if comm["alive"] and comm["faction"] != "hostil" and world.cell_explored(world.cell_of(comm["pos"])):
 			if _screen_pos(comm["pos"], 1.0).distance_to(mp) < 42.0 or comm["pos"].distance_to(t) < 2.8:
 				community_clicked.emit(comm["idx"])
 				return
@@ -1406,11 +1443,11 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 				world.cmd_loot(ids, cid, queue)
 				return
 	for r in world.recruits:
-		if not r["taken"] and (_screen_pos(r["pos"], 0.85).distance_to(mp) < 32.0 or r["pos"].distance_to(t) < 1.0):
+		if not r["taken"] and world.cell_visible(world.cell_of(r["pos"])) and (_screen_pos(r["pos"], 0.85).distance_to(mp) < 32.0 or r["pos"].distance_to(t) < 1.0):
 			_report(world.cmd_recruit(actor_ids, r["id"]))
 			return
 	for st in world.sites:
-		if not st["founded"] and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
+		if not st["founded"] and world.cell_explored(world.world_cell(st["pos"])) and (_screen_pos(st["pos"], 1.0).distance_to(mp) < 38.0 or st["pos"].distance_to(t) < 1.6):
 			_report(world.cmd_found(actor_ids, st["id"], queue))
 			return
 	var g := world.grid
@@ -1424,7 +1461,11 @@ func _context_order(t: Vector2, attack_move: bool = false, queue: bool = false) 
 	var pid := g.piece[i]
 	if pid != "" and i != g.central_idx:
 		if g.defs[pid].get("requiere_operador", false):
-			_report(world.cmd_operate(actor_ids[0], cell))
+			var op_id := int(actor_ids[0])
+			var err_op := world.cmd_operate(op_id, cell)
+			if err_op == "" and op_id != controlled_id:
+				selected.erase(op_id)
+			_report(err_op)
 			return
 		if g.hp[i] < g.max_hp(pid):
 			world.cmd_repair(ids, cell, false, queue)
@@ -1446,7 +1487,7 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	var t := _mouse_tile()
 	_hover = Vector2i(floori(t.x), floori(t.y))
-	if _drag_building and build_piece != "" and world.grid.defs.has(build_piece) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
+	if not input_blocked and _drag_building and build_piece != "" and world.grid.defs.has(build_piece) and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
 		world.cmd_build([], _hover, build_piece)
 	if _msg_t > 0.0:
 		_msg_t -= delta
@@ -1621,14 +1662,20 @@ func _sync_decor_fog() -> void:
 		for i in list.size():
 			var d: Dictionary = list[i]
 			var cell := world.cell_of(d["p"])
-			if not world.cell_explored(cell):
+			var exp := world.cell_explored(cell)
+			var vis_now := world.cell_visible(cell) if exp else false
+			var state := 2 if vis_now else (1 if exp else 0)
+			if int(d.get("vis", -1)) == state:
+				continue
+			d["vis"] = state
+			if state == 0:
 				mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
 			else:
 				var s: float = d["s"]
 				var b := Basis(Vector3.UP, d["yaw"]).scaled(Vector3(s, s, s))
 				var pos3 := Vector3(d["p"].x * TILE, 0.0, d["p"].y * TILE)
 				mm.set_instance_transform(i, Transform3D(b, pos3))
-				var c := Color.WHITE if world.cell_visible(cell) else Color(0.45, 0.46, 0.52)
+				var c := Color.WHITE if state == 2 else Color(0.45, 0.46, 0.52)
 				mm.set_instance_color(i, c)
 
 func _sync_buildings() -> void:
@@ -2161,6 +2208,7 @@ func _sync_zombies() -> void:
 	var c0 := world.central_pos()
 	var bar_i := 0
 	var cam_c := camera_center()
+	var next_zpos := {}
 	for i in sw.count:
 		var p := sw.pos[i]
 		if not world.cell_visible(world.cell_of(p)):
@@ -2175,7 +2223,7 @@ func _sync_zombies() -> void:
 		var uid := sw.uid[i]
 		var prev: Vector2 = _last_zpos.get(uid, p)
 		var vel := p - prev
-		_last_zpos[uid] = p
+		next_zpos[uid] = p
 		var dir := vel if vel.length_squared() > 0.0001 else (c0 - p)
 		var yaw := atan2(dir.x, dir.y)
 		var phase := _t * (4.0 + sw.speed_mul[i] * 3.0) + float(uid) * 0.7
@@ -2195,6 +2243,7 @@ func _sync_zombies() -> void:
 			zb["root"].position = Vector3(p.x * TILE, 1.68 * s, p.y * TILE)
 			_set_hp_bar(zb, sw.hp[i] / max_z_hp, Color(1.0, 0.72, 0.15) if boss else Color(0.95, 0.25, 0.2))
 			bar_i += 1
+	_last_zpos = next_zpos
 	for k in n_kinds:
 		_zombie_mm[k].multimesh.visible_instance_count = counts[k]
 	for b in range(bar_i, _zombie_bars.size()):
@@ -2317,7 +2366,11 @@ func _on_noise_emitted(origin: Vector2, radius: float) -> void:
 		return
 	var ring := MeshInstance3D.new()
 	ring.mesh = Art.ring_mesh(0.92, 1.0, 36)
-	var m := Art.mat(Color(1.0, 0.86, 0.45, 0.42), 1.0, 0.0, true)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(1.0, 0.86, 0.45, 0.42)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ring.material_override = m
 	ring.position = Vector3(origin.x * TILE, 0.06, origin.y * TILE)
 	ring.scale = Vector3(0.6, 1.0, 0.6)
@@ -2645,7 +2698,12 @@ func _set_target_ring(idx: int, pos2: Vector2, radius: float, col: Color) -> voi
 	while _target_rings.size() <= idx:
 		var mi := MeshInstance3D.new()
 		mi.mesh = Art.ring_mesh(0.8, 1.0, 32)
-		mi.material_override = Art.mat(col, 1.0, 0.0, true)
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = col
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = rmat
 		add_child(mi)
 		_target_rings.append(mi)
 	var r := _target_rings[idx]

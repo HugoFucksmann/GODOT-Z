@@ -117,12 +117,14 @@ func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with
 	swarm = ZombieSwarm.new(data["zombies"], seed_value)
 	swarm.engage_radius_wave = bal["oleadas"]["radio_ataque_personajes_cercanos"]
 	tick_dt = 1.0 / float(mundo["ticks_por_segundo"])
+	grid.obra_vida_rel = float(bal["construccion"].get("obra_vida_relativa", 0.25))
 	_break_ref = bal["zombies"]["danio_referencia_romper"]
 	_factor_romper = bal["zombies"]["factor_romper"]
 	_ring_radius = bal["oleadas"]["radio_anillo"]
 	var cd_cfg: Dictionary = bal.get("ciclo_dia", {})
 	day_time = float(cd_cfg.get("inicio_fraccion", 0.2)) * float(cd_cfg.get("duracion_segundos", 240.0))
-	field.setup(grid, mundo["margen_campo_costos"])
+	var cf_margin := maxi(int(mundo["margen_campo_costos"]), int(ceil(_ring_radius)) + 8 - int(ceil(grid.build_radius)))
+	field.setup(grid, cf_margin)
 	explored.resize(grid.width * grid.height)
 	visible.resize(grid.width * grid.height)
 	_setup_items()
@@ -325,6 +327,14 @@ func _build_map() -> void:
 		var rpad: float = float(rv.get("ancho", 4.0)) * 0.5 + 2.0
 		for k in rpts.size() - 1:
 			corridors.append([Vector2(rpts[k][0], rpts[k][1]), Vector2(rpts[k + 1][0], rpts[k + 1][1]), rpad])
+	var poi_keepouts: Array = []
+	for r_pt in mapa.get("reclutas", []):
+		var rp := Vector2(r_pt["pos"][0], r_pt["pos"][1]) + Vector2(0.5, 0.5)
+		poi_keepouts.append({"p": rp, "r": 3.5, "cell": Vector2i(int(r_pt["pos"][0]), int(r_pt["pos"][1]))})
+	for cd_pt in mapa.get("comunidades", []):
+		var cp := Vector2(cd_pt["pos"][0], cd_pt["pos"][1]) + Vector2(0.5, 0.5)
+		var kr := maxf(4.5, float(cd_pt.get("radio", 6.5)) * 0.75)
+		poi_keepouts.append({"p": cp, "r": kr, "cell": Vector2i(int(cd_pt["pos"][0]), int(cd_pt["pos"][1]))})
 	for pt in mapa["puntos"]:
 		var poi: Dictionary = poi_defs[pt["tipo"]]
 		var z_tier := int(poi.get("tier_zona", 1))
@@ -354,6 +364,14 @@ func _build_map() -> void:
 							site_clash = true
 							break
 					if site_clash:
+						continue
+					var special_clash := false
+					var grow_r := rect.grow(1)
+					for ko in poi_keepouts:
+						if grow_r.has_point(ko["cell"]) or (ko["p"] as Vector2).distance_to(rcenter) < float(ko["r"]):
+							special_clash = true
+							break
+					if special_clash:
 						continue
 					var water_clash := false
 					for wy in range(rect.position.y, rect.end.y):
@@ -413,6 +431,13 @@ func _build_map() -> void:
 				continue
 			var zc := world_cell(zp)
 			if grid.is_terrain_blocked(grid.idx(zc.x, zc.y)):
+				continue
+			var inside_bld := false
+			for b_entry in buildings:
+				if (b_entry["rect"] as Rect2i).has_point(zc):
+					inside_bld = true
+					break
+			if inside_bld:
 				continue
 			var roll := rng.randf()
 			var t := "caminante"
@@ -698,6 +723,11 @@ func active_pause_allowed() -> bool:
 
 func _assign(c: Character, order: Dictionary, queue: bool = false) -> void:
 	if not queue:
+		if c.order["type"] == "operate" and (order["type"] != "operate" or int(order.get("i", -1)) != int(c.order.get("i", -1))):
+			var prev_i := int(c.order.get("i", -1))
+			if grid.operators.get(prev_i, -1) == c.id or nav.is_point_solid(cell_of(c.pos)):
+				var free_c := _free_cell_near(cell_of(c.pos))
+				c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		for k in grid.operators.keys():
 			if grid.operators[k] == c.id:
 				grid.operators.erase(k)
@@ -1205,7 +1235,12 @@ func tick() -> void:
 		cpos.append(c.pos)
 		var in_tower: bool = c.alive and c.order["type"] == "operate" and grid.operators.get(c.order.get("i", -1), -1) == c.id
 		calive.append(1 if (c.alive and not in_tower) else 0)
-	swarm.step(tick_dt, grid, field, central_pos(), cpos, calive)
+	var npos := PackedVector2Array()
+	var nalive := PackedByteArray()
+	for npc in npcs:
+		npos.append(npc["pos"])
+		nalive.append(1 if npc["alive"] else 0)
+	swarm.step(tick_dt, grid, field, central_pos(), cpos, calive, npos, nalive)
 	if not swarm.trap_log.is_empty():
 		for tp in swarm.trap_log:
 			trap_triggered.emit(tp)
@@ -1217,6 +1252,9 @@ func tick() -> void:
 	for k in chars.size():
 		if swarm.char_dmg[k] > 0.0 and chars[k].alive and chars[k].dodge_t <= 0.0:
 			_hurt(chars[k], swarm.char_dmg[k] * (1.0 - armor_reduction(chars[k])))
+	for k in mini(npcs.size(), swarm.npc_dmg.size()):
+		if swarm.npc_dmg[k] > 0.0 and npcs[k]["alive"]:
+			_damage_npc_by_zombie(npcs[k], swarm.npc_dmg[k])
 	_update_survival(tick_dt)
 	_update_containers(tick_dt)
 	_since_field += tick_dt
@@ -1436,23 +1474,36 @@ func _update_communities(dt: float) -> void:
 				if d2 < best_cd:
 					best_cd = d2
 					tgt_char = ch
-		var z_uid := swarm.nearest_uid(np, float(npc["range"]) + 2.5)
+		var z_uid := _nearest_visible_zombie(np, float(npc["range"]) + 2.5)
+		if z_uid < 0:
+			z_uid = swarm.nearest_uid(np, float(npc["range"]) + 2.5)
 		if tgt_char != null:
 			var d := np.distance_to(tgt_char.pos)
-			if d <= float(npc["range"]):
+			if d <= float(npc["range"]) and _has_los(np, tgt_char.pos, fac == "hostil"):
 				if npc["cd"] <= 0.0:
 					npc["cd"] = 0.85
 					shot.emit(np, tgt_char.pos, true)
 					shot_kind.emit(np, tgt_char.pos, "rifle")
 					if tgt_char.dodge_t <= 0.0:
 						_hurt(tgt_char, float(npc["dmg"]) * (1.0 - armor_reduction(tgt_char)))
+			elif fac == "hostil" and npc["is_raider"] and d <= float(npc["range"]):
+				var bi := _first_blocking_piece(np, tgt_char.pos)
+				if bi >= 0:
+					if npc["cd"] <= 0.0:
+						var bp := Vector2(grid.cell_of(bi)) + Vector2(0.5, 0.5)
+						npc["cd"] = 0.85
+						shot.emit(np, bp, true)
+						shot_kind.emit(np, bp, "rifle")
+						grid.damage(bi, float(npc["dmg"]))
+				else:
+					_move_npc_toward(npc, tgt_char.pos, 2.5, dt)
 			else:
-				_move_npc_step(npc, tgt_char.pos, 2.5 * dt)
+				_move_npc_toward(npc, tgt_char.pos, 2.5, dt)
 		elif z_uid >= 0:
 			var zi := swarm.index_of(z_uid)
 			if zi >= 0:
 				var zp := swarm.pos[zi]
-				if np.distance_to(zp) <= float(npc["range"]):
+				if np.distance_to(zp) <= float(npc["range"]) and _has_los(np, zp, false):
 					if npc["cd"] <= 0.0:
 						npc["cd"] = 0.85
 						shot.emit(np, zp, true)
@@ -1460,32 +1511,135 @@ func _update_communities(dt: float) -> void:
 						zombie_hit.emit(zp, float(npc["dmg"]))
 						swarm.damage_uid(z_uid, float(npc["dmg"]))
 				else:
-					_move_npc_step(npc, zp, 2.2 * dt)
+					_move_npc_toward(npc, zp, 2.2, dt)
 		elif npc["is_raider"]:
 			var cpos := central_pos()
 			if np.distance_to(cpos) <= float(npc["range"]):
-				if npc["cd"] <= 0.0:
-					npc["cd"] = 0.9
-					shot.emit(np, cpos, true)
-					shot_kind.emit(np, cpos, "rifle")
-					grid.damage(grid.central_idx, float(npc["dmg"]))
+				if _has_los(np, cpos, true):
+					if npc["cd"] <= 0.0:
+						npc["cd"] = 0.9
+						shot.emit(np, cpos, true)
+						shot_kind.emit(np, cpos, "rifle")
+						grid.damage(grid.central_idx, float(npc["dmg"]))
+				else:
+					var bi := _first_blocking_piece(np, cpos)
+					if bi >= 0:
+						if npc["cd"] <= 0.0:
+							var bp := Vector2(grid.cell_of(bi)) + Vector2(0.5, 0.5)
+							npc["cd"] = 0.9
+							shot.emit(np, bp, true)
+							shot_kind.emit(np, bp, "rifle")
+							grid.damage(bi, float(npc["dmg"]))
+					else:
+						_move_npc_toward(npc, cpos, 2.3, dt)
 			else:
-				_move_npc_step(npc, cpos, 2.3 * dt)
+				_move_npc_toward(npc, cpos, 2.3, dt)
 		else:
 			var home: Vector2 = npc["home"]
 			if np.distance_to(home) > 3.5:
-				_move_npc_step(npc, home, 1.8 * dt)
+				_move_npc_toward(npc, home, 1.8, dt)
 
-func _move_npc_step(npc: Dictionary, goal: Vector2, step: float) -> void:
+func _move_npc_toward(npc: Dictionary, goal: Vector2, speed: float, dt: float) -> void:
 	var np: Vector2 = npc["pos"]
-	var to := goal - np
-	var d := to.length()
-	if d < 0.1:
+	var step := speed * dt
+	if np.distance_to(goal) < 0.15 or step <= 0.0:
 		return
-	var cand := np + to * (minf(step, d) / d)
-	var cc := world_cell(cand)
-	if not grid.is_terrain_blocked(grid.idx(cc.x, cc.y)):
-		npc["pos"] = cand
+	var repath_t := float(npc.get("repath_t", 0.0)) - dt
+	var path: PackedVector2Array = npc.get("path", PackedVector2Array())
+	var path_i: int = int(npc.get("path_i", 0))
+	var prev_goal: Vector2 = npc.get("path_goal", Vector2(-999.0, -999.0))
+	if repath_t <= 0.0 or path_i >= path.size() or prev_goal.distance_squared_to(goal) > 2.25:
+		var from := cell_of(np)
+		if nav.is_point_solid(from):
+			from = _free_cell_near(from)
+		var to := _free_cell_near(cell_of(goal))
+		path = nav.get_point_path(from, to)
+		path_i = 1 if path.size() > 1 else path.size()
+		npc["path"] = path
+		npc["path_i"] = path_i
+		npc["path_goal"] = goal
+		npc["repath_t"] = 0.65
+	else:
+		npc["repath_t"] = repath_t
+	if path_i < path.size():
+		var rem := step
+		while path_i < path.size() and rem > 0.0:
+			var target := path[path_i]
+			var to_v := target - np
+			var d := to_v.length()
+			if d <= rem:
+				np = target
+				path_i += 1
+				rem -= d
+			else:
+				np += to_v * (rem / d)
+				rem = 0.0
+		npc["pos"] = np
+		npc["path_i"] = path_i
+		return
+	if bool(npc.get("is_raider", false)):
+		var cc := cell_of(np)
+		var b := field.best_neighbor(grid, cc.x, cc.y)
+		var step_goal := (Vector2(grid.cell_of(b)) + Vector2(0.5, 0.5)) if b >= 0 else goal
+		var to_b := step_goal - np
+		var db := to_b.length()
+		if db > 0.001:
+			var cand := step_goal if step >= db else np + to_b * (step / db)
+			var ci := grid.idx(cell_of(cand).x, cell_of(cand).y)
+			if grid.blocks[ci] == 1:
+				if float(npc["cd"]) <= 0.0:
+					npc["cd"] = 0.9
+					var bp := Vector2(grid.cell_of(ci)) + Vector2(0.5, 0.5)
+					shot.emit(np, bp, true)
+					shot_kind.emit(np, bp, "rifle")
+					grid.damage(ci, float(npc["dmg"]))
+				return
+			if not grid.is_terrain_blocked(ci):
+				npc["pos"] = cand
+				return
+	var dir := (goal - np).normalized()
+	for cand in [np + dir * step, np + Vector2(dir.x * step, 0.0), np + Vector2(0.0, dir.y * step)]:
+		var cc2 := cell_of(cand)
+		var gi2 := grid.idx(cc2.x, cc2.y)
+		if not grid.is_terrain_blocked(gi2) and grid.blocks[gi2] == 0:
+			npc["pos"] = cand
+			return
+
+func _sync_comm_hp(comm: Dictionary) -> void:
+	if not comm["alive"]:
+		comm["hp"] = 0.0
+		return
+	var total_hp := 0.0
+	var total_max := 0.0
+	for npc in npcs:
+		if npc["cid"] == comm["idx"] and not npc["is_raider"]:
+			total_max += float(npc["max_hp"])
+			if npc["alive"]:
+				total_hp += maxf(float(npc["hp"]), 0.0)
+	if total_max > 0.0:
+		comm["hp"] = float(comm["max_hp"]) * clampf(total_hp / total_max, 0.0, 1.0)
+
+func _damage_npc_by_zombie(npc: Dictionary, amount: float) -> void:
+	if not npc["alive"]:
+		return
+	var comm: Dictionary = communities[npc["cid"]]
+	npc["hp"] -= amount
+	if npc["hp"] <= 0.0:
+		npc["hp"] = 0.0
+		npc["alive"] = false
+		var cont := LootContainer.new()
+		cont.id = _next_container_id
+		_next_container_id += 1
+		cont.pos = npc["pos"]
+		cont.lugar = "comisaria"
+		cont.is_body = true
+		cont.body_name = "Saqueador" if npc["is_raider"] else "Guardia"
+		cont.ammo = {"balas_pistola": rng.randi_range(6, 12)}
+		cont.resources = {"materiales": rng.randi_range(3, 7), "comida": rng.randi_range(1, 3)}
+		containers[cont.id] = cont
+		sfx.emit("death")
+		_check_community_defeated(comm)
+	_sync_comm_hp(comm)
 
 func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
 	for npc in npcs:
@@ -1523,6 +1677,8 @@ func _damage_npc(npc_id: int, amount: float, attacker_cid: int = -1) -> void:
 				containers[cont.id] = cont
 				sfx.emit("death")
 				_check_community_defeated(comm)
+			_sync_comm_hp(comm)
+			community_updated.emit(comm["idx"])
 			return
 
 func _check_community_defeated(comm: Dictionary) -> void:
@@ -1810,14 +1966,14 @@ func _do_follow(c: Character, dt: float) -> void:
 	var move_goal := _follow_slot_pos(c, leader)
 	var reach := 0.25 if move_goal != leader.pos else FOLLOW_DIST
 	if float(st["alcance"]) <= 1.6 and c.pos.distance_to(leader.pos) <= 3.2:
-		var near_z := swarm.nearest_uid(leader.pos, 2.4)
+		var near_z := _nearest_visible_zombie(leader.pos, 2.4)
 		if near_z >= 0:
 			var zi := swarm.index_of(near_z)
 			if zi >= 0:
 				move_goal = swarm.pos[zi]
 				reach = float(st["alcance"]) + 0.1
 		else:
-			var hnpc := _nearest_hostile_npc(leader.pos, 2.4)
+			var hnpc := _nearest_visible_hostile_npc(leader.pos, 2.4)
 			if not hnpc.is_empty():
 				move_goal = hnpc["pos"]
 				reach = float(st["alcance"]) + 0.1
@@ -1842,6 +1998,67 @@ func _do_follow(c: Character, dt: float) -> void:
 			c.pos += (move_goal - c.pos) * (move_d / dist)
 	else:
 		_approach(c, dt, move_goal, reach)
+
+func _has_los(a: Vector2, b: Vector2, block_pieces: bool = false) -> bool:
+	var dist := a.distance_to(b)
+	if dist < 0.15:
+		return true
+	var ca := cell_of(a)
+	var cb := cell_of(b)
+	var steps := maxi(int(ceil(dist / 0.25)), 2)
+	for s in range(1, steps):
+		var p := a.lerp(b, float(s) / float(steps))
+		var cc := cell_of(p)
+		if cc == ca:
+			continue
+		var gi := grid.idx(cc.x, cc.y)
+		if grid.terrain[gi] == Grid.TERRAIN_WALL:
+			return false
+		if block_pieces and cc != cb and gi != grid.central_idx and grid.blocks[gi] == 1:
+			return false
+	return true
+
+func _first_blocking_piece(a: Vector2, b: Vector2) -> int:
+	var dist := a.distance_to(b)
+	if dist < 0.15:
+		return -1
+	var ca := cell_of(a)
+	var cb := cell_of(b)
+	var steps := maxi(int(ceil(dist / 0.25)), 2)
+	for s in range(1, steps):
+		var p := a.lerp(b, float(s) / float(steps))
+		var cc := cell_of(p)
+		if cc == ca or cc == cb:
+			continue
+		var gi := grid.idx(cc.x, cc.y)
+		if grid.terrain[gi] == Grid.TERRAIN_WALL:
+			return -1
+		if gi != grid.central_idx and grid.blocks[gi] == 1:
+			return gi
+	return -1
+
+func _nearest_visible_zombie(origin: Vector2, radius: float) -> int:
+	var best_uid := -1
+	var best_d2 := radius * radius
+	for i in swarm.count:
+		var zp := swarm.pos[i]
+		var d2 := origin.distance_squared_to(zp)
+		if d2 < best_d2 and _has_los(origin, zp, false):
+			best_d2 = d2
+			best_uid = swarm.uid[i]
+	return best_uid
+
+func _nearest_visible_hostile_npc(p: Vector2, radius: float) -> Dictionary:
+	var best := {}
+	var bd := radius * radius
+	for npc in npcs:
+		if npc["alive"] and npc["faction"] == "hostil":
+			var np: Vector2 = npc["pos"]
+			var d2 := p.distance_squared_to(np)
+			if d2 < bd and _has_los(p, np, false):
+				bd = d2
+				best = npc
+	return best
 
 func _nearest_hostile_npc(p: Vector2, radius: float) -> Dictionary:
 	var best := {}
@@ -1875,11 +2092,11 @@ func _reactive_fire(c: Character, allow_retreat: bool = true) -> void:
 				return
 	if c.cooldown > 0.0:
 		return
-	var u := swarm.nearest_uid(c.pos, st["alcance"] + 0.3)
+	var u := _nearest_visible_zombie(c.pos, st["alcance"] + 0.3)
 	if u >= 0:
 		_fire(c, u, st)
 		return
-	var hnpc := _nearest_hostile_npc(c.pos, st["alcance"] + 0.3)
+	var hnpc := _nearest_visible_hostile_npc(c.pos, st["alcance"] + 0.3)
 	if not hnpc.is_empty():
 		_fire_npc(c, hnpc, st)
 
@@ -2136,12 +2353,12 @@ func _fire_npc(c: Character, npc: Dictionary, st: Dictionary) -> void:
 
 func _do_attack_move(c: Character, dt: float) -> void:
 	var st := weapon_stats(c)
-	var u := swarm.nearest_uid(c.pos, st["alcance"] + 0.3)
+	var u := _nearest_visible_zombie(c.pos, st["alcance"] + 0.3)
 	if u >= 0:
 		if c.cooldown <= 0.0:
 			_fire(c, u, st)
 		return
-	var hnpc := _nearest_hostile_npc(c.pos, st["alcance"] + 0.3)
+	var hnpc := _nearest_visible_hostile_npc(c.pos, st["alcance"] + 0.3)
 	if not hnpc.is_empty():
 		if c.cooldown <= 0.0:
 			_fire_npc(c, hnpc, st)
@@ -2163,13 +2380,15 @@ func _do_attack(c: Character, dt: float) -> void:
 		return
 	var zp := swarm.pos[zi]
 	var st := weapon_stats(c)
-	if c.pos.distance_to(zp) <= st["alcance"] + 0.3:
+	var has_los := _has_los(c.pos, zp, false)
+	if c.pos.distance_to(zp) <= st["alcance"] + 0.3 and has_los:
 		c.path = PackedVector2Array()
 		c.path_i = 0
 		if c.cooldown <= 0.0:
 			_fire(c, c.order["uid"], st)
 	else:
-		_approach(c, dt, zp, st["alcance"])
+		var reach := float(st["alcance"]) if has_los else 0.8
+		_approach(c, dt, zp, reach)
 
 func _do_attack_npc(c: Character, dt: float) -> void:
 	var nid: int = c.order["nid"]
@@ -2182,13 +2401,15 @@ func _do_attack_npc(c: Character, dt: float) -> void:
 		_finish_order(c)
 		return
 	var st := weapon_stats(c)
-	if c.pos.distance_to(tgt["pos"]) <= st["alcance"] + 0.3:
+	var has_los := _has_los(c.pos, tgt["pos"], false)
+	if c.pos.distance_to(tgt["pos"]) <= st["alcance"] + 0.3 and has_los:
 		c.path = PackedVector2Array()
 		c.path_i = 0
 		if c.cooldown <= 0.0:
 			_fire_npc(c, tgt, st)
 	else:
-		_approach(c, dt, tgt["pos"], st["alcance"])
+		var reach := float(st["alcance"]) if has_los else 0.8
+		_approach(c, dt, tgt["pos"], reach)
 
 func _do_loot(c: Character, dt: float) -> void:
 	var cid: int = c.order["cid"]
@@ -2393,7 +2614,7 @@ func _update_defenses(dt: float) -> void:
 				continue
 		var cell := grid.cell_of(i)
 		var p := Vector2(cell) + Vector2(0.5, 0.5)
-		var u := swarm.nearest_uid(p, d["alcance"])
+		var u := _nearest_visible_zombie(p, d["alcance"])
 		if u >= 0:
 			if ammo_cost > 0:
 				var ammo_key := str(d.get("tipo_municion", "balas_pistola"))

@@ -69,6 +69,7 @@ func _init() -> void:
 	test_loot_tables_and_zone_progression()
 	test_expanded_weapons_and_noise()
 	test_fatigue_and_encumbrance()
+	test_bugfixes_ai_los_blueprints_and_map()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -1023,7 +1024,7 @@ func test_fatigue_and_encumbrance() -> void:
 	var w := World.new(_data, 129, false, false)
 	for x in range(48, 66):
 		for y in range(49, 54):
-			w.grid.set_terrain(Vector2i(x, y), Grid.TERRAIN_NONE)
+			w.grid.set_terrain(Vector2i(x, y), Grid.TERRAIN_OPEN)
 	w._sync_nav_terrain()
 	var ch := w.chars[0]
 	ch.pos = Vector2(50.5, 50.5)
@@ -1095,17 +1096,122 @@ func test_fatigue_and_encumbrance() -> void:
 	c1.ammo = {}
 	c1.loot = {}
 	c1.pos = Vector2(50.5, 52.5)
-	w.cmd_move(1, Vector2(62.5, 52.5))
+	w.cmd_move([1], Vector2(62.5, 52.5))
 	for _t in 25:
 		w.tick()
 	var auto_light := c1.pos.x - 50.5
 	c1.pos = Vector2(50.5, 52.5)
 	c1.loot = {"materiales": 90} # 18.0 / 20.0 = 90%
-	w.cmd_move(1, Vector2(62.5, 52.5))
+	w.cmd_move([1], Vector2(62.5, 52.5))
 	for _t in 25:
 		w.tick()
 	var auto_heavy := c1.pos.x - 50.5
 	check(auto_heavy < auto_light * 0.80, "órdenes de movimiento también aplican penalización al >= 80% de carga")
+
+func test_bugfixes_ai_los_blueprints_and_map() -> void:
+	print("regresión de mapa, obras destructibles, línea de visión, torres, saqueadores y NPCs")
+	# 1. Mapa: Puente del Oeste en tierra firme, keepout de reclutas/edificios, zombies fuera de edificios y campo de costos cubriendo anillo
+	var w_map := World.new(_data, 303)
+	for st in w_map.sites:
+		var sc := w_map.world_cell(st["pos"])
+		check(w_map.grid.terrain[w_map.grid.idx(sc.x, sc.y)] != Grid.TERRAIN_WATER, "sitio %s no cae sobre agua" % st["nombre"])
+		check(w_map.grid.walkable_for_characters(w_map.grid.idx(sc.x, sc.y)), "sitio %s es transitable" % st["nombre"])
+	for r in w_map.recruits:
+		var rc := w_map.cell_of(r["pos"])
+		var rec_blocked := false
+		for b in w_map.buildings:
+			if (b["rect"] as Rect2i).grow(1).has_point(rc):
+				rec_blocked = true
+				break
+		check(not rec_blocked, "recluta %d no queda encerrado por edificios" % r["id"])
+	var zombies_in_bld := 0
+	for zi in w_map.swarm.count:
+		var zc := w_map.cell_of(w_map.swarm.pos[zi])
+		for b in w_map.buildings:
+			if (b["rect"] as Rect2i).has_point(zc):
+				zombies_in_bld += 1
+				break
+	check(zombies_in_bld == 0, "ningún zombie de mapa spawnea encerrado dentro de un edificio")
+	var wop := w_map.wave_origin_pos()
+	check(w_map.field.in_window(int(wop.x), int(wop.y)), "ventana de CostField cubre el anillo de oleadas")
+
+	# 2. Obras (blueprints) tienen vida y son destruidas por zombies; persistencia en WorldSave
+	var w := _bare_world()
+	var c := w.grid.central
+	var bp_cell := Vector2i(c.x + 2, c.y)
+	w.reserve["materiales"] = 50
+	w.grid.start_blueprint(bp_cell, "muro_madera")
+	var bp_idx := w.grid.idx(bp_cell.x, bp_cell.y)
+	var bp_hp0: float = float(w.grid.blueprints[bp_idx]["hp"])
+	check(is_equal_approx(bp_hp0, maxf(float(w.grid.defs["muro_madera"]["vida"]) * w.grid.obra_vida_rel, 10.0)), "obra inicia con vida proporcional configurada")
+	var w_bp_save := WorldSave.from_dict(_data, WorldSave.to_dict(w))
+	check(is_equal_approx(float(w_bp_save.grid.blueprints[bp_idx]["hp"]), bp_hp0), "WorldSave persiste vida de obra en construcción")
+	w.swarm.add("caminante", Vector2(bp_cell) + Vector2(0.8, 0.5))
+	var bp_ticks := _run(w, 600, func(): return not w.grid.blueprints.has(bp_idx))
+	check(bp_ticks < 600, "zombies destruyen obras en construcción al pasar por encima")
+
+	# 3. Zombies atacan a NPCs de comunidades
+	var wn := _bare_world()
+	wn.communities.append({"idx": 0, "id": "test_ally", "nombre": "Aliados", "faction": "aliada", "pos": Vector2(60.5, 60.5),
+		"radio": 6.0, "hp": 300.0, "max_hp": 300.0, "alive": true, "rel": 80, "ofertas": [], "botin": {}, "recruited": false, "raid_t": 999.0})
+	var npc_id := wn._spawn_npc(0, Vector2(60.5, 60.5), Vector2(60.5, 60.5), "aliada", false)
+	wn.swarm.add("caminante", Vector2(61.0, 60.5), ZombieSwarm.Mode.MAP, Vector2(61.0, 60.5), 0.0)
+	_run(wn, 60, func(): return wn.npcs[0]["hp"] < wn.npcs[0]["max_hp"])
+	check(wn.npcs[0]["id"] == npc_id and wn.npcs[0]["hp"] < wn.npcs[0]["max_hp"], "zombies atacan y dañan a NPCs de comunidad")
+
+	# 4. TERRAIN_WALL bloquea torretas y disparo automático de personajes, y _do_attack rodea paredes
+	var wl := _bare_world()
+	var lc := wl.grid.central
+	wl.grid.place(Vector2i(lc.x + 2, lc.y), "torreta")
+	wl.grid.set_terrain(Vector2i(lc.x + 4, lc.y), Grid.TERRAIN_WALL)
+	wl._sync_nav_terrain()
+	var z_wall := wl.swarm.add("caminante", Vector2(lc.x + 5.5, lc.y + 0.5), ZombieSwarm.Mode.MAP, Vector2(lc.x + 5.5, lc.y + 0.5), 0.0)
+	var zw_hp0 := wl.swarm.hp[wl.swarm.index_of(z_wall)]
+	for _t in 30:
+		wl.tick()
+	check(is_equal_approx(wl.swarm.hp[wl.swarm.index_of(z_wall)], zw_hp0), "torreta no dispara a través de TERRAIN_WALL")
+	var ch := wl.chars[0]
+	ch.pos = Vector2(50.5, 50.5)
+	ch.weapon = "pistola"
+	ch.ammo = {"balas_pistola": 10}
+	wl.grid.set_terrain(Vector2i(52, 50), Grid.TERRAIN_WALL)
+	wl._sync_nav_terrain()
+	var z_ch := wl.swarm.add("caminante", Vector2(54.5, 50.5), ZombieSwarm.Mode.MAP, Vector2(54.5, 50.5), 0.0)
+	wl.manual_control_id = -1
+	wl.cmd_hold([0])
+	for _t in 20:
+		wl.tick()
+	check(ch.ammo.get("balas_pistola", 0) == 10, "personaje en guardia no dispara a través de TERRAIN_WALL")
+	wl.cmd_attack([0], z_ch)
+	for _t in 60:
+		wl.tick()
+	check(absf(ch.pos.y - 50.5) > 0.25, "orden de ataque rodea TERRAIN_WALL en lugar de quedar trabado")
+
+	# 5. _assign saca al operador de la celda sólida de la torre al recibir otra orden
+	var wt := _bare_world()
+	var tw := Vector2i(wt.grid.central.x + 2, wt.grid.central.y)
+	wt.grid.place(tw, "torre_vigia")
+	var tw_i := wt.grid.idx(tw.x, tw.y)
+	wt.chars[0].pos = Vector2(tw) + Vector2(0.5, 0.5)
+	wt.grid.operators[tw_i] = 0
+	wt.chars[0].set_order({"type": "operate", "i": tw_i}, true)
+	wt.cmd_move([0], Vector2(tw.x + 4, tw.y))
+	check(not wt.nav.is_point_solid(wt.cell_of(wt.chars[0].pos)), "cambiar orden saca al operador fuera del tile sólido de la torre")
+
+	# 6. Saqueador no dispara a la central atravesando muros; ataca el muro que bloquea el tiro
+	var wr := _bare_world()
+	var rc_c := wr.grid.central
+	wr.communities.append({"idx": 0, "id": "raiders", "nombre": "Saqueadores", "faction": "hostil", "pos": Vector2(rc_c.x + 12, rc_c.y),
+		"radio": 6.0, "hp": 500.0, "max_hp": 500.0, "alive": true, "rel": -100, "ofertas": [], "botin": {}, "recruited": false, "raid_t": 999.0})
+	var wall_c := Vector2i(rc_c.x + 3, rc_c.y)
+	wr.grid.place(wall_c, "muro_madera")
+	var wall_i := wr.grid.idx(wall_c.x, wall_c.y)
+	var wall_hp0 := wr.grid.hp[wall_i]
+	wr._spawn_npc(0, Vector2(rc_c.x + 5.5, rc_c.y + 0.5), Vector2(rc_c.x + 12, rc_c.y), "hostil", true)
+	for _t in 45:
+		wr.tick()
+	check(is_equal_approx(wr.grid.hp[wr.grid.central_idx], 1500.0), "saqueador no daña la base central atravesando muros")
+	check(wr.grid.hp[wall_i] < wall_hp0, "saqueador dispara contra el muro del jugador que bloquea la línea de tiro")
 
 
 

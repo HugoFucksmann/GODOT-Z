@@ -485,7 +485,9 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 	# Zócalo y cuerpo principal del edificio
 	root.add_child(_box_node(Vector3(w + 0.22, 0.26, d + 0.22), _shade(wall_col, 0.55), Vector3(0, 0.13, 0), 0.94))
 	var wall_shaded := _shade(wall_col, 0.85)
-	var wall_mat := mat(wall_shaded)
+	var wall_mat := StandardMaterial3D.new()
+	wall_mat.albedo_color = wall_shaded
+	wall_mat.roughness = 0.85
 	var body := _box_node(Vector3(w, h, d), wall_shaded, Vector3(0, h * 0.5, 0))
 	body.material_override = wall_mat
 	root.add_child(body)

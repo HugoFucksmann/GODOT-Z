@@ -351,13 +351,19 @@ func _build_modals() -> void:
 	add_child(_options_panel)
 
 func _continue_latest() -> void:
-	var slot := -1
-	if SaveGame.read_raw(-1).is_empty():
-		for s in SaveGame.SLOT_COUNT:
-			if not SaveGame.read_raw(s).is_empty():
-				slot = s
-				break
-	SaveGame.requested_slot = slot
+	var best_slot := -1
+	var best_ts := ""
+	var found := false
+	for s in [-1, 0, 1, 2]:
+		var d := SaveGame.read_raw(s)
+		if d.is_empty():
+			continue
+		var ts := str(d.get("saved_at", ""))
+		if not found or ts > best_ts:
+			found = true
+			best_ts = ts
+			best_slot = s
+	SaveGame.requested_slot = best_slot
 	SaveGame.load_requested = true
 	get_tree().change_scene_to_file("res://scenes/game.tscn")
 

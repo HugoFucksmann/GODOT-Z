@@ -36,6 +36,7 @@ var engage_radius_wave := 2.0            # un zombie de oleada ataca personajes 
 var mult_speed := [1.0, 1.0]             # por modo (furia + noche)
 var mult_dmg := [1.0, 1.0]
 var char_dmg := PackedFloat32Array()     # daño acumulado este tick por personaje
+var npc_dmg := PackedFloat32Array()      # daño acumulado este tick por NPC de comunidad
 var kills := 0
 var death_log: Array[Vector2] = []       # posiciones de muertes recientes (la vista las consume)
 var boss_death_log: Array[Vector2] = []  # posiciones de jefes caídos (para soltar botín especial)
@@ -240,16 +241,19 @@ func uids_in_cone(origin: Vector2, dir: Vector2, radius: float, half_angle_rad: 
 		out.append(cands[k][1])
 	return out
 
-func step(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray) -> void:
-	_move(dt, grid, field, central_pos, cpos, calive)
+func step(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
+	_move(dt, grid, field, central_pos, cpos, calive, npos, nalive)
 	_separate(grid)
 
-func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray) -> void:
+func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
 	var w := grid.width
 	var blocks := grid.blocks
 	var nch := cpos.size()
+	var nnp := npos.size()
 	char_dmg.resize(nch)
 	char_dmg.fill(0.0)
+	npc_dmg.resize(nnp)
+	npc_dmg.fill(0.0)
 	var i := 0
 	while i < count:
 		var p := pos[i]
@@ -261,6 +265,7 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 		var sp: float = _speed[k] * speed_mul[i] * dt * mult_speed[m] * sm
 		var engage: float = engage_radius_wave if m == Mode.WAVE else _detect[k] * (1.6 if state[i] == 1 else 1.0)
 		var tgt := -1
+		var tgt_npc := -1
 		var td := engage * engage
 		for c in nch:
 			if calive[c] == 1:
@@ -268,6 +273,13 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 				if d2 < td:
 					td = d2
 					tgt = c
+		for n in nnp:
+			if nalive[n] == 1:
+				var d2 := (npos[n] - p).length_squared()
+				if d2 < td:
+					td = d2
+					tgt = -1
+					tgt_npc = n
 		if tgt >= 0:
 			state[i] = 1
 			alert_t[i] = 0.0
@@ -276,6 +288,15 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 					char_dmg[tgt] += _dmg_char[k] * mult_dmg[m]
 					cooldown[i] = _interval[k]
 			elif _step_toward(i, p, cpos[tgt], sp, grid) < 0:
+				continue
+		elif tgt_npc >= 0:
+			state[i] = 1
+			alert_t[i] = 0.0
+			if td <= ATTACK_CHAR * ATTACK_CHAR:
+				if cooldown[i] <= 0.0:
+					npc_dmg[tgt_npc] += _dmg_char[k] * mult_dmg[m]
+					cooldown[i] = _interval[k]
+			elif _step_toward(i, p, npos[tgt_npc], sp, grid) < 0:
 				continue
 		elif m == Mode.MAP:
 			if alert_t[i] > 0.0:
@@ -322,6 +343,10 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 				sp = minf(sp, d - ATTACK_REACH + 0.01)
 			var np := target if sp >= d else p + to * (sp / d)
 			pos[i] = np
+			var ncell_i := int(np.y) * w + int(np.x)
+			if grid.blueprints.has(ncell_i) and cooldown[i] <= 0.0:
+				grid.damage_blueprint(ncell_i, _dmg_struct[k] * mult_dmg[m])
+				cooldown[i] = _interval[k]
 			if _trap_hit(i, k, cy * w + cx, np, w, grid):
 				continue
 		i += 1
@@ -343,10 +368,24 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 	var ni := ny * w + nx
 	var old_idx := clampi(int(p.y), 0, grid.height - 1) * w + clampi(int(p.x), 0, w - 1)
 	if ni != old_idx and grid.is_terrain_blocked(ni):
-		# Deslizar por eje libre para bordear agua o muros de edificio.
+		# Deslizar por eje libre o perpendicular para bordear agua o muros de edificio sin trabarse.
 		var moved := false
-		for alt: Vector2 in [Vector2(dir.x, 0.0), Vector2(0.0, dir.y)]:
-			if alt.length_squared() < 0.01:
+		var cands: Array[Vector2] = []
+		if absf(dir.x) >= absf(dir.y):
+			cands.append(Vector2(dir.x, 0.0))
+			cands.append(Vector2(0.0, dir.y))
+		else:
+			cands.append(Vector2(0.0, dir.y))
+			cands.append(Vector2(dir.x, 0.0))
+		var perp := Vector2(-dir.y, dir.x)
+		if (uid[i] & 1) == 0:
+			cands.append(perp)
+			cands.append(-perp)
+		else:
+			cands.append(-perp)
+			cands.append(perp)
+		for alt in cands:
+			if alt.length_squared() < 0.0001:
 				continue
 			var cand: Vector2 = p + alt.normalized() * step_len
 			var cx := clampi(int(cand.x), 0, w - 1)
@@ -358,6 +397,19 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 				moved = true
 				break
 		if not moved:
+			for alt in cands:
+				if alt.length_squared() < 0.0001:
+					continue
+				var cand: Vector2 = p + alt.normalized() * step_len
+				var cx := clampi(int(cand.x), 0, w - 1)
+				var cy := clampi(int(cand.y), 0, grid.height - 1)
+				var ci := cy * w + cx
+				if not grid.is_terrain_blocked(ci) and grid.blocks[ci] == 1:
+					if cooldown[i] <= 0.0:
+						var kk := kind[i]
+						grid.damage(ci, _dmg_struct[kk] * mult_dmg[mode[i]])
+						cooldown[i] = _interval[kk]
+					return 0
 			return 0
 	if ni != old_idx and grid.blocks[ni] == 1:
 		if cooldown[i] <= 0.0:
@@ -366,6 +418,10 @@ func _step_toward(i: int, p: Vector2, goal: Vector2, sp: float, grid: Grid) -> i
 			cooldown[i] = _interval[k]
 		return 0
 	pos[i] = np
+	if grid.blueprints.has(ni) and cooldown[i] <= 0.0:
+		var k_bp := kind[i]
+		grid.damage_blueprint(ni, _dmg_struct[k_bp] * mult_dmg[mode[i]])
+		cooldown[i] = _interval[k_bp]
 	if _trap_hit(i, kind[i], old_idx, np, w, grid):
 		return -1
 	return 1

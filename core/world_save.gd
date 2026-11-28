@@ -36,7 +36,8 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			pieces.append([i, g.piece[i], g.hp[i]])
 	var bps := []
 	for i in g.blueprints:
-		bps.append([i, g.blueprints[i]["id"], g.blueprints[i]["progress"]])
+		var bp: Dictionary = g.blueprints[i]
+		bps.append([i, bp["id"], bp["progress"], bp.get("hp", 20.0), bp.get("max_hp", 20.0)])
 	var ups := []
 	for i in g.upgrades:
 		ups.append([i, g.upgrades[i]["id"], g.upgrades[i]["progress"]])
@@ -142,7 +143,10 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		var bi := int(b[0])
 		var bid := str(b[1])
 		if bi >= 0 and bi < g.piece.size() and g.defs.has(bid):
-			g.blueprints[bi] = {"id": bid, "progress": float(b[2])}
+			var def_bp_hp := maxf(float(g.defs[bid]["vida"]) * g.obra_vida_rel, 10.0)
+			var cur_bp_hp := float(b[3]) if b.size() >= 4 else def_bp_hp
+			var max_bp_hp := float(b[4]) if b.size() >= 5 else def_bp_hp
+			g.blueprints[bi] = {"id": bid, "progress": float(b[2]), "hp": cur_bp_hp, "max_hp": max_bp_hp}
 	for u in d.get("upgrades", []):
 		if not (u is Array) or u.size() < 3:
 			continue

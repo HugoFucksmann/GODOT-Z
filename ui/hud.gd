@@ -80,21 +80,35 @@ func setup(w: World, v: WorldView) -> void:
 		if _comm_panel.visible and idx == _comm_idx:
 			_refresh_community())
 	view.equipment_toggled.connect(func():
-		_equip_panel.visible = not _equip_panel.visible
-		if _equip_panel.visible:
-			_equip_sig = "")
+		var want := not _equip_panel.visible
+		if want:
+			_close_toggle_panels(_equip_panel)
+			_equip_sig = ""
+		_equip_panel.visible = want)
 	view.help_toggled.connect(func():
-		_help_panel.visible = not _help_panel.visible
-		if _help_panel.visible:
-			_help_lbl.text = _build_help_text())
+		var want := not _help_panel.visible
+		if want:
+			_close_toggle_panels(_help_panel)
+			_help_lbl.text = _build_help_text()
+		_help_panel.visible = want)
 	view.build_menu_toggled.connect(func():
-		_build_panel.visible = not _build_panel.visible
-		if _build_panel.visible:
-			_refresh_build_catalog())
+		var want := not _build_panel.visible
+		if want:
+			_close_toggle_panels(_build_panel)
+			_refresh_build_catalog()
+		_build_panel.visible = want)
 	view.tactical_map_toggled.connect(_toggle_tactical_map)
 	view.community_clicked.connect(_open_community)
 	view.hotbar_changed.connect(_sync_hotbar)
 	_sync_hotbar()
+
+func _close_toggle_panels(except: Control = null) -> void:
+	for p in [_build_panel, _equip_panel, _help_panel, _tact_panel]:
+		if p != null and p != except:
+			p.visible = false
+
+func has_hard_modal() -> bool:
+	return _options_panel.visible or _slots_panel.visible or _comm_panel.visible or _defeat_overlay.visible
 
 func has_blocking_modal() -> bool:
 	return _build_panel.visible or _equip_panel.visible or _help_panel.visible \
@@ -125,11 +139,13 @@ func close_top_modal() -> bool:
 	return false
 
 func _toggle_tactical_map() -> void:
-	_tact_panel.visible = not _tact_panel.visible
-	if _tact_panel.visible:
+	var want := not _tact_panel.visible
+	if want:
+		_close_toggle_panels(_tact_panel)
 		if world.fog_version != _mini_version:
 			_update_mini_texture()
 		_tact_canvas.queue_redraw()
+	_tact_panel.visible = want
 
 # ------------------------------------------------------------ construcción de nodos
 
@@ -589,14 +605,29 @@ func _build() -> void:
 	_help_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_help_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_help_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	var help_vb := VBoxContainer.new()
+	help_vb.add_theme_constant_override("separation", 8)
+	_help_panel.add_child(help_vb)
+	var help_hdr := HBoxContainer.new()
+	help_vb.add_child(help_hdr)
+	var help_t := Label.new()
+	help_t.text = "GUÍA DE CONTROLES Y MECÁNICAS"
+	help_t.add_theme_font_size_override("font_size", 18)
+	help_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	help_hdr.add_child(help_t)
+	var help_cls := Button.new()
+	help_cls.text = "Cerrar"
+	help_cls.pressed.connect(func(): _help_panel.visible = false)
+	help_hdr.add_child(help_cls)
 	var hl := Label.new()
 	hl.text = _build_help_text()
 	hl.add_theme_font_size_override("font_size", 14)
 	_help_lbl = hl
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(780, 480)
+	sc.custom_minimum_size = Vector2(780, 460)
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.add_child(hl)
-	_help_panel.add_child(sc)
+	help_vb.add_child(sc)
 	_help_panel.visible = false
 	_root.add_child(_help_panel)
 
@@ -919,7 +950,7 @@ func _update_portraits() -> void:
 		var q_txt := " (+%d)" % c.order_queue.size() if not c.order_queue.is_empty() else ""
 		var is_pilot := c.alive and i == view.controlled_id
 		var sel := view.selected.has(i)
-		var is_follower := c.alive and not is_pilot and sel
+		var is_follower := c.alive and not is_pilot and c.follow_id == view.controlled_id
 		var tag := " [PRINCIPAL]" if is_pilot else (" [SIGUIENDO]" if is_follower else (" (muerto)" if not c.alive else ""))
 		p["name"].text = "F%d %s%s" % [i + 1, c.char_name, tag]
 		var enc_txt := " · CARGADO" if world.is_encumbered(c) else ""
@@ -939,9 +970,9 @@ func _update_portraits() -> void:
 			sf.anchor_left = 1.0 - fat_frac
 		var fb: Button = p["follow"]
 		fb.visible = c.alive and not is_pilot
-		fb.text = "Siguiendo" if sel else "Seguir"
-		fb.modulate = Color(0.55, 1.0, 0.65) if sel else Color(0.84, 0.88, 0.92)
-		fb.tooltip_text = "Desactivar seguimiento de este personaje" if sel else "Activar para que siga y escolte al PJ principal"
+		fb.text = "Siguiendo" if is_follower else "Seguir"
+		fb.modulate = Color(0.55, 1.0, 0.65) if is_follower else Color(0.84, 0.88, 0.92)
+		fb.tooltip_text = "Desactivar seguimiento de este personaje" if is_follower else "Activar para que siga y escolte al PJ principal"
 		var cb: Button = p["combat"]
 		cb.visible = c.alive
 		cb.text = "Mele" if c.prefer_melee else "Dist."
@@ -1249,7 +1280,8 @@ func _update_equipment() -> void:
 			var sl_k: String = spair[0]
 			var sl_v: String = spair[1]
 			var sl_lbl := Label.new()
-			sl_lbl.text = "%s: %s" % [sl_k, sl_v if sl_v != "" else "—"]
+			var sl_name := str(world.items[sl_v]["def"].get("nombre", sl_v)) if (sl_v != "" and world.items.has(sl_v)) else "—"
+			sl_lbl.text = "%s: %s" % [sl_k, sl_name]
 			sl_lbl.add_theme_font_size_override("font_size", 11)
 			slot_row.add_child(sl_lbl)
 			if sl_v != "":
@@ -1318,14 +1350,19 @@ func _update_equipment() -> void:
 		var e := Label.new()
 		e.text = "  vacío: saqueá armas y equipo"
 		_equip_box.add_child(e)
-	var seen := {}
+	var counts := {}
+	var order_ids: Array[String] = []
 	for id in world.inventory:
 		var item_id: String = str(id)
-		if seen.has(item_id):
-			continue
-		seen[item_id] = true
+		if not counts.has(item_id):
+			counts[item_id] = 0
+			order_ids.append(item_id)
+		counts[item_id] += 1
+	for item_id in order_ids:
+		var cnt: int = int(counts[item_id])
 		var b := Button.new()
-		b.text = "Equipar " + _item_label(item_id)
+		var qty_txt := " (x%d)" % cnt if cnt > 1 else ""
+		b.text = "Equipar " + _item_label(item_id) + qty_txt
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.disabled = sel.is_empty()
 		b.pressed.connect(func():

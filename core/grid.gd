@@ -17,6 +17,7 @@ var height: int
 var central: Vector2i
 var central_idx: int
 var build_radius: float
+var obra_vida_rel := 0.25
 var defs: Dictionary = {}              # id -> definición (piezas.json + central)
 var terrain := PackedByteArray()       # 0 = abierto, 1 = agua, 2 = puente, 3 = pared edificio
 var piece := PackedStringArray()        # id por tile ("" = libre)
@@ -132,10 +133,25 @@ func start_blueprint(cell: Vector2i, id: String) -> String:
 	var err := can_build(cell, id)
 	if err != "":
 		return err
-	blueprints[idx(cell.x, cell.y)] = {"id": id, "progress": 0.0}
+	var max_bp_hp := maxf(float(defs[id]["vida"]) * obra_vida_rel, 10.0)
+	blueprints[idx(cell.x, cell.y)] = {"id": id, "progress": 0.0, "hp": max_bp_hp, "max_hp": max_bp_hp}
 	version += 1
 	cell_changed.emit(idx(cell.x, cell.y))
 	return ""
+
+func damage_blueprint(i: int, amount: float) -> bool:
+	if not blueprints.has(i):
+		return false
+	var bp: Dictionary = blueprints[i]
+	bp["hp"] = float(bp.get("hp", 20.0)) - amount
+	if bp["hp"] > 0.0:
+		return false
+	var bp_id := str(bp["id"])
+	blueprints.erase(i)
+	version += 1
+	cell_changed.emit(i)
+	piece_destroyed.emit(cell_of(i), bp_id)
+	return true
 
 func finish_blueprint(i: int) -> void:
 	var bp: Dictionary = blueprints[i]

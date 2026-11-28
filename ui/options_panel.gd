@@ -16,6 +16,7 @@ var _pause_cb: CheckBox
 var _hide_dir_cb: CheckBox
 var _key_btns := {}
 var _rebinding := ""
+var _status_lbl: Label
 
 func _ready() -> void:
 	GameSettings.ensure_loaded()
@@ -41,6 +42,8 @@ func _ready() -> void:
 	close_b.text = "Cerrar"
 	close_b.pressed.connect(func():
 		_rebinding = ""
+		if _status_lbl != null:
+			_status_lbl.text = ""
 		visible = false
 		closed.emit())
 	hdr.add_child(close_b)
@@ -102,9 +105,17 @@ func _ready() -> void:
 		kb.custom_minimum_size = Vector2(150, 28)
 		kb.pressed.connect(func():
 			_rebinding = act_id
+			if _status_lbl != null:
+				_status_lbl.text = "Presioná la nueva tecla para '%s' (Esc para cancelar)..." % GameSettings.KEY_LABELS.get(act_id, act_id)
 			refresh())
 		row.add_child(kb)
 		_key_btns[act_id] = kb
+
+	_status_lbl = Label.new()
+	_status_lbl.text = ""
+	_status_lbl.add_theme_font_size_override("font_size", 12)
+	_status_lbl.add_theme_color_override("font_color", Color(0.98, 0.72, 0.35))
+	vb.add_child(_status_lbl)
 
 	var foot := HBoxContainer.new()
 	vb.add_child(foot)
@@ -112,6 +123,8 @@ func _ready() -> void:
 	rst.text = "Restaurar por defecto"
 	rst.pressed.connect(func():
 		_rebinding = ""
+		if _status_lbl != null:
+			_status_lbl.text = ""
 		GameSettings.reset_defaults()
 		GameSettings.apply_display()
 		refresh()
@@ -125,6 +138,8 @@ func _ready() -> void:
 	ok_b.custom_minimum_size = Vector2(120, 34)
 	ok_b.pressed.connect(func():
 		_rebinding = ""
+		if _status_lbl != null:
+			_status_lbl.text = ""
 		visible = false
 		closed.emit())
 	foot.add_child(ok_b)
@@ -179,13 +194,49 @@ func refresh() -> void:
 		var b: Button = _key_btns[act]
 		b.text = "<Presioná tecla...>" if _rebinding == act else GameSettings.key_name(act)
 
+func _is_reserved_key(k: int) -> bool:
+	if k >= KEY_0 and k <= KEY_9:
+		return true
+	if k >= KEY_F1 and k <= KEY_F6:
+		return true
+	return k in [
+		KEY_W, KEY_A, KEY_S, KEY_D,
+		KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
+		KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK,
+		KEY_Q, KEY_R, KEY_Y, KEY_HOME, KEY_TAB,
+		KEY_EQUAL, KEY_PLUS, KEY_MINUS, KEY_KP_ADD, KEY_KP_SUBTRACT,
+		KEY_ESCAPE,
+	]
+
 func _input(e: InputEvent) -> void:
 	if _rebinding == "" or not visible:
 		return
 	if e is InputEventKey and e.pressed and not e.echo:
-		if e.keycode != KEY_ESCAPE:
-			GameSettings.keys[_rebinding] = e.keycode
-			_commit()
+		var k := e.keycode
+		if k == KEY_ESCAPE:
+			_rebinding = ""
+			if _status_lbl != null:
+				_status_lbl.text = ""
+			refresh()
+			get_viewport().set_input_as_handled()
+			return
+		if _is_reserved_key(k):
+			if _status_lbl != null:
+				_status_lbl.text = "Tecla reservada (%s). Elegí otra tecla o Esc para cancelar." % OS.get_keycode_string(k)
+			get_viewport().set_input_as_handled()
+			return
+		var prev_k := int(GameSettings.keys.get(_rebinding, KEY_NONE))
+		var swapped := ""
+		for act in GameSettings.keys:
+			var act_id := str(act)
+			if act_id != _rebinding and int(GameSettings.keys[act_id]) == k:
+				GameSettings.keys[act_id] = prev_k
+				swapped = GameSettings.KEY_LABELS.get(act_id, act_id)
+				break
+		GameSettings.keys[_rebinding] = k
+		_commit()
 		_rebinding = ""
+		if _status_lbl != null:
+			_status_lbl.text = ("Teclas intercambiadas con '%s'." % swapped) if swapped != "" else ""
 		refresh()
 		get_viewport().set_input_as_handled()

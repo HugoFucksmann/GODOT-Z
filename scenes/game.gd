@@ -13,6 +13,7 @@ var menu_open := false
 var speed := 1.0
 var _accum := 0.0
 var _autosave_t := AUTOSAVE_EVERY
+var _was_input_blocked := false
 
 func _ready() -> void:
 	GameSettings.ensure_loaded()
@@ -126,7 +127,11 @@ func _process(delta: float) -> void:
 	hud.active_pause = paused
 	if view != null:
 		view.sim_paused = paused or menu_open or world.is_over
-		view.input_blocked = menu_open or world.is_over or hud.has_blocking_modal()
+		view.hard_input_blocked = menu_open or world.is_over or hud.has_hard_modal()
+		view.input_blocked = view.hard_input_blocked or hud.has_blocking_modal()
+		if view.input_blocked and not _was_input_blocked:
+			view.clear_manual_input()
+		_was_input_blocked = view.input_blocked
 	if paused or menu_open or world.is_over:
 		return
 	_autosave_t -= delta

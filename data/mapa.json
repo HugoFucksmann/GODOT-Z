@@ -17,7 +17,7 @@
   ],
   "sitios_puesto": [
     {"nombre": "Gasolinera Norte",   "pos": [126, 100]},
-    {"nombre": "Puente del Oeste",   "pos": [74, 126]},
+    {"nombre": "Puente del Oeste",   "pos": [81, 126]},
     {"nombre": "Taller Industrial",  "pos": [104, 154]},
     {"nombre": "Estacion Este",      "pos": [162, 126]},
     {"nombre": "Cuartel de Ruta",    "pos": [128, 52]},
