@@ -178,6 +178,7 @@ var _ghost_mat: StandardMaterial3D
 var _ghost_id := ""
 var _range_ring: MeshInstance3D
 var _path_mesh: MeshInstance3D
+var _path_imm: ImmediateMesh
 var _target_rings: Array[MeshInstance3D] = []
 var _zombie_bars: Array = []        # [{"root","fill","mat","w"}]
 var _sel_ctrl: Control
@@ -193,6 +194,7 @@ var _base_focus_idx := 0
 var _box_double_click := false
 var _box_additive := false
 var _turret_aim: Dictionary = {}     # cell_idx -> float yaw
+var _turret_aim_t: Dictionary = {}   # cell_idx -> float tiempo restante tras disparo
 
 var _ring_sel_mat: StandardMaterial3D
 var _ring_hold_mat: StandardMaterial3D
@@ -213,12 +215,20 @@ var _last_pos := {}
 var _face := {}
 var _moving := {}
 var _last_zpos := {}
+var _next_zpos := {}
 var _zombie_hit_t := {}
 var _char_recoil := {}
 var _char_dodge_t := {}
 var _char_prev_hp := {}
 var _flashlight_on := false
 var _float_texts: Array = []        # [{"lbl": Label3D, "t": float, "dur": float, "vy": float}]
+var _fx_mesh_pool: Array[MeshInstance3D] = []
+var _fx_mat_pool: Array[StandardMaterial3D] = []
+var _fx_box_meshes: Dictionary = {}
+var _fx_sphere_meshes: Dictionary = {}
+var _fx_ring_mesh: Mesh
+var _float_label_pool: Array[Label3D] = []
+var _frame_n := 0
 var _hit_pop_cd := 0.0
 var _ember_t := 0.0
 var _shake_amp := 0.0
@@ -758,8 +768,11 @@ func _make_overlays() -> void:
 	_range_ring.visible = false
 	add_child(_range_ring)
 
+	_path_imm = ImmediateMesh.new()
 	_path_mesh = MeshInstance3D.new()
+	_path_mesh.mesh = _path_imm
 	_path_mesh.material_override = Art.mat(Color(0.45, 1.0, 0.6, 0.6), 1.0, 0.0, true)
+	_path_mesh.visible = false
 	add_child(_path_mesh)
 
 	for _k in 16:
@@ -1652,11 +1665,12 @@ func _process(delta: float) -> void:
 	if _msg_t > 0.0:
 		_msg_t -= delta
 
+	_frame_n += 1
 	if world.fog_version != _fog_version:
 		_update_fog_texture()
 	_update_atmosphere(delta)
 	_sync_buildings()
-	_sync_pieces()
+	_sync_pieces(delta)
 	_sync_containers()
 	_sync_resource_nodes()
 	_sync_sites_and_recruits()
@@ -1885,7 +1899,7 @@ func _set_hp_bar(hp: Dictionary, ratio: float, col: Color) -> void:
 	fill.position.x = -(1.0 - r) * w * 0.5
 	fmat.albedo_color = col
 
-func _sync_pieces() -> void:
+func _sync_pieces(delta: float = 0.016) -> void:
 	var g := world.grid
 	if _grid_version != g.version:
 		_grid_version = g.version
@@ -1895,6 +1909,8 @@ func _sync_pieces() -> void:
 			if g.piece[i] != pn.get("type_id", ""):
 				pn["root"].queue_free()
 				_piece_nodes.erase(i)
+				_turret_aim.erase(i)
+				_turret_aim_t.erase(i)
 		for i in _blueprint_nodes.keys():
 			if not g.blueprints.has(i):
 				_blueprint_nodes[i]["root"].queue_free()
@@ -1963,8 +1979,11 @@ func _sync_pieces() -> void:
 					if not manned:
 						pn["op_q"].modulate.a = 0.55 + 0.45 * sin(_t * 5.0)
 			elif pid in ["torreta", "torreta_pesada"] and pn.has("head"):
+				var aim_hold := float(_turret_aim_t.get(i, 0.0))
+				if aim_hold > 0.0:
+					_turret_aim_t[i] = maxf(aim_hold - delta, 0.0)
 				var target_yaw: float = _turret_aim.get(i, INF)
-				if target_yaw == INF:
+				if aim_hold <= 0.0 and near_cam and (_frame_n + i) % 6 == 0:
 					var pos2 := Vector2(cell) + Vector2(0.5, 0.5)
 					var reach_t := float(g.defs[pid]["alcance"])
 					var best_tpos := Vector2.ZERO
@@ -1985,6 +2004,7 @@ func _sync_pieces() -> void:
 					if best_td2 < INF:
 						var dir := best_tpos - pos2
 						target_yaw = atan2(dir.x, dir.y)
+						_turret_aim[i] = target_yaw
 				if target_yaw != INF:
 					pn["head"].rotation.y = lerp_angle(pn["head"].rotation.y, target_yaw, 0.3)
 			elif pid == "huerto" and pn.has("crops"):
@@ -2406,7 +2426,7 @@ func _sync_zombies() -> void:
 	var c0 := world.central_pos()
 	var bar_i := 0
 	var cam_c := camera_center()
-	var next_zpos := {}
+	_next_zpos.clear()
 	for i in sw.count:
 		var p := sw.pos[i]
 		if not world.cell_visible(world.cell_of(p)):
@@ -2421,7 +2441,7 @@ func _sync_zombies() -> void:
 		var uid := sw.uid[i]
 		var prev: Vector2 = _last_zpos.get(uid, p)
 		var vel := p - prev
-		next_zpos[uid] = p
+		_next_zpos[uid] = p
 		var dir := vel if vel.length_squared() > 0.0001 else (c0 - p)
 		var yaw := atan2(dir.x, dir.y)
 		var phase := _t * (4.0 + sw.speed_mul[i] * 3.0) + float(uid) * 0.7
@@ -2441,7 +2461,9 @@ func _sync_zombies() -> void:
 			zb["root"].position = Vector3(p.x * TILE, 1.68 * s, p.y * TILE)
 			_set_hp_bar(zb, sw.hp[i] / max_z_hp, Color(1.0, 0.72, 0.15) if boss else Color(0.95, 0.25, 0.2))
 			bar_i += 1
-	_last_zpos = next_zpos
+	var tmp := _last_zpos
+	_last_zpos = _next_zpos
+	_next_zpos = tmp
 	for k in n_kinds:
 		_zombie_mm[k].multimesh.visible_instance_count = counts[k]
 	for b in range(bar_i, _zombie_bars.size()):
@@ -2468,6 +2490,58 @@ func _update_decals(delta: float) -> void:
 		mm.set_instance_color(i, Color(0.34, 0.03, 0.03, a))
 	mm.visible_instance_count = _decals.size()
 
+func _fx_box_mesh(sz: Vector3) -> BoxMesh:
+	var key := "%d_%d_%d" % [roundi(sz.x * 100.0), roundi(sz.y * 100.0), roundi(sz.z * 100.0)]
+	if _fx_box_meshes.has(key):
+		return _fx_box_meshes[key]
+	var bm := BoxMesh.new()
+	bm.size = sz
+	_fx_box_meshes[key] = bm
+	return bm
+
+func _fx_sphere_mesh(r: float) -> SphereMesh:
+	var key := roundi(r * 100.0)
+	if _fx_sphere_meshes.has(key):
+		return _fx_sphere_meshes[key]
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	_fx_sphere_meshes[key] = sm
+	return sm
+
+func _fx_ring() -> Mesh:
+	if _fx_ring_mesh == null:
+		_fx_ring_mesh = Art.ring_mesh(0.92, 1.0, 36)
+	return _fx_ring_mesh
+
+func _acquire_fx_mat(col: Color, unshaded: bool = false, emit_col: Color = Color.BLACK, emit_e: float = 0.0, double_sided: bool = false) -> StandardMaterial3D:
+	var m: StandardMaterial3D = _fx_mat_pool.pop_back() if not _fx_mat_pool.is_empty() else StandardMaterial3D.new()
+	m.albedo_color = col
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if unshaded else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED if double_sided else BaseMaterial3D.CULL_BACK
+	if emit_e > 0.0:
+		m.emission_enabled = true
+		m.emission = emit_col
+		m.emission_energy_multiplier = emit_e
+	else:
+		m.emission_enabled = false
+	return m
+
+func _acquire_fx_mesh(mesh: Mesh, mat: StandardMaterial3D) -> MeshInstance3D:
+	var mi: MeshInstance3D
+	if not _fx_mesh_pool.is_empty():
+		mi = _fx_mesh_pool.pop_back()
+		mi.rotation = Vector3.ZERO
+		mi.scale = Vector3.ONE
+		mi.visible = true
+	else:
+		mi = MeshInstance3D.new()
+		add_child(mi)
+	mi.mesh = mesh
+	mi.material_override = mat
+	return mi
+
 func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 	if kind == "turret":
 		var fcell := world.cell_of(from)
@@ -2476,6 +2550,7 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 			var d2 := to - from
 			if d2.length_squared() > 0.001:
 				_turret_aim[fi] = atan2(d2.x, d2.y)
+				_turret_aim_t[fi] = 1.4
 		if from.distance_to(camera_center()) < 16.0:
 			_shake_amp = maxf(_shake_amp, 0.055)
 	else:
@@ -2492,42 +2567,20 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 		var d := p0.distance_to(p1)
 		if d < 0.05:
 			return
-		var beam := MeshInstance3D.new()
-		var bm := BoxMesh.new()
 		var w := 0.095 if kind == "turret" else (0.08 if kind == "rifle" else (0.04 if kind in ["bow", "silenced"] else 0.065))
-		bm.size = Vector3(w, w, d)
-		beam.mesh = bm
-		var m := StandardMaterial3D.new()
 		var bcol := Color(0.55, 0.95, 1.0, 0.95) if kind == "turret" else (Color(0.82, 0.9, 0.7, 0.88) if kind == "bow" else (Color(0.75, 0.88, 0.96, 0.72) if kind == "silenced" else Color(1.0, 0.95, 0.55, 0.95)))
-		m.albedo_color = bcol
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.emission_enabled = true
-		m.emission = bcol
-		m.emission_energy_multiplier = 2.0 if kind == "silenced" else 3.0
-		beam.material_override = m
-		add_child(beam)
+		var m := _acquire_fx_mat(bcol, true, bcol, 2.0 if kind == "silenced" else 3.0)
+		var beam := _acquire_fx_mesh(_fx_box_mesh(Vector3(w, w, 1.0)), m)
 		beam.global_position = (p0 + p1) * 0.5
 		if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
 			beam.look_at(p1, Vector3.UP)
-		_fx_nodes.append({"node": beam, "mat": m, "t": 0.0, "dur": 0.16 if kind == "bow" else (0.10 if kind == "silenced" else 0.13)})
+		beam.scale = Vector3(1.0, 1.0, d)
+		_fx_nodes.append({"node": beam, "mat": m, "pooled": true, "t": 0.0, "dur": 0.16 if kind == "bow" else (0.10 if kind == "silenced" else 0.13)})
 		if not kind in ["bow", "silenced"]:
-			var muz := MeshInstance3D.new()
-			var msm := SphereMesh.new()
-			msm.radius = 0.22 if kind == "shotgun" else 0.15
-			msm.height = msm.radius * 2.0
-			muz.mesh = msm
-			var mm := StandardMaterial3D.new()
-			mm.albedo_color = Color(1.0, 0.88, 0.45, 0.95)
-			mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			mm.emission_enabled = true
-			mm.emission = Color(1.0, 0.75, 0.25)
-			mm.emission_energy_multiplier = 3.2
-			muz.material_override = mm
+			var mm := _acquire_fx_mat(Color(1.0, 0.88, 0.45, 0.95), true, Color(1.0, 0.75, 0.25), 3.2)
+			var muz := _acquire_fx_mesh(_fx_sphere_mesh(0.22 if kind == "shotgun" else 0.15), mm)
 			muz.position = p0
-			add_child(muz)
-			_fx_nodes.append({"node": muz, "mat": mm, "t": 0.0, "dur": 0.07})
+			_fx_nodes.append({"node": muz, "mat": mm, "pooled": true, "t": 0.0, "dur": 0.07})
 			if p0.distance_to(_cam_pivot.position) < 42.0:
 				var flash_l := OmniLight3D.new()
 				flash_l.light_color = Color(0.65, 0.9, 1.0) if kind == "turret" else Color(1.0, 0.82, 0.45)
@@ -2537,24 +2590,13 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 				add_child(flash_l)
 				_fx_nodes.append({"node": flash_l, "light": flash_l, "t": 0.0, "dur": 0.07})
 	else:
-		var slash := MeshInstance3D.new()
-		var sm := BoxMesh.new()
-		sm.size = Vector3(1.25, 0.07, 0.24)
-		slash.mesh = sm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(1.0, 0.72, 0.35, 0.92)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m.emission_enabled = true
-		m.emission = Color(1.0, 0.48, 0.22)
-		m.emission_energy_multiplier = 2.2
-		slash.material_override = m
-		add_child(slash)
+		var m := _acquire_fx_mat(Color(1.0, 0.72, 0.35, 0.92), true, Color(1.0, 0.48, 0.22), 2.2)
+		var slash := _acquire_fx_mesh(_fx_box_mesh(Vector3(1.25, 0.07, 0.24)), m)
 		slash.global_position = (p0 + p1) * 0.5
 		if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
 			slash.look_at(p1, Vector3.UP)
 		slash.rotate_y(-0.6)
-		_fx_nodes.append({"node": slash, "mat": m, "spin_y": 9.5, "t": 0.0, "dur": 0.14})
+		_fx_nodes.append({"node": slash, "mat": m, "pooled": true, "spin_y": 9.5, "t": 0.0, "dur": 0.14})
 
 func _on_day_changed(is_night: bool, _day_n: int) -> void:
 	_flashlight_on = is_night
@@ -2562,19 +2604,12 @@ func _on_day_changed(is_night: bool, _day_n: int) -> void:
 func _on_noise_emitted(origin: Vector2, radius: float) -> void:
 	if _fx_nodes.size() > 160 or not world.cell_visible(world.cell_of(origin)):
 		return
-	var ring := MeshInstance3D.new()
-	ring.mesh = Art.ring_mesh(0.92, 1.0, 36)
-	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.86, 0.45, 0.42)
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	ring.material_override = m
+	var m := _acquire_fx_mat(Color(1.0, 0.86, 0.45, 0.42), true, Color.BLACK, 0.0, true)
+	var ring := _acquire_fx_mesh(_fx_ring(), m)
 	ring.position = Vector3(origin.x * TILE, 0.06, origin.y * TILE)
 	ring.scale = Vector3(0.6, 1.0, 0.6)
-	add_child(ring)
 	var max_s := clampf(radius * 0.28 * TILE, 3.0, 13.0)
-	_fx_nodes.append({"node": ring, "mat": m, "base_alpha": 0.42, "grow_to": max_s, "t": 0.0, "dur": 0.42})
+	_fx_nodes.append({"node": ring, "mat": m, "pooled": true, "base_alpha": 0.42, "grow_to": max_s, "t": 0.0, "dur": 0.42})
 
 func _on_char_dodged(cid: int, dir: Vector2) -> void:
 	_char_dodge_t[cid] = 0.24
@@ -2582,39 +2617,25 @@ func _on_char_dodged(cid: int, dir: Vector2) -> void:
 		return
 	var p := world.chars[cid].pos
 	var p3 := Vector3(p.x * TILE, 0.18, p.y * TILE)
+	var bm := _fx_box_mesh(Vector3(0.16, 0.16, 0.16))
 	for _k in 4:
-		var sp := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.16, 0.16, 0.16)
-		sp.mesh = bm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.68, 0.64, 0.56, 0.75)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sp.material_override = m
+		var m := _acquire_fx_mat(Color(0.68, 0.64, 0.56, 0.75))
+		var sp := _acquire_fx_mesh(bm, m)
 		sp.position = p3 + Vector3(randf_range(-0.25, 0.25), 0.0, randf_range(-0.25, 0.25))
-		add_child(sp)
 		var vel := Vector3(-dir.x * 1.4 + randf_range(-0.8, 0.8), randf_range(0.7, 1.5), -dir.y * 1.4 + randf_range(-0.8, 0.8))
-		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "no_grav": true, "t": 0.0, "dur": 0.26})
+		_fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": vel, "no_grav": true, "t": 0.0, "dur": 0.26})
 
 func _on_trap_triggered(pos2: Vector2) -> void:
 	if _fx_nodes.size() > 160 or not world.cell_visible(world.cell_of(pos2)):
 		return
 	var p3 := Vector3(pos2.x * TILE, 0.28, pos2.y * TILE)
+	var bm := _fx_box_mesh(Vector3(0.12, 0.12, 0.12))
 	for _k in 2:
-		var sp := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.12, 0.12, 0.12)
-		sp.mesh = bm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.95, 0.78, 0.35, 0.95)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		m.emission_enabled = true
-		m.emission = Color(1.0, 0.65, 0.2)
-		sp.material_override = m
+		var m := _acquire_fx_mat(Color(0.95, 0.78, 0.35, 0.95), false, Color(1.0, 0.65, 0.2), 1.0)
+		var sp := _acquire_fx_mesh(bm, m)
 		sp.position = p3
-		add_child(sp)
 		var vel := Vector3(randf_range(-1.8, 1.8), randf_range(1.6, 3.0), randf_range(-1.8, 1.8))
-		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.24})
+		_fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": vel, "t": 0.0, "dur": 0.24})
 
 func _on_zombie_hit(pos2: Vector2, amount: float) -> void:
 	if not world.cell_visible(world.cell_of(pos2)):
@@ -2627,19 +2648,13 @@ func _on_zombie_hit(pos2: Vector2, amount: float) -> void:
 		_spawn_float_text(pos2, "-%d" % int(round(amount)), dmg_col)
 		_hit_pop_cd = 0.06
 	var p3 := Vector3(pos2.x * TILE, 0.9, pos2.y * TILE)
+	var bm := _fx_box_mesh(Vector3(0.14, 0.14, 0.14))
 	for _k in 3:
-		var sp := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.14, 0.14, 0.14)
-		sp.mesh = bm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = Color(0.75, 0.06, 0.06, 0.95)
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sp.material_override = m
+		var m := _acquire_fx_mat(Color(0.75, 0.06, 0.06, 0.95))
+		var sp := _acquire_fx_mesh(bm, m)
 		sp.position = p3
-		add_child(sp)
 		var vel := Vector3(randf_range(-2.4, 2.4), randf_range(1.4, 3.4), randf_range(-2.4, 2.4))
-		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.28})
+		_fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": vel, "t": 0.0, "dur": 0.28})
 
 func _on_piece_fx(cell: Vector2i, id: String, built: bool) -> void:
 	if not world.cell_explored(cell):
@@ -2653,33 +2668,39 @@ func _on_piece_fx(cell: Vector2i, id: String, built: bool) -> void:
 		col = Color(0.6, 0.65, 0.7, 0.95)
 	elif mat_id == "piedra":
 		col = Color(0.64, 0.64, 0.60, 0.95) if built else Color(0.46, 0.46, 0.44, 0.95)
+	var bm := _fx_box_mesh(Vector3(0.2, 0.2, 0.2))
 	for _k in 6:
-		var sp := MeshInstance3D.new()
-		var bm := BoxMesh.new()
-		bm.size = Vector3(0.2, 0.2, 0.2)
-		sp.mesh = bm
-		var m := StandardMaterial3D.new()
-		m.albedo_color = col
-		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		sp.material_override = m
+		var m := _acquire_fx_mat(col)
+		var sp := _acquire_fx_mesh(bm, m)
 		sp.position = p3
-		add_child(sp)
 		var vel := Vector3(randf_range(-2.6, 2.6), randf_range(1.8, 4.2), randf_range(-2.6, 2.6))
-		_fx_nodes.append({"node": sp, "mat": m, "vel": vel, "t": 0.0, "dur": 0.42})
+		_fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": vel, "t": 0.0, "dur": 0.42})
+
+func _recycle_float_label(lbl: Label3D) -> void:
+	if _float_label_pool.size() < 32:
+		lbl.visible = false
+		_float_label_pool.append(lbl)
+	else:
+		lbl.queue_free()
 
 func _spawn_float_text(pos2: Vector2, txt: String, col: Color) -> void:
 	if _float_texts.size() > 24:
 		var old: Dictionary = _float_texts.pop_front()
-		(old["lbl"] as Node).queue_free()
-	var lbl := Label3D.new()
+		_recycle_float_label(old["lbl"] as Label3D)
+	var lbl: Label3D
+	if not _float_label_pool.is_empty():
+		lbl = _float_label_pool.pop_back()
+		lbl.visible = true
+	else:
+		lbl = Label3D.new()
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 38
+		lbl.pixel_size = 0.015
+		lbl.outline_size = 8
+		add_child(lbl)
 	lbl.text = txt
 	lbl.position = Vector3(pos2.x * TILE + randf_range(-0.35, 0.35), 2.15, pos2.y * TILE)
-	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	lbl.font_size = 38
-	lbl.pixel_size = 0.015
 	lbl.modulate = col
-	lbl.outline_size = 8
-	add_child(lbl)
 	_float_texts.append({"lbl": lbl, "t": 0.0, "dur": 0.72, "vy": 1.65})
 
 func _update_float_texts(delta: float) -> void:
@@ -2692,7 +2713,7 @@ func _update_float_texts(delta: float) -> void:
 			lbl.modulate.a = clampf(1.0 - ft["t"] / ft["dur"], 0.0, 1.0)
 			keep.append(ft)
 		else:
-			lbl.queue_free()
+			_recycle_float_label(lbl)
 	_float_texts = keep
 
 func _update_ambient_fx(delta: float) -> void:
@@ -2708,34 +2729,16 @@ func _update_ambient_fx(delta: float) -> void:
 		var c0 := world.central_pos()
 		var cam_c := camera_center()
 		if c0.distance_to(cam_c) < 28.0:
-			var sp := MeshInstance3D.new()
-			var bm := BoxMesh.new()
-			bm.size = Vector3(0.08, 0.08, 0.08)
-			sp.mesh = bm
-			var m := StandardMaterial3D.new()
-			m.albedo_color = Color(1.0, 0.62, 0.18, 0.9)
-			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			m.emission_enabled = true
-			m.emission = Color(1.0, 0.45, 0.1)
-			m.emission_energy_multiplier = 2.4
-			sp.material_override = m
+			var m := _acquire_fx_mat(Color(1.0, 0.62, 0.18, 0.9), true, Color(1.0, 0.45, 0.1), 2.4)
+			var sp := _acquire_fx_mesh(_fx_box_mesh(Vector3(0.08, 0.08, 0.08)), m)
 			sp.position = Vector3(c0.x * TILE - 2.5 + randf_range(-0.25, 0.25), 0.55, c0.y * TILE + 1.1 + randf_range(-0.25, 0.25))
-			add_child(sp)
-			_fx_nodes.append({"node": sp, "mat": m, "vel": Vector3(randf_range(-0.3, 0.3), 1.4, randf_range(-0.3, 0.3)), "no_grav": true, "t": 0.0, "dur": 0.75})
+			_fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": Vector3(randf_range(-0.3, 0.3), 1.4, randf_range(-0.3, 0.3)), "no_grav": true, "t": 0.0, "dur": 0.75})
 		var ci := world.grid.central_idx
 		if world.grid.hp[ci] / world.grid.max_hp(Grid.CENTRAL_ID) < 0.6:
-			var sm := MeshInstance3D.new()
-			var sbm := BoxMesh.new()
-			sbm.size = Vector3(0.38, 0.38, 0.38)
-			sm.mesh = sbm
-			var smm := StandardMaterial3D.new()
-			smm.albedo_color = Color(0.22, 0.22, 0.24, 0.55)
-			smm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			sm.material_override = smm
+			var smm := _acquire_fx_mat(Color(0.22, 0.22, 0.24, 0.55))
+			var sm := _acquire_fx_mesh(_fx_box_mesh(Vector3(0.38, 0.38, 0.38)), smm)
 			sm.position = Vector3(c0.x * TILE + randf_range(-0.8, 0.8), 2.1, c0.y * TILE + randf_range(-0.8, 0.8))
-			add_child(sm)
-			_fx_nodes.append({"node": sm, "mat": smm, "vel": Vector3(0.25, 1.5, -0.2), "no_grav": true, "t": 0.0, "dur": 1.1})
+			_fx_nodes.append({"node": sm, "mat": smm, "pooled": true, "vel": Vector3(0.25, 1.5, -0.2), "no_grav": true, "t": 0.0, "dur": 1.1})
 
 func _update_fx(delta: float) -> void:
 	var keep: Array = []
@@ -2759,7 +2762,18 @@ func _update_fx(delta: float) -> void:
 				f["node"].position += f["vel"] * delta
 			keep.append(f)
 		else:
-			f["node"].queue_free()
+			if f.get("pooled", false):
+				var mi: MeshInstance3D = f["node"]
+				mi.visible = false
+				mi.material_override = null
+				if _fx_mesh_pool.size() < 180:
+					_fx_mesh_pool.append(mi)
+				else:
+					mi.queue_free()
+				if f.has("mat") and _fx_mat_pool.size() < 180:
+					_fx_mat_pool.append(f["mat"] as StandardMaterial3D)
+			else:
+				f["node"].queue_free()
 	_fx_nodes = keep
 
 func _sync_ghost(pid: String) -> void:
@@ -2866,8 +2880,7 @@ func _update_overlays() -> void:
 
 	# Anillos de órdenes de destino/ataque y trazado de camino 3D para seleccionados
 	var ring_idx := 0
-	var pst := SurfaceTool.new()
-	pst.begin(Mesh.PRIMITIVE_LINES)
+	_path_imm.clear_surfaces()
 	var has_paths := false
 	for id in selected:
 		if id < 0 or id >= world.chars.size():
@@ -2889,11 +2902,15 @@ func _update_overlays() -> void:
 			for pk in range(c.path_i, c.path.size()):
 				var pt2: Vector2 = c.path[pk] * TILE
 				var next3 := Vector3(pt2.x, 0.08, pt2.y)
-				pst.add_vertex(prev3)
-				pst.add_vertex(next3)
+				if not has_paths:
+					_path_imm.surface_begin(Mesh.PRIMITIVE_LINES)
+					has_paths = true
+				_path_imm.surface_add_vertex(prev3)
+				_path_imm.surface_add_vertex(next3)
 				prev3 = next3
-				has_paths = true
-	_path_mesh.mesh = pst.commit() if has_paths else null
+	if has_paths:
+		_path_imm.surface_end()
+	_path_mesh.visible = has_paths
 	for k in range(ring_idx, _target_rings.size()):
 		_target_rings[k].visible = false
 

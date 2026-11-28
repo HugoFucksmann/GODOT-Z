@@ -12,15 +12,25 @@ static func load_json(path: String) -> Variant:
 		push_error("JSON inválido: %s" % path)
 	return parsed
 
+static func _load_dict(path: String) -> Dictionary:
+	var v: Variant = load_json(path)
+	if v is Dictionary:
+		return v
+	if v != null:
+		push_error("Se esperaba un objeto JSON en %s" % path)
+	return {}
+
 static func load_all() -> Dictionary:
+	var piezas_doc := _load_dict("res://data/piezas.json")
+	var zombies_doc := _load_dict("res://data/zombies.json")
 	return {
-		"balance": load_json("res://data/balance.json"),
-		"piezas": load_json("res://data/piezas.json")["piezas"],
-		"tabla_manejo": load_json("res://data/piezas.json")["tabla_manejo_defensas"],
-		"zombies": load_json("res://data/zombies.json")["tipos"],
-		"equipo": load_json("res://data/equipo.json"),
-		"lugares": load_json("res://data/lugares.json"),
-		"personajes": load_json("res://data/personajes.json"),
-		"mapa": load_json("res://data/mapa.json"),
-		"assets": load_json("res://data/assets.json"),
+		"balance": _load_dict("res://data/balance.json"),
+		"piezas": piezas_doc.get("piezas", []),
+		"tabla_manejo": piezas_doc.get("tabla_manejo_defensas", {}),
+		"zombies": zombies_doc.get("tipos", []),
+		"equipo": _load_dict("res://data/equipo.json"),
+		"lugares": _load_dict("res://data/lugares.json"),
+		"personajes": _load_dict("res://data/personajes.json"),
+		"mapa": _load_dict("res://data/mapa.json"),
+		"assets": _load_dict("res://data/assets.json"),
 	}

@@ -70,6 +70,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"ammo": c.ammo, "loot": c.loot,
 			"follow_id": c.follow_id, "prefer_melee": c.prefer_melee,
 			"work": c.work, "repair_acc": c.repair_acc, "cooldown": c.cooldown, "retreat_t": c.retreat_t,
+			"dodge_t": c.dodge_t, "dodge_cd": c.dodge_cd, "last_hit_t": c.last_hit_t,
 			"order": _serialize_order(c.order), "queue": q,
 		})
 	var conts := []
@@ -91,7 +92,10 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 	var sw := w.swarm
 	var zs := []
 	for i in sw.count:
-		zs.append([sw.uid[i], sw.type_ids[sw.kind[i]], sw.mode[i], sw.state[i], sw.pos[i].x, sw.pos[i].y, sw.hp[i], sw.home[i].x, sw.home[i].y, sw.zone_r[i]])
+		zs.append([
+			sw.uid[i], sw.type_ids[sw.kind[i]], sw.mode[i], sw.state[i], sw.pos[i].x, sw.pos[i].y, sw.hp[i], sw.home[i].x, sw.home[i].y, sw.zone_r[i],
+			sw.speed_mul[i], sw.cooldown[i], sw.slow_t[i], sw.slow_mul[i], sw.alert_pos[i].x, sw.alert_pos[i].y, sw.alert_t[i],
+		])
 	var sites := []
 	for s in w.sites:
 		sites.append(s["founded"])
@@ -146,12 +150,10 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 	if int(d.get("v", 0)) != VERSION:
 		return null
 	var exp_raw: PackedByteArray = Marshalls.base64_to_raw(str(d.get("explored", "")))
-	var w := World.new(data, int(d.get("seed", 1)), false, false)
+	var w := World.new(data, int(d.get("seed", 1)), false, false, true)
 	var g := w.grid
 	if exp_raw.size() != g.width * g.height:
 		return null
-	w.chars.clear()
-	w._deposit_t.clear()
 	for p in d.get("pieces", []):
 		if not (p is Array) or p.size() < 3:
 			continue
@@ -239,6 +241,9 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.repair_acc = float(cd.get("repair_acc", 0.0))
 		c.cooldown = float(cd.get("cooldown", 0.0))
 		c.retreat_t = float(cd.get("retreat_t", 0.0))
+		c.dodge_t = float(cd.get("dodge_t", 0.0))
+		c.dodge_cd = float(cd.get("dodge_cd", 0.0))
+		c.last_hit_t = float(cd.get("last_hit_t", -100.0))
 		for qo in cd.get("queue", []):
 			c.order_queue.append(_deserialize_order(qo))
 		if c.alive and ord.get("type", "") in ["move", "attack_move"] and ord.has("dest"):
@@ -317,6 +322,13 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		w.swarm.uid[i] = zuid
 		w.swarm.state[i] = int(z[3])
 		w.swarm.hp[i] = float(z[6])
+		if z.size() >= 17:
+			w.swarm.speed_mul[i] = float(z[10])
+			w.swarm.cooldown[i] = float(z[11])
+			w.swarm.slow_t[i] = float(z[12])
+			w.swarm.slow_mul[i] = float(z[13])
+			w.swarm.alert_pos[i] = Vector2(float(z[14]), float(z[15]))
+			w.swarm.alert_t[i] = float(z[16])
 		if zuid > max_uid:
 			max_uid = zuid
 	w.swarm._next_uid = maxi(int(d.get("next_uid", 1)), max_uid + 1)

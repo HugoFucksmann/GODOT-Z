@@ -80,6 +80,12 @@ var _defeat_overlay: Control
 var _defeat_label: Label
 var _help_t := 25.0
 var _hint_label: Label
+var _portrait_sb_normal: StyleBoxFlat
+var _portrait_sb_sel: StyleBoxFlat
+var _portrait_sb_pilot: StyleBoxFlat
+var _res_warn_state := {}
+var _last_night_state := -1
+var _last_wave_warn_state := -1
 
 func setup(w: World, v: WorldView) -> void:
 	world = w
@@ -200,6 +206,9 @@ func _panel_style(alpha: float = 0.88) -> StyleBoxFlat:
 	return GameTheme.panel_box(Color(0.068, 0.084, 0.10, alpha), Color(0.22, 0.30, 0.34, 0.92), 6, 8, 1)
 
 func _build() -> void:
+	_portrait_sb_normal = GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.88), Color(0.22, 0.30, 0.34, 0.92), 6, 5, 1)
+	_portrait_sb_sel = GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.88), Color(0.42, 0.98, 0.56), 6, 5, 2)
+	_portrait_sb_pilot = GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.88), Color(1.0, 0.84, 0.28), 6, 5, 2)
 	_root = Control.new()
 	_root.theme = GameTheme.build()
 	_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -928,14 +937,18 @@ func _process(delta: float) -> void:
 	var starving := world.is_starving()
 	for rk in _res_lbls:
 		var lbl: Label = _res_lbls[rk]
-		lbl.text = "%d" % int(r.get(rk, 0))
-		if starving and rk in ["comida", "agua"] and int(r.get(rk, 0)) <= 0:
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3))
-		else:
-			lbl.add_theme_color_override("font_color", Color(0.95, 0.97, 0.96))
+		var val := int(r.get(rk, 0))
+		lbl.text = "%d" % val
+		var is_warn := starving and rk in ["comida", "agua"] and val <= 0
+		if _res_warn_state.get(rk, null) != is_warn:
+			_res_warn_state[rk] = is_warn
+			lbl.add_theme_color_override("font_color", Color(1.0, 0.35, 0.3) if is_warn else Color(0.95, 0.97, 0.96))
 	var night := world.is_night()
 	_day_label.text = "Día %d · %s [%s]" % [world.day_number(), world.clock_string(), "Noche" if night else "Día"]
-	_day_label.add_theme_color_override("font_color", Color(0.6, 0.78, 1.0) if night else Color(1.0, 0.88, 0.45))
+	var night_state := 1 if night else 0
+	if _last_night_state != night_state:
+		_last_night_state = night_state
+		_day_label.add_theme_color_override("font_color", Color(0.6, 0.78, 1.0) if night else Color(1.0, 0.88, 0.45))
 
 	var hide_dir := bool(world.bal["oleadas"].get("ocultar_direccion", false))
 	var wave_cd := world.wave_countdown()
@@ -948,11 +961,14 @@ func _process(delta: float) -> void:
 			_wave_label.text = "¡¡ Oleada %d (%s) en %02d:%02d !!" % [world.wave_n + 1, world.wave_direction_name(), cd / 60, cd % 60]
 	else:
 		_wave_label.text = "Oleada %d en %02d:%02d" % [world.wave_n + 1, cd / 60, cd % 60]
-	_wave_label.add_theme_color_override("font_color", Color(1, 0.42, 0.35) if warn else Color(0.9, 0.94, 0.96))
+	var warn_state := 1 if warn else 0
+	if _last_wave_warn_state != warn_state:
+		_last_wave_warn_state = warn_state
+		_wave_label.add_theme_color_override("font_color", Color(1, 0.42, 0.35) if warn else Color(0.9, 0.94, 0.96))
+		_wave_fill.bg_color = Color(0.95, 0.28, 0.25) if warn else Color(0.32, 0.72, 0.85)
 	var wave_span := maxf(float(world.bal["oleadas"].get("intervalo_base", 120.0)), 30.0)
 	_wave_bar.max_value = wave_span
 	_wave_bar.value = clampf(wave_span - wave_cd, 0.0, wave_span)
-	_wave_fill.bg_color = Color(0.95, 0.28, 0.25) if warn else Color(0.32, 0.72, 0.85)
 	var secs := int(world.game_time)
 	var spd_v: Variant = get_parent().get("speed") if get_parent() != null else null
 	var spd := float(spd_v) if spd_v != null else 1.0
@@ -1074,14 +1090,11 @@ func _update_portraits() -> void:
 		hb.visible = c.alive and c.hp < c.max_hp - 0.5
 		hb.disabled = world.reserve.get("medicina", 0) < 1
 		p["box"].modulate = Color(1, 1, 1, 1.0 if c.alive else 0.4)
-		var sb := GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.88), Color(0.22, 0.30, 0.34, 0.92), 6, 5, 1)
-		if is_pilot:
-			sb.border_color = Color(1.0, 0.84, 0.28)
-			sb.set_border_width_all(2)
-		elif sel:
-			sb.border_color = Color(0.42, 0.98, 0.56)
-			sb.set_border_width_all(2)
-		p["box"].add_theme_stylebox_override("panel", sb)
+		var sb_state := 2 if is_pilot else (1 if sel else 0)
+		if int(p.get("sb_state", -1)) != sb_state:
+			p["sb_state"] = sb_state
+			var sb := _portrait_sb_pilot if sb_state == 2 else (_portrait_sb_sel if sb_state == 1 else _portrait_sb_normal)
+			p["box"].add_theme_stylebox_override("panel", sb)
 
 func _add_portrait(i: int) -> void:
 	var box := PanelContainer.new()
@@ -1183,7 +1196,7 @@ func _add_portrait(i: int) -> void:
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(info)
 	_portraits.add_child(box)
-	_portrait_nodes.append({"box": box, "name": name_l, "follow": follow_b, "combat": combat_b, "heal": heal_b, "bar": bar, "stam": stam, "stam_fill": sfill, "stam_fat": stam_fat, "hp_txt": hp_txt, "info": info})
+	_portrait_nodes.append({"box": box, "name": name_l, "follow": follow_b, "combat": combat_b, "heal": heal_b, "bar": bar, "stam": stam, "stam_fill": sfill, "stam_fat": stam_fat, "hp_txt": hp_txt, "info": info, "sb_state": -1})
 
 func _short_piece_name(d: Dictionary) -> String:
 	var n: String = d["nombre"]

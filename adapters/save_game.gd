@@ -19,10 +19,10 @@ static func exists(slot: int = -1) -> bool:
 	return FileAccess.file_exists(slot_path(slot))
 
 static func any_exists() -> bool:
-	if not read_raw(-1).is_empty():
+	if exists(-1) and not read_raw(-1).is_empty():
 		return true
 	for s in SLOT_COUNT:
-		if not read_raw(s).is_empty():
+		if exists(s) and not read_raw(s).is_empty():
 			return true
 	return false
 
@@ -36,7 +36,10 @@ static func save(w: World, ui_state: Dictionary = {}, slot: int = -1) -> bool:
 	return true
 
 static func read_raw(slot: int = -1) -> Dictionary:
-	var f := FileAccess.open(slot_path(slot), FileAccess.READ)
+	var p := slot_path(slot)
+	if not FileAccess.file_exists(p):
+		return {}
+	var f := FileAccess.open(p, FileAccess.READ)
 	if f == null:
 		return {}
 	var d: Variant = JSON.parse_string(f.get_as_text())

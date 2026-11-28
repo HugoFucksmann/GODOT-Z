@@ -97,9 +97,11 @@ var _water_acc := 0.0
 var _starving := false
 var _progress_version := -1
 var _progress_cache := 0.0
+var _explored_count := 0
+var _explored_count_ver := -1
 var _deposit_t: Dictionary = {}               # id personaje -> segundos desde el último depósito
 
-func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with_start_base: bool = true) -> void:
+func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with_start_base: bool = true, for_load: bool = false) -> void:
 	data = game_data
 	bal = data["balance"]
 	seed_value = seed_arg
@@ -137,14 +139,15 @@ func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with
 	reserve = bal["reserva_inicial"].duplicate()
 	next_wave_t = bal["oleadas"]["primera"]
 	next_wave_angle = rng.randf() * TAU
-	_spawn_initial_chars()
-	if with_start_base:
-		_build_start_base()
-	if with_map:
-		_build_map()
-	_sync_nav_terrain()
-	_recompute_field()
-	_update_fog()
+	if not for_load:
+		_spawn_initial_chars()
+		if with_start_base:
+			_build_start_base()
+		if with_map:
+			_build_map()
+		_sync_nav_terrain()
+		_recompute_field()
+		_update_fog()
 
 # ---------------------------------------------------------------- preparación
 
@@ -631,10 +634,15 @@ func cell_explored(cell: Vector2i) -> bool:
 	return explored[cell.y * grid.width + cell.x] == 1
 
 func explored_percent() -> float:
-	var n := 0
-	for v in explored:
-		n += v
-	return 100.0 * n / float(explored.size())
+	if explored.is_empty():
+		return 0.0
+	if _explored_count_ver != fog_version:
+		var n := 0
+		for v in explored:
+			n += v
+		_explored_count = n
+		_explored_count_ver = fog_version
+	return 100.0 * _explored_count / float(explored.size())
 
 func day_fraction() -> float:
 	var cd: Dictionary = bal.get("ciclo_dia", {})
@@ -805,29 +813,31 @@ func active_pause_allowed() -> bool:
 
 # ---------------------------------------------------------------- comandos
 
+func _evict_operator(c: Character) -> void:
+	if c.order["type"] == "operate":
+		var prev_i := int(c.order.get("i", -1))
+		if grid.operators.get(prev_i, -1) == c.id or nav.is_point_solid(cell_of(c.pos)):
+			var free_c := _free_cell_near(cell_of(c.pos))
+			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
+	for k in grid.operators.keys():
+		if grid.operators[k] == c.id:
+			grid.operators.erase(k)
+
 func _assign(c: Character, order: Dictionary, queue: bool = false) -> void:
 	if not queue:
 		if c.order["type"] == "operate" and (order["type"] != "operate" or int(order.get("i", -1)) != int(c.order.get("i", -1))):
-			var prev_i := int(c.order.get("i", -1))
-			if grid.operators.get(prev_i, -1) == c.id or nav.is_point_solid(cell_of(c.pos)):
-				var free_c := _free_cell_near(cell_of(c.pos))
-				c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
-		for k in grid.operators.keys():
-			if grid.operators[k] == c.id:
-				grid.operators.erase(k)
+			_evict_operator(c)
+		else:
+			for k in grid.operators.keys():
+				if grid.operators[k] == c.id and (order["type"] != "operate" or k != int(order.get("i", -1))):
+					grid.operators.erase(k)
 		c.set_order(order, true)
 	else:
 		c.enqueue_order(order)
 
 func _finish_order(c: Character) -> void:
 	if c.order["type"] == "operate":
-		var prev_i := int(c.order.get("i", -1))
-		if grid.operators.get(prev_i, -1) == c.id or nav.is_point_solid(cell_of(c.pos)):
-			var free_c := _free_cell_near(cell_of(c.pos))
-			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
-		for k in grid.operators.keys():
-			if grid.operators[k] == c.id:
-				grid.operators.erase(k)
+		_evict_operator(c)
 	if c.order_queue.is_empty():
 		if c.follow_id >= 0 and c.follow_id != c.id and c.follow_id < chars.size() and chars[c.follow_id].alive:
 			c.set_order({"type": "follow", "leader": c.follow_id}, true)
@@ -902,9 +912,6 @@ func cmd_hold(cids: Array) -> void:
 		if not c.alive:
 			continue
 		c.follow_id = -1
-		if c.order["type"] == "operate":
-			var free_c := _free_cell_near(cell_of(c.pos))
-			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		_assign(c, {"type": "hold"})
 
 func cmd_follow(cid: int, leader_id: int) -> void:
@@ -913,13 +920,10 @@ func cmd_follow(cid: int, leader_id: int) -> void:
 	var c := chars[cid]
 	if leader_id < 0 or leader_id >= chars.size() or leader_id == cid or not chars[leader_id].alive:
 		c.follow_id = -1
-		if c.order["type"] == "follow":
-			c.set_order({"type": "idle"}, true)
+		if c.order["type"] == "follow" or c.order["type"] == "operate":
+			_assign(c, {"type": "idle"})
 		return
 	c.follow_id = leader_id
-	if c.order["type"] == "operate":
-		var free_c := _free_cell_near(cell_of(c.pos))
-		c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 	_assign(c, {"type": "follow", "leader": leader_id})
 
 func cmd_set_prefer_melee(cid: int, prefer_melee: bool) -> void:
@@ -1401,6 +1405,7 @@ func tick() -> void:
 	for k in mini(npcs.size(), swarm.npc_dmg.size()):
 		if swarm.npc_dmg[k] > 0.0 and npcs[k]["alive"]:
 			_damage_npc_by_zombie(npcs[k], swarm.npc_dmg[k])
+	_prune_dead_raiders()
 	_update_survival(tick_dt)
 	_update_containers(tick_dt)
 	_update_resource_nodes(tick_dt)
@@ -1411,6 +1416,12 @@ func tick() -> void:
 		_update_fog()
 	if not is_over and alive_chars().is_empty():
 		_end("Murieron todos los personajes")
+
+func _prune_dead_raiders() -> void:
+	for i in range(npcs.size() - 1, -1, -1):
+		var n: Dictionary = npcs[i]
+		if not n["alive"] and bool(n.get("is_raider", false)):
+			npcs.remove_at(i)
 
 func _spawn_boss_drop(p: Vector2) -> void:
 	var cont := LootContainer.new()
@@ -1872,9 +1883,6 @@ func cmd_dodge(cid: int, dir: Vector2) -> String:
 		return "cooldown"
 	if c.stamina < DODGE_COST:
 		return "sin_estamina"
-	if c.order["type"] == "operate":
-		var free_c := _free_cell_near(cell_of(c.pos))
-		c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 	if c.order["type"] != "idle":
 		_assign(c, {"type": "idle"})
 	var d := dir.normalized() if dir.length_squared() > 0.001 else Vector2.DOWN
@@ -1899,9 +1907,6 @@ func _update_char(c: Character, dt: float) -> void:
 		_step_manual(c, c.dodge_dir * float(bal["jugador"]["velocidad"]) * DODGE_SPEED_MUL * dodge_enc * dt)
 	elif c.id == manual_control_id and manual_move_dir.length_squared() > 0.001:
 		c.follow_id = -1
-		if c.order["type"] == "operate":
-			var free_c := _free_cell_near(cell_of(c.pos))
-			c.pos = Vector2(free_c) + Vector2(0.5, 0.5)
 		if c.order["type"] != "idle":
 			_assign(c, {"type": "idle"})
 		var spd := move_speed_for(c)
@@ -3085,7 +3090,11 @@ func _update_fog() -> void:
 		var lc := grid.cell_of(li)
 		var r := float(grid.defs[grid.piece[li]].get("radio_luz", 10.0))
 		_mark_circle(lc.x, lc.y, r)
+	var exp_n := 0
 	for i in visible.size():
 		if visible[i] == 1:
 			explored[i] = 1
+		exp_n += explored[i]
+	_explored_count = exp_n
 	fog_version += 1
+	_explored_count_ver = fog_version
