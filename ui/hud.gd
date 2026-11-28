@@ -14,8 +14,8 @@ signal save_slot_requested(slot: int)
 signal load_slot_requested(slot: int)
 signal options_changed
 
-const MINI := 184.0
-const TACT_SIZE := 600.0
+const MINI := 180.0
+const TACT_SIZE := 480.0
 
 var world: World
 var view: WorldView
@@ -37,10 +37,19 @@ var _pause_tag: Label
 var _portraits: VBoxContainer
 var _portrait_nodes: Array = []
 var _hotbar_buttons: Array[Button] = []
+var _cat_btn: Button
 var _upgrade_btn: Button
 var _demolish_btn: Button
+var _rep_btn: Button
+var _hold_btn: Button
+var _base_btn: Button
+var _equip_btn: Button
+var _map_btn: Button
+var _help_btn: Button
 var _build_panel: PanelContainer
 var _build_cat := "todas"
+var _build_cat_btns := {}
+var _build_scroll: ScrollContainer
 var _build_list: VBoxContainer
 var _alerts: VBoxContainer
 var _alert_items: Array = []     # {label, t}
@@ -53,9 +62,11 @@ var _tact_panel: PanelContainer
 var _tact_canvas: Control
 var _tact_tip: Label
 var _comm_panel: PanelContainer
+var _comm_scroll: ScrollContainer
 var _comm_box: VBoxContainer
 var _comm_idx := -1
 var _equip_panel: PanelContainer
+var _equip_scroll: ScrollContainer
 var _equip_box: VBoxContainer
 var _equip_sig := ""
 var _help_panel: PanelContainer
@@ -79,33 +90,46 @@ func setup(w: World, v: WorldView) -> void:
 	world.community_updated.connect(func(idx: int):
 		if _comm_panel.visible and idx == _comm_idx:
 			_refresh_community())
-	view.equipment_toggled.connect(func():
-		var want := not _equip_panel.visible
-		if want:
-			_close_toggle_panels(_equip_panel)
-			_equip_sig = ""
-		_equip_panel.visible = want)
-	view.help_toggled.connect(func():
-		var want := not _help_panel.visible
-		if want:
-			_close_toggle_panels(_help_panel)
-			_help_lbl.text = _build_help_text()
-		_help_panel.visible = want)
-	view.build_menu_toggled.connect(func():
-		var want := not _build_panel.visible
-		if want:
-			_close_toggle_panels(_build_panel)
-			_refresh_build_catalog()
-		_build_panel.visible = want)
+	view.equipment_toggled.connect(_toggle_equip_panel)
+	view.help_toggled.connect(_toggle_help_panel)
+	view.build_menu_toggled.connect(_toggle_build_panel)
 	view.tactical_map_toggled.connect(_toggle_tactical_map)
 	view.community_clicked.connect(_open_community)
 	view.hotbar_changed.connect(_sync_hotbar)
+	options_changed.connect(_sync_shortcut_labels)
 	_sync_hotbar()
+	_sync_shortcut_labels()
 
 func _close_toggle_panels(except: Control = null) -> void:
 	for p in [_build_panel, _equip_panel, _help_panel, _tact_panel]:
 		if p != null and p != except:
 			p.visible = false
+
+func close_gameplay_modals() -> void:
+	_close_toggle_panels()
+	if _comm_panel != null:
+		_comm_panel.visible = false
+
+func _toggle_build_panel() -> void:
+	var want := not _build_panel.visible
+	if want:
+		_close_toggle_panels(_build_panel)
+		_refresh_build_catalog()
+	_build_panel.visible = want
+
+func _toggle_equip_panel() -> void:
+	var want := not _equip_panel.visible
+	if want:
+		_close_toggle_panels(_equip_panel)
+		_equip_sig = ""
+	_equip_panel.visible = want
+
+func _toggle_help_panel() -> void:
+	var want := not _help_panel.visible
+	if want:
+		_close_toggle_panels(_help_panel)
+		_help_lbl.text = _build_help_text()
+	_help_panel.visible = want
 
 func has_hard_modal() -> bool:
 	return _options_panel.visible or _slots_panel.visible or _comm_panel.visible or _defeat_overlay.visible
@@ -121,6 +145,8 @@ func close_top_modal() -> bool:
 	if _slots_panel.visible:
 		_slots_panel.visible = false
 		return true
+	if paused_menu:
+		return false
 	if _tact_panel.visible:
 		_tact_panel.visible = false
 		return true
@@ -161,11 +187,11 @@ func _build() -> void:
 
 	# Barra superior táctica
 	var top := PanelContainer.new()
-	top.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.92), Color(0.22, 0.30, 0.34, 0.92), 0, 5, 1))
+	top.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.92), Color(0.22, 0.30, 0.34, 0.92), 0, 4, 1))
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_root.add_child(top)
 	var hb := HBoxContainer.new()
-	hb.add_theme_constant_override("separation", 6)
+	hb.add_theme_constant_override("separation", 5)
 	top.add_child(hb)
 
 	for rpair in [
@@ -177,25 +203,25 @@ func _build() -> void:
 		var rk: String = str(rpair[0])
 		var rcol: Color = rpair[2]
 		var chip := PanelContainer.new()
-		chip.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.09, 0.11, 0.13, 0.95), Color(rcol.r, rcol.g, rcol.b, 0.55), 4, 3, 1))
+		chip.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.09, 0.11, 0.13, 0.95), Color(rcol.r, rcol.g, rcol.b, 0.55), 4, 2, 1))
 		var chb := HBoxContainer.new()
-		chb.add_theme_constant_override("separation", 4)
+		chb.add_theme_constant_override("separation", 3)
 		chip.add_child(chb)
 		var tag := Label.new()
 		tag.text = str(rpair[1])
-		tag.add_theme_font_size_override("font_size", 11)
+		tag.add_theme_font_size_override("font_size", 10)
 		tag.add_theme_color_override("font_color", rcol)
 		chb.add_child(tag)
 		var val := Label.new()
 		val.text = "0"
-		val.add_theme_font_size_override("font_size", 12)
-		val.custom_minimum_size = Vector2(26, 0)
+		val.add_theme_font_size_override("font_size", 11)
+		val.custom_minimum_size = Vector2(22, 0)
 		chb.add_child(val)
 		hb.add_child(chip)
 		_res_lbls[rk] = val
 
 	_day_label = Label.new()
-	_day_label.add_theme_font_size_override("font_size", 12)
+	_day_label.add_theme_font_size_override("font_size", 11)
 	hb.add_child(_day_label)
 
 	var sp := Control.new()
@@ -204,15 +230,15 @@ func _build() -> void:
 
 	var wbox := VBoxContainer.new()
 	wbox.add_theme_constant_override("separation", 2)
-	wbox.custom_minimum_size = Vector2(180, 0)
+	wbox.custom_minimum_size = Vector2(160, 0)
 	hb.add_child(wbox)
 	_wave_label = Label.new()
 	_wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_wave_label.add_theme_font_size_override("font_size", 12)
+	_wave_label.add_theme_font_size_override("font_size", 11)
 	wbox.add_child(_wave_label)
 	_wave_bar = ProgressBar.new()
 	_wave_bar.show_percentage = false
-	_wave_bar.custom_minimum_size = Vector2(176, 5)
+	_wave_bar.custom_minimum_size = Vector2(156, 4)
 	_wave_fill = GameTheme.panel_box(Color(0.38, 0.72, 0.85), Color(0.45, 0.8, 0.95), 2, 0, 0)
 	_wave_bar.add_theme_stylebox_override("fill", _wave_fill)
 	_wave_bar.add_theme_stylebox_override("background", GameTheme.panel_box(Color(0.05, 0.06, 0.08), Color(0.2, 0.25, 0.28), 2, 0, 1))
@@ -223,29 +249,28 @@ func _build() -> void:
 	hb.add_child(sp2)
 
 	_time_label = Label.new()
-	_time_label.add_theme_font_size_override("font_size", 12)
+	_time_label.add_theme_font_size_override("font_size", 11)
 	hb.add_child(_time_label)
 
-	var compact_n := GameTheme.btn_box(Color(0.12, 0.15, 0.18, 0.96), Color(0.26, 0.34, 0.38, 0.95), 4, 1, 5, 2)
-	var compact_h := GameTheme.btn_box(Color(0.18, 0.24, 0.26, 1.0), Color(0.42, 0.75, 0.58, 1.0), 4, 1, 5, 2)
+	var compact_n := GameTheme.btn_box(Color(0.12, 0.15, 0.18, 0.96), Color(0.26, 0.34, 0.38, 0.95), 4, 1, 4, 2)
+	var compact_h := GameTheme.btn_box(Color(0.18, 0.24, 0.26, 1.0), Color(0.42, 0.75, 0.58, 1.0), 4, 1, 4, 2)
 	var ctrl_row := HBoxContainer.new()
-	ctrl_row.add_theme_constant_override("separation", 3)
+	ctrl_row.add_theme_constant_override("separation", 2)
 	hb.add_child(ctrl_row)
 	_pause_btn = Button.new()
 	_pause_btn.text = "||"
-	_pause_btn.custom_minimum_size = Vector2(26, 24)
+	_pause_btn.custom_minimum_size = Vector2(24, 22)
 	_pause_btn.add_theme_font_size_override("font_size", 11)
 	_pause_btn.add_theme_stylebox_override("normal", compact_n)
 	_pause_btn.add_theme_stylebox_override("hover", compact_h)
-	_pause_btn.tooltip_text = "Pausa activa (Espacio)"
 	_pause_btn.pressed.connect(func(): pause_toggled.emit())
 	ctrl_row.add_child(_pause_btn)
 	for spd_val in [0.5, 1.0, 2.0, 4.0]:
 		var sv: float = float(spd_val)
 		var sb := Button.new()
 		sb.text = "x0.5" if sv < 1.0 else "x%d" % int(round(sv))
-		sb.custom_minimum_size = Vector2(30, 24)
-		sb.add_theme_font_size_override("font_size", 11)
+		sb.custom_minimum_size = Vector2(28, 22)
+		sb.add_theme_font_size_override("font_size", 10)
 		sb.add_theme_stylebox_override("normal", compact_n)
 		sb.add_theme_stylebox_override("hover", compact_h)
 		sb.pressed.connect(func(): speed_requested.emit(sv))
@@ -253,33 +278,19 @@ func _build() -> void:
 		_speed_btns[sv] = sb
 	var menu_b := Button.new()
 	menu_b.text = "Menú"
-	menu_b.custom_minimum_size = Vector2(46, 24)
-	menu_b.add_theme_font_size_override("font_size", 11)
+	menu_b.custom_minimum_size = Vector2(44, 22)
+	menu_b.add_theme_font_size_override("font_size", 10)
 	menu_b.add_theme_stylebox_override("normal", compact_n)
 	menu_b.add_theme_stylebox_override("hover", compact_h)
 	menu_b.tooltip_text = "Abrir menú de pausa / opciones / guardar (Esc)"
 	menu_b.pressed.connect(func(): menu_open_requested.emit())
 	ctrl_row.add_child(menu_b)
 
-	_pause_tag = Label.new()
-	_pause_tag.text = "PAUSA ACTIVA  (Espacio para continuar, podés dar órdenes)"
-	_pause_tag.add_theme_color_override("font_color", Color(1, 0.9, 0.3))
-	_pause_tag.add_theme_color_override("font_outline_color", Color.BLACK)
-	_pause_tag.add_theme_constant_override("outline_size", 6)
-	_top_center(_pause_tag, 44)
-	_root.add_child(_pause_tag)
-
-	_flash_label = Label.new()
-	_flash_label.add_theme_color_override("font_color", Color(1, 0.6, 0.5))
-	_flash_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_flash_label.add_theme_constant_override("outline_size", 6)
-	_top_center(_flash_label, 74)
-	_root.add_child(_flash_label)
-
 	# Retratos
 	_portraits = VBoxContainer.new()
-	_portraits.position = Vector2(8, 48)
-	_portraits.custom_minimum_size = Vector2(280, 0)
+	_portraits.position = Vector2(8, 42)
+	_portraits.custom_minimum_size = Vector2(276, 0)
+	_portraits.add_theme_constant_override("separation", 3)
 	_portraits.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_portraits)
 
@@ -289,42 +300,39 @@ func _build() -> void:
 	_alerts.anchor_right = 1.0
 	_alerts.offset_left = -330.0
 	_alerts.offset_right = -10.0
-	_alerts.offset_top = 48.0
+	_alerts.offset_top = 42.0
 	_alerts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_alerts)
 
 	# Barra rápida de construcción (hotbar configurable 1-9 + acciones tácticas)
 	var bar := PanelContainer.new()
-	bar.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.90), Color(0.22, 0.30, 0.34, 0.92), 6, 5, 1))
+	bar.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.90), Color(0.22, 0.30, 0.34, 0.92), 6, 4, 1))
 	bar.anchor_top = 1.0
 	bar.anchor_bottom = 1.0
 	bar.offset_left = 8.0
-	bar.offset_top = -56.0
+	bar.offset_top = -50.0
 	bar.offset_bottom = -6.0
 	_root.add_child(bar)
-	var hb_n := GameTheme.btn_box(Color(0.115, 0.145, 0.172, 0.96), Color(0.24, 0.32, 0.36, 0.95), 4, 1, 4, 3)
-	var hb_h := GameTheme.btn_box(Color(0.16, 0.215, 0.235, 0.98), Color(0.42, 0.72, 0.56, 1.0), 4, 1, 4, 3)
-	var hb_p := GameTheme.btn_box(Color(0.18, 0.31, 0.24, 1.0), Color(0.45, 0.92, 0.62, 1.0), 4, 2, 4, 3)
+	var hb_n := GameTheme.btn_box(Color(0.115, 0.145, 0.172, 0.96), Color(0.24, 0.32, 0.36, 0.95), 4, 1, 3, 2)
+	var hb_h := GameTheme.btn_box(Color(0.16, 0.215, 0.235, 0.98), Color(0.42, 0.72, 0.56, 1.0), 4, 1, 3, 2)
+	var hb_p := GameTheme.btn_box(Color(0.18, 0.31, 0.24, 1.0), Color(0.45, 0.92, 0.62, 1.0), 4, 2, 3, 2)
 	var bb := HBoxContainer.new()
 	bb.add_theme_constant_override("separation", 2)
 	bar.add_child(bb)
-	var cat_btn := Button.new()
-	cat_btn.text = "G Piezas"
-	cat_btn.custom_minimum_size = Vector2(52, 40)
-	cat_btn.add_theme_font_size_override("font_size", 10)
-	cat_btn.add_theme_stylebox_override("normal", hb_n)
-	cat_btn.add_theme_stylebox_override("hover", hb_h)
-	cat_btn.tooltip_text = "Abrir menú completo de construcción (G o Tab)"
-	cat_btn.pressed.connect(func():
-		_build_panel.visible = not _build_panel.visible
-		if _build_panel.visible:
-			_refresh_build_catalog())
-	bb.add_child(cat_btn)
+	_cat_btn = Button.new()
+	_cat_btn.toggle_mode = true
+	_cat_btn.custom_minimum_size = Vector2(46, 36)
+	_cat_btn.add_theme_font_size_override("font_size", 9)
+	_cat_btn.add_theme_stylebox_override("normal", hb_n)
+	_cat_btn.add_theme_stylebox_override("hover", hb_h)
+	_cat_btn.add_theme_stylebox_override("pressed", hb_p)
+	_cat_btn.pressed.connect(_toggle_build_panel)
+	bb.add_child(_cat_btn)
 	for slot in 9:
 		var b := Button.new()
 		b.toggle_mode = true
-		b.custom_minimum_size = Vector2(50, 40)
-		b.add_theme_font_size_override("font_size", 10)
+		b.custom_minimum_size = Vector2(46, 36)
+		b.add_theme_font_size_override("font_size", 9)
 		b.add_theme_stylebox_override("normal", hb_n)
 		b.add_theme_stylebox_override("hover", hb_h)
 		b.add_theme_stylebox_override("pressed", hb_p)
@@ -333,97 +341,88 @@ func _build() -> void:
 		_hotbar_buttons.append(b)
 	_upgrade_btn = Button.new()
 	_upgrade_btn.toggle_mode = true
-	_upgrade_btn.text = "U Mejorar"
-	_upgrade_btn.custom_minimum_size = Vector2(54, 40)
-	_upgrade_btn.add_theme_font_size_override("font_size", 10)
+	_upgrade_btn.custom_minimum_size = Vector2(48, 36)
+	_upgrade_btn.add_theme_font_size_override("font_size", 9)
 	_upgrade_btn.add_theme_stylebox_override("normal", hb_n)
 	_upgrade_btn.add_theme_stylebox_override("hover", hb_h)
 	_upgrade_btn.add_theme_stylebox_override("pressed", hb_p)
-	_upgrade_btn.tooltip_text = "Mejorar bloque/barricada/puerta/trampa en sitio (Madera -> Hormigón -> Metal)"
 	_upgrade_btn.pressed.connect(func(): view.set_upgrade_mode(not view.upgrade_mode))
 	bb.add_child(_upgrade_btn)
 	_demolish_btn = Button.new()
 	_demolish_btn.toggle_mode = true
-	_demolish_btn.text = "X Demoler"
-	_demolish_btn.custom_minimum_size = Vector2(54, 40)
-	_demolish_btn.add_theme_font_size_override("font_size", 10)
+	_demolish_btn.custom_minimum_size = Vector2(48, 36)
+	_demolish_btn.add_theme_font_size_override("font_size", 9)
 	_demolish_btn.add_theme_stylebox_override("normal", hb_n)
 	_demolish_btn.add_theme_stylebox_override("hover", hb_h)
 	_demolish_btn.add_theme_stylebox_override("pressed", hb_p)
-	_demolish_btn.tooltip_text = "Demoler pieza (devuelve 50% de materiales según vida, 100% en obra)"
 	_demolish_btn.pressed.connect(func(): view.set_demolish(not view.demolish))
 	bb.add_child(_demolish_btn)
-	var rep := Button.new()
-	rep.text = "V Reparar"
-	rep.custom_minimum_size = Vector2(52, 40)
-	rep.add_theme_font_size_override("font_size", 10)
-	rep.add_theme_stylebox_override("normal", hb_n)
-	rep.add_theme_stylebox_override("hover", hb_h)
-	rep.tooltip_text = "Reparar en cadena todas las piezas dañadas de la base (V)"
-	rep.pressed.connect(func(): view.repair_damaged_selected())
-	bb.add_child(rep)
-	var hold_b := Button.new()
-	hold_b.text = "K Guardia"
-	hold_b.custom_minimum_size = Vector2(52, 40)
-	hold_b.add_theme_font_size_override("font_size", 10)
-	hold_b.add_theme_stylebox_override("normal", hb_n)
-	hold_b.add_theme_stylebox_override("hover", hb_h)
-	hold_b.tooltip_text = "Mantener posición sin retroceder / bajar de torre (K)"
-	hold_b.pressed.connect(func(): view.hold_selected())
-	bb.add_child(hold_b)
-	var base_b := Button.new()
-	base_b.text = "B Base"
-	base_b.custom_minimum_size = Vector2(42, 40)
-	base_b.add_theme_font_size_override("font_size", 10)
-	base_b.add_theme_stylebox_override("normal", hb_n)
-	base_b.add_theme_stylebox_override("hover", hb_h)
-	base_b.tooltip_text = "Alternar cámara entre Base Central y Puestos Avanzados (B)"
-	base_b.pressed.connect(func(): view.cycle_base_focus())
-	bb.add_child(base_b)
-	var eq := Button.new()
-	eq.text = "E Equipo"
-	eq.custom_minimum_size = Vector2(48, 40)
-	eq.add_theme_font_size_override("font_size", 10)
-	eq.add_theme_stylebox_override("normal", hb_n)
-	eq.add_theme_stylebox_override("hover", hb_h)
-	eq.tooltip_text = "Equipo, inventario y Banco de munición (E)"
-	eq.pressed.connect(func():
-		_equip_panel.visible = not _equip_panel.visible
-		if _equip_panel.visible:
-			_equip_sig = "")
-	bb.add_child(eq)
-	var map_b := Button.new()
-	map_b.text = "T Mapa"
-	map_b.custom_minimum_size = Vector2(44, 40)
-	map_b.add_theme_font_size_override("font_size", 10)
-	map_b.add_theme_stylebox_override("normal", hb_n)
-	map_b.add_theme_stylebox_override("hover", hb_h)
-	map_b.tooltip_text = "Abrir mapa táctico completo (T)"
-	map_b.pressed.connect(_toggle_tactical_map)
-	bb.add_child(map_b)
-	var hp := Button.new()
-	hp.text = "H Ayuda"
-	hp.custom_minimum_size = Vector2(46, 40)
-	hp.add_theme_font_size_override("font_size", 10)
-	hp.add_theme_stylebox_override("normal", hb_n)
-	hp.add_theme_stylebox_override("hover", hb_h)
-	hp.pressed.connect(func():
-		_help_panel.visible = not _help_panel.visible
-		if _help_panel.visible:
-			_help_lbl.text = _build_help_text())
-	bb.add_child(hp)
+	_rep_btn = Button.new()
+	_rep_btn.custom_minimum_size = Vector2(48, 36)
+	_rep_btn.add_theme_font_size_override("font_size", 9)
+	_rep_btn.add_theme_stylebox_override("normal", hb_n)
+	_rep_btn.add_theme_stylebox_override("hover", hb_h)
+	_rep_btn.pressed.connect(func(): view.repair_damaged_selected())
+	bb.add_child(_rep_btn)
+	_hold_btn = Button.new()
+	_hold_btn.custom_minimum_size = Vector2(46, 36)
+	_hold_btn.add_theme_font_size_override("font_size", 9)
+	_hold_btn.add_theme_stylebox_override("normal", hb_n)
+	_hold_btn.add_theme_stylebox_override("hover", hb_h)
+	_hold_btn.pressed.connect(func(): view.hold_selected())
+	bb.add_child(_hold_btn)
+	_base_btn = Button.new()
+	_base_btn.custom_minimum_size = Vector2(40, 36)
+	_base_btn.add_theme_font_size_override("font_size", 9)
+	_base_btn.add_theme_stylebox_override("normal", hb_n)
+	_base_btn.add_theme_stylebox_override("hover", hb_h)
+	_base_btn.pressed.connect(func(): view.cycle_base_focus())
+	bb.add_child(_base_btn)
+	_equip_btn = Button.new()
+	_equip_btn.toggle_mode = true
+	_equip_btn.custom_minimum_size = Vector2(44, 36)
+	_equip_btn.add_theme_font_size_override("font_size", 9)
+	_equip_btn.add_theme_stylebox_override("normal", hb_n)
+	_equip_btn.add_theme_stylebox_override("hover", hb_h)
+	_equip_btn.add_theme_stylebox_override("pressed", hb_p)
+	_equip_btn.pressed.connect(_toggle_equip_panel)
+	bb.add_child(_equip_btn)
+	_map_btn = Button.new()
+	_map_btn.toggle_mode = true
+	_map_btn.custom_minimum_size = Vector2(42, 36)
+	_map_btn.add_theme_font_size_override("font_size", 9)
+	_map_btn.add_theme_stylebox_override("normal", hb_n)
+	_map_btn.add_theme_stylebox_override("hover", hb_h)
+	_map_btn.add_theme_stylebox_override("pressed", hb_p)
+	_map_btn.pressed.connect(_toggle_tactical_map)
+	bb.add_child(_map_btn)
+	_help_btn = Button.new()
+	_help_btn.toggle_mode = true
+	_help_btn.custom_minimum_size = Vector2(44, 36)
+	_help_btn.add_theme_font_size_override("font_size", 9)
+	_help_btn.add_theme_stylebox_override("normal", hb_n)
+	_help_btn.add_theme_stylebox_override("hover", hb_h)
+	_help_btn.add_theme_stylebox_override("pressed", hb_p)
+	_help_btn.pressed.connect(_toggle_help_panel)
+	bb.add_child(_help_btn)
 
 	_info_label = Label.new()
 	_info_label.anchor_left = 0.0
 	_info_label.anchor_right = 1.0
 	_info_label.anchor_top = 1.0
 	_info_label.anchor_bottom = 1.0
-	_info_label.offset_top = -112.0
-	_info_label.offset_bottom = -66.0
+	_info_label.offset_left = 10.0
+	_info_label.offset_right = -MINI - 26.0
+	_info_label.offset_top = -104.0
+	_info_label.offset_bottom = -54.0
 	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_info_label.clip_text = true
+	_info_label.add_theme_font_size_override("font_size", 12)
 	_info_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_info_label.add_theme_constant_override("outline_size", 5)
 	_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_info_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	_root.add_child(_info_label)
 
 	_hint_label = Label.new()
@@ -433,12 +432,12 @@ func _build() -> void:
 	_hint_label.anchor_bottom = 1.0
 	_hint_label.offset_left = -330.0
 	_hint_label.offset_right = -10.0
-	_hint_label.offset_top = -MINI - 108.0
+	_hint_label.offset_top = -MINI - 110.0
 	_hint_label.offset_bottom = -MINI - 44.0
 	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-	_hint_label.add_theme_font_size_override("font_size", 13)
+	_hint_label.add_theme_font_size_override("font_size", 12)
 	_hint_label.add_theme_color_override("font_color", Color(0.8, 0.95, 1.0))
 	_hint_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_hint_label.add_theme_constant_override("outline_size", 5)
@@ -478,6 +477,7 @@ func _build() -> void:
 	_root.add_child(mini_frame)
 	_mini = Control.new()
 	_mini.custom_minimum_size = Vector2(MINI, MINI)
+	_mini.clip_contents = true
 	_mini.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_mini.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_mini.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -490,7 +490,7 @@ func _build() -> void:
 	_build_panel = PanelContainer.new()
 	_build_panel.add_theme_stylebox_override("panel", _panel_style(0.95))
 	_build_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_build_panel.custom_minimum_size = Vector2(820, 480)
+	_build_panel.custom_minimum_size = Vector2(800, 460)
 	_build_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_build_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_build_panel.visible = false
@@ -500,8 +500,8 @@ func _build() -> void:
 	var bhdr := HBoxContainer.new()
 	bvb.add_child(bhdr)
 	var btitle := Label.new()
-	btitle.text = "MENÚ DE CONSTRUCCIÓN (G / Tab) — 3 materiales, focos y banco de munición"
-	btitle.add_theme_font_size_override("font_size", 18)
+	btitle.text = "MENÚ DE CONSTRUCCIÓN — 3 materiales, focos y banco de munición"
+	btitle.add_theme_font_size_override("font_size", 17)
 	btitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bhdr.add_child(btitle)
 	var bclose := Button.new()
@@ -511,29 +511,34 @@ func _build() -> void:
 	var btabs := HBoxContainer.new()
 	btabs.add_theme_constant_override("separation", 6)
 	bvb.add_child(btabs)
+	_build_cat_btns.clear()
 	for cat_pair in [["todas", "Todas"], ["bloques", "Bloques"], ["barricadas", "Barricadas"], ["puertas", "Puertas"], ["trampas", "Trampas"], ["defensas", "Defensas"], ["produccion", "Producción"]]:
 		var cat_id: String = str(cat_pair[0])
 		var cb := Button.new()
+		cb.toggle_mode = true
 		cb.text = str(cat_pair[1])
 		cb.pressed.connect(func():
 			_build_cat = cat_id
+			_build_scroll.scroll_vertical = 0
 			_refresh_build_catalog())
 		btabs.add_child(cb)
-	var bsc := ScrollContainer.new()
-	bsc.custom_minimum_size = Vector2(800, 390)
-	bsc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	bvb.add_child(bsc)
+		_build_cat_btns[cat_id] = cb
+	_build_scroll = ScrollContainer.new()
+	_build_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_build_scroll.custom_minimum_size = Vector2(780, 360)
+	_build_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bvb.add_child(_build_scroll)
 	_build_list = VBoxContainer.new()
 	_build_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_build_list.add_theme_constant_override("separation", 6)
-	bsc.add_child(_build_list)
+	_build_scroll.add_child(_build_list)
 	_root.add_child(_build_panel)
 
 	# Mapa táctico completo (T)
 	_tact_panel = PanelContainer.new()
 	_tact_panel.add_theme_stylebox_override("panel", _panel_style(0.96))
 	_tact_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_tact_panel.custom_minimum_size = Vector2(TACT_SIZE + 28, TACT_SIZE + 84)
+	_tact_panel.custom_minimum_size = Vector2(TACT_SIZE + 28, TACT_SIZE + 76)
 	_tact_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_tact_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_tact_panel.visible = false
@@ -543,8 +548,8 @@ func _build() -> void:
 	var thdr := HBoxContainer.new()
 	tvb.add_child(thdr)
 	var ttitle := Label.new()
-	ttitle.text = "MAPA TÁCTICO (T para cerrar · clic para mover cámara)"
-	ttitle.add_theme_font_size_override("font_size", 16)
+	ttitle.text = "MAPA TÁCTICO (clic para mover cámara)"
+	ttitle.add_theme_font_size_override("font_size", 15)
 	ttitle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	thdr.add_child(ttitle)
 	_tact_tip = Label.new()
@@ -556,15 +561,17 @@ func _build() -> void:
 	thdr.add_child(tclose)
 	_tact_canvas = Control.new()
 	_tact_canvas.custom_minimum_size = Vector2(TACT_SIZE, TACT_SIZE)
+	_tact_canvas.clip_contents = true
 	_tact_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
 	_tact_canvas.draw.connect(_draw_tactical_map)
 	_tact_canvas.gui_input.connect(_on_tactical_input)
 	_tact_canvas.mouse_exited.connect(func(): _tact_tip.text = "")
 	tvb.add_child(_tact_canvas)
 	var tleg := Label.new()
-	tleg.text = "Edificios dorados: botín listo · Edificios grises: vacíos · Cuadro amarillo: Base · Celeste: Puestos · Verde/Ámbar/Rojo: Comunidades"
-	tleg.add_theme_font_size_override("font_size", 11)
+	tleg.text = "Edificios dorados: botín · Grises: vacíos · Cuadro amarillo: Base · Celeste: Puestos · Verde/Ámbar/Rojo: Comunidades"
+	tleg.add_theme_font_size_override("font_size", 10)
 	tleg.add_theme_color_override("font_color", Color(0.8, 0.84, 0.86))
+	tleg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tvb.add_child(tleg)
 	_root.add_child(_tact_panel)
 
@@ -572,31 +579,38 @@ func _build() -> void:
 	_comm_panel = PanelContainer.new()
 	_comm_panel.add_theme_stylebox_override("panel", _panel_style(0.95))
 	_comm_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_comm_panel.custom_minimum_size = Vector2(520, 360)
+	_comm_panel.custom_minimum_size = Vector2(540, 360)
 	_comm_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_comm_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_comm_panel.visible = false
+	_comm_scroll = ScrollContainer.new()
+	_comm_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_comm_scroll.custom_minimum_size = Vector2(520, 340)
+	_comm_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_comm_panel.add_child(_comm_scroll)
 	_comm_box = VBoxContainer.new()
+	_comm_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_comm_box.add_theme_constant_override("separation", 8)
-	_comm_panel.add_child(_comm_box)
+	_comm_scroll.add_child(_comm_box)
 	_root.add_child(_comm_panel)
 
 	# Equipo y fabricación de munición
 	_equip_panel = PanelContainer.new()
 	_equip_panel.add_theme_stylebox_override("panel", _panel_style(0.95))
 	_equip_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	_equip_panel.custom_minimum_size = Vector2(580, 480)
+	_equip_panel.custom_minimum_size = Vector2(620, 470)
 	_equip_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_equip_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_equip_panel.visible = false
-	var esc := ScrollContainer.new()
-	esc.custom_minimum_size = Vector2(560, 460)
-	esc.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_equip_panel.add_child(esc)
+	_equip_scroll = ScrollContainer.new()
+	_equip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_equip_scroll.custom_minimum_size = Vector2(600, 450)
+	_equip_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_equip_panel.add_child(_equip_scroll)
 	_equip_box = VBoxContainer.new()
 	_equip_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_equip_box.add_theme_constant_override("separation", 6)
-	esc.add_child(_equip_box)
+	_equip_scroll.add_child(_equip_box)
 	_root.add_child(_equip_panel)
 
 	# Ayuda
@@ -621,15 +635,32 @@ func _build() -> void:
 	help_hdr.add_child(help_cls)
 	var hl := Label.new()
 	hl.text = _build_help_text()
-	hl.add_theme_font_size_override("font_size", 14)
+	hl.add_theme_font_size_override("font_size", 13)
+	hl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_help_lbl = hl
 	var sc := ScrollContainer.new()
-	sc.custom_minimum_size = Vector2(780, 460)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.custom_minimum_size = Vector2(760, 450)
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.add_child(hl)
 	help_vb.add_child(sc)
 	_help_panel.visible = false
 	_root.add_child(_help_panel)
+
+	_pause_tag = Label.new()
+	_pause_tag.add_theme_color_override("font_color", Color(1, 0.9, 0.3))
+	_pause_tag.add_theme_color_override("font_outline_color", Color.BLACK)
+	_pause_tag.add_theme_constant_override("outline_size", 6)
+	_top_center(_pause_tag, 42)
+	_root.add_child(_pause_tag)
+
+	_flash_label = Label.new()
+	_flash_label.add_theme_color_override("font_color", Color(1, 0.6, 0.5))
+	_flash_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_flash_label.add_theme_constant_override("outline_size", 6)
+	_top_center(_flash_label, 68)
+	_root.add_child(_flash_label)
 
 	_menu_overlay = _make_overlay("PAUSA", [
 		["Continuar", func(): resume_requested.emit()],
@@ -670,6 +701,8 @@ func _build() -> void:
 		["Menú principal", func(): menu_requested.emit()],
 	])
 	_defeat_label = _defeat_overlay.get_meta("body")
+	_defeat_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	(_defeat_label.get_parent() as VBoxContainer).custom_minimum_size = Vector2(440, 0)
 
 func _top_center(l: Label, y: float) -> void:
 	l.anchor_left = 0.5
@@ -791,7 +824,7 @@ func _piece_tooltip(d: Dictionary) -> String:
 	if d.has("radio_luz"):
 		s += "\nIlumina radio %d durante la noche" % int(d["radio_luz"])
 	if d.get("desbloquea_craft_municion", false):
-		s += "\nPermite fabricar munición en el menú Equipo (E)"
+		s += "\nPermite fabricar munición en el menú Equipo (%s)" % GameSettings.key_name("equip")
 	if d.has("produce"):
 		s += "\nProduce %s cada %ds" % [d["produce"].keys()[0], d["intervalo_produccion"]]
 	return s
@@ -809,7 +842,7 @@ func _on_alert(text: String, level: int) -> void:
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_alerts.add_child(l)
 	_alert_items.append({"label": l, "t": 7.0})
-	while _alert_items.size() > 6:
+	while _alert_items.size() > 5:
 		var old: Dictionary = _alert_items.pop_front()
 		old["label"].queue_free()
 
@@ -819,6 +852,10 @@ func _stats_summary() -> String:
 		world.day_number(), world.clock_string(), secs / 60, secs % 60, world.wave_n, world.swarm.kills, world.swarm.trap_kills, world.explored_percent(), world.founded_count(), int(round(world.progress()))]
 
 func _on_defeated(reason: String) -> void:
+	paused_menu = false
+	close_gameplay_modals()
+	_slots_panel.visible = false
+	_options_panel.visible = false
 	_defeat_label.text = "%s\n\n%s" % [reason, _stats_summary()]
 	_defeat_overlay.visible = true
 	call_deferred("_append_defeat_records", reason)
@@ -903,19 +940,22 @@ func _process(delta: float) -> void:
 ## Sugerencia contextual de qué hacer ahora.
 func _hint() -> String:
 	var r: Dictionary = world.reserve
+	var k_build := GameSettings.key_name("build_menu")
+	var k_rep := GameSettings.key_name("repair")
+	var k_map := GameSettings.key_name("tactical_map")
 	if world.is_starving():
-		return "Objetivo: ¡sin comida o agua! Saqueá supermercados o construí un huerto y un pozo (menú G)."
+		return "Objetivo: ¡sin comida o agua! Saqueá supermercados o construí un huerto y un pozo (menú %s)." % k_build
 	if world.wave_countdown() <= world.warning_time():
-		return "Objetivo: oleada inminente. Volvé a la base, repará muros (V) y ocupá la torre."
+		return "Objetivo: oleada inminente. Volvé a la base, repará muros (%s) y ocupá la torre." % k_rep
 	if world.is_night():
-		return "Objetivo: es de noche. Mantené a tu grupo cerca de la base o construí un Foco de luz (G -> Defensas)."
+		return "Objetivo: es de noche. Mantené a tu grupo cerca de la base o construí un Foco de luz (%s -> Defensas)." % k_build
 	if r.get("materiales", 0) < 20:
 		return "Objetivo: pocos materiales. Saqueá las cajas amarillas de las casas y talleres, y volvé a la base."
 	if world.alive_chars().size() < 3 and world.recruits.any(func(x): return not x["taken"]):
 		return "Objetivo: hay supervivientes en el mapa; reclutalos con clic derecho (25 materiales)."
 	if world.founded_count() == 0 and world.explored_percent() > 6.0:
 		return "Objetivo: fundá un puesto avanzado en una bandera azul (clic derecho, zona sin zombies)."
-	return "Objetivo: reforzá defensas (G), visitá comunidades en el mapa (T) o armá un Banco de munición."
+	return "Objetivo: reforzá defensas (%s), visitá comunidades en el mapa (%s) o armá un Banco de munición." % [k_build, k_map]
 
 func _update_alerts(delta: float) -> void:
 	for it in _alert_items.duplicate():
@@ -951,12 +991,15 @@ func _update_portraits() -> void:
 		var is_pilot := c.alive and i == view.controlled_id
 		var sel := view.selected.has(i)
 		var is_follower := c.alive and not is_pilot and c.follow_id == view.controlled_id
-		var tag := " [PRINCIPAL]" if is_pilot else (" [SIGUIENDO]" if is_follower else (" (muerto)" if not c.alive else ""))
+		var tag := " ★" if is_pilot else (" (muerto)" if not c.alive else "")
 		p["name"].text = "F%d %s%s" % [i + 1, c.char_name, tag]
 		var enc_txt := " · CARGADO" if world.is_encumbered(c) else ""
 		var fat_pct := int(round(100.0 * c.fatigue / maxf(c.max_stamina, 1.0)))
 		var fat_txt := " · Fat %d%%" % fat_pct if fat_pct >= 8 else ""
-		p["info"].text = "%s%s%s · Def %d%s%s%s%s" % [wname, ammo_txt, arm_txt, c.manejo_defensas, (" · " + order) if order != "" else "", q_txt, enc_txt, fat_txt]
+		var info_txt := "%s%s%s · Def %d%s%s%s%s" % [wname, ammo_txt, arm_txt, c.manejo_defensas, (" · " + order) if order != "" else "", q_txt, enc_txt, fat_txt]
+		p["info"].text = info_txt
+		var full_role := "Personaje principal" if is_pilot else ("Escoltando al principal" if is_follower else ("Caído" if not c.alive else "Disponible (clic para controlar)"))
+		p["box"].tooltip_text = "F%d %s — %s\n%s" % [i + 1, c.char_name, full_role, info_txt]
 		p["bar"].max_value = c.max_hp
 		p["bar"].value = c.hp
 		p["hp_txt"].text = "%d/%d" % [int(ceil(c.hp)), int(round(c.max_hp))]
@@ -982,7 +1025,7 @@ func _update_portraits() -> void:
 		hb.visible = c.alive and c.hp < c.max_hp - 0.5
 		hb.disabled = world.reserve.get("medicina", 0) < 1
 		p["box"].modulate = Color(1, 1, 1, 1.0 if c.alive else 0.4)
-		var sb := _panel_style(0.88)
+		var sb := GameTheme.panel_box(Color(0.068, 0.084, 0.10, 0.88), Color(0.22, 0.30, 0.34, 0.92), 6, 5, 1)
 		if is_pilot:
 			sb.border_color = Color(1.0, 0.84, 0.28)
 			sb.set_border_width_all(2)
@@ -993,7 +1036,7 @@ func _update_portraits() -> void:
 
 func _add_portrait(i: int) -> void:
 	var box := PanelContainer.new()
-	box.custom_minimum_size = Vector2(280, 0)
+	box.custom_minimum_size = Vector2(276, 0)
 	box.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and world.chars[i].alive:
 			if e.shift_pressed:
@@ -1001,7 +1044,7 @@ func _add_portrait(i: int) -> void:
 			else:
 				view.focus_principal(i))
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 3)
+	vb.add_theme_constant_override("separation", 2)
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	box.add_child(vb)
 	var hdr := HBoxContainer.new()
@@ -1010,32 +1053,35 @@ func _add_portrait(i: int) -> void:
 	vb.add_child(hdr)
 	var name_l := Label.new()
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	name_l.clip_text = true
+	name_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	name_l.add_theme_font_size_override("font_size", 12)
 	name_l.add_theme_color_override("font_color", WorldView.CHAR_COLORS[i % 6])
 	name_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hdr.add_child(name_l)
 	var follow_b := Button.new()
 	follow_b.text = "Seguir"
-	follow_b.custom_minimum_size = Vector2(62, 22)
+	follow_b.custom_minimum_size = Vector2(58, 20)
 	follow_b.add_theme_font_size_override("font_size", 10)
 	follow_b.pressed.connect(func(): view.toggle_follower(i))
 	hdr.add_child(follow_b)
 	var combat_b := Button.new()
 	combat_b.text = "Dist."
-	combat_b.custom_minimum_size = Vector2(42, 22)
+	combat_b.custom_minimum_size = Vector2(40, 20)
 	combat_b.add_theme_font_size_override("font_size", 10)
 	combat_b.pressed.connect(func():
 		world.cmd_set_prefer_melee(i, not world.chars[i].prefer_melee))
 	hdr.add_child(combat_b)
 	var heal_b := Button.new()
 	heal_b.text = "+ Med"
-	heal_b.custom_minimum_size = Vector2(48, 22)
+	heal_b.custom_minimum_size = Vector2(44, 20)
 	heal_b.add_theme_font_size_override("font_size", 10)
 	heal_b.tooltip_text = "Curar con medicina (+50 HP)"
 	heal_b.pressed.connect(func(): view._report(world.cmd_heal(i)))
 	hdr.add_child(heal_b)
 	var bar := ProgressBar.new()
 	bar.show_percentage = false
-	bar.custom_minimum_size = Vector2(0, 14)
+	bar.custom_minimum_size = Vector2(0, 12)
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = Color(0.28, 0.82, 0.36)
 	fill.set_corner_radius_all(3)
@@ -1049,7 +1095,7 @@ func _add_portrait(i: int) -> void:
 	hp_txt.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hp_txt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hp_txt.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hp_txt.add_theme_font_size_override("font_size", 10)
+	hp_txt.add_theme_font_size_override("font_size", 9)
 	hp_txt.add_theme_color_override("font_outline_color", Color.BLACK)
 	hp_txt.add_theme_constant_override("outline_size", 4)
 	hp_txt.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1057,7 +1103,7 @@ func _add_portrait(i: int) -> void:
 	vb.add_child(bar)
 	var stam := ProgressBar.new()
 	stam.show_percentage = false
-	stam.custom_minimum_size = Vector2(0, 5)
+	stam.custom_minimum_size = Vector2(0, 4)
 	var sfill := StyleBoxFlat.new()
 	sfill.bg_color = Color(0.28, 0.78, 0.94)
 	sfill.set_corner_radius_all(2)
@@ -1078,7 +1124,9 @@ func _add_portrait(i: int) -> void:
 	stam.add_child(stam_fat)
 	vb.add_child(stam)
 	var info := Label.new()
-	info.add_theme_font_size_override("font_size", 11)
+	info.clip_text = true
+	info.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	info.add_theme_font_size_override("font_size", 10)
 	info.add_theme_color_override("font_color", Color(0.78, 0.83, 0.85))
 	info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(info)
@@ -1091,6 +1139,46 @@ func _short_piece_name(d: Dictionary) -> String:
 	n = n.replace("hormigon", "horm.").replace("madera", "mad.").replace("Alambre de puas", "Alambre").replace("Banco de municion", "Munición").replace("Foco de luz", "Foco")
 	return n
 
+func _short_key(act: String) -> String:
+	var k := GameSettings.key_name(act)
+	if k == "Space":
+		return "Esp"
+	if k.length() > 4:
+		return k.substr(0, 4)
+	return k
+
+func _sync_shortcut_labels() -> void:
+	var k_pause := GameSettings.key_name("pause")
+	var k_build := GameSettings.key_name("build_menu")
+	var k_upg := GameSettings.key_name("upgrade")
+	var k_dem := GameSettings.key_name("demolish")
+	var k_rep := GameSettings.key_name("repair")
+	var k_hold := GameSettings.key_name("hold")
+	var k_base := GameSettings.key_name("cycle_base")
+	var k_eq := GameSettings.key_name("equip")
+	var k_map := GameSettings.key_name("tactical_map")
+	var k_help := GameSettings.key_name("help")
+	_pause_btn.tooltip_text = "Pausa activa (%s)" % k_pause
+	_pause_tag.text = "PAUSA ACTIVA  (%s para continuar, podés dar órdenes)" % k_pause
+	_cat_btn.text = "%s\nPiezas" % _short_key("build_menu")
+	_cat_btn.tooltip_text = "Abrir menú completo de construcción (%s o Tab)" % k_build
+	_upgrade_btn.text = "%s\nMejorar" % _short_key("upgrade")
+	_upgrade_btn.tooltip_text = "Mejorar bloque/barricada/puerta/trampa en sitio (%s) — Madera -> Hormigón -> Metal" % k_upg
+	_demolish_btn.text = "%s\nDemoler" % _short_key("demolish")
+	_demolish_btn.tooltip_text = "Demoler pieza (%s) — devuelve 50%% de materiales según vida, 100%% en obra" % k_dem
+	_rep_btn.text = "%s\nReparar" % _short_key("repair")
+	_rep_btn.tooltip_text = "Reparar en cadena todas las piezas dañadas de la base (%s)" % k_rep
+	_hold_btn.text = "%s\nGuardia" % _short_key("hold")
+	_hold_btn.tooltip_text = "Mantener posición sin retroceder / bajar de torre (%s)" % k_hold
+	_base_btn.text = "%s\nBase" % _short_key("cycle_base")
+	_base_btn.tooltip_text = "Alternar cámara entre Base Central y Puestos Avanzados (%s)" % k_base
+	_equip_btn.text = "%s\nEquipo" % _short_key("equip")
+	_equip_btn.tooltip_text = "Equipo, inventario y Banco de munición (%s)" % k_eq
+	_map_btn.text = "%s\nMapa" % _short_key("tactical_map")
+	_map_btn.tooltip_text = "Abrir mapa táctico completo (%s)" % k_map
+	_help_btn.text = "%s\nAyuda" % _short_key("help")
+	_help_btn.tooltip_text = "Abrir guía de controles y mecánicas (%s)" % k_help
+
 func _sync_hotbar() -> void:
 	for slot in _hotbar_buttons.size():
 		var b := _hotbar_buttons[slot]
@@ -1100,12 +1188,18 @@ func _sync_hotbar() -> void:
 		b.visible = true
 		var pid := view.hotbar[slot]
 		var d: Dictionary = world.grid.defs[pid]
-		b.text = "%d %s\n%d · %ds" % [slot + 1, _short_piece_name(d), d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
+		b.text = "%d %s\n%d·%ds" % [slot + 1, _short_piece_name(d), d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
 		b.tooltip_text = _piece_tooltip(d)
 	if _build_panel.visible:
 		_refresh_build_catalog()
 
 func _refresh_build_catalog() -> void:
+	var prev_scroll := _build_scroll.scroll_vertical if _build_scroll != null else 0
+	for cid in _build_cat_btns:
+		var cb: Button = _build_cat_btns[cid]
+		var active := str(cid) == _build_cat
+		cb.set_pressed_no_signal(active)
+		cb.modulate = Color(0.55, 1.0, 0.72) if active else Color.WHITE
 	for ch in _build_list.get_children():
 		ch.queue_free()
 	var mat_names := {"madera": "Madera", "piedra": "Hormigón", "metal": "Metal"}
@@ -1117,7 +1211,7 @@ func _refresh_build_catalog() -> void:
 		var row := PanelContainer.new()
 		row.add_theme_stylebox_override("panel", _panel_style(0.72))
 		var hb := HBoxContainer.new()
-		hb.add_theme_constant_override("separation", 8)
+		hb.add_theme_constant_override("separation", 6)
 		row.add_child(hb)
 		var vbox := VBoxContainer.new()
 		vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1130,44 +1224,50 @@ func _refresh_build_catalog() -> void:
 		vbox.add_child(title_l)
 		var stats := "Vida %d · %d mat · Obra %ds" % [d["vida"], d["costo"].get("materiales", 0), d.get("tiempo_construccion", 0)]
 		if d.has("mejora_a"):
-			stats += "  ·  Mejora a %s (%d mat)" % [world.grid.defs[d["mejora_a"]]["nombre"], d.get("costo_mejora", {}).get("materiales", 0)]
+			stats += " · Mejora a %s (%d mat)" % [world.grid.defs[d["mejora_a"]]["nombre"], d.get("costo_mejora", {}).get("materiales", 0)]
 		if d.has("danio"):
-			stats += "  ·  Daño %d · Alcance %d" % [d["danio"], d["alcance"]]
+			stats += " · Daño %d · Alcance %d" % [d["danio"], d["alcance"]]
 		if d.has("danio_por_paso"):
-			stats += "  ·  Daño %d" % d["danio_por_paso"]
+			stats += " · Daño %d" % d["danio_por_paso"]
 		if d.has("ralentiza"):
 			stats += " · Ralentiza %d%%" % int(d["ralentiza"] * 100)
 		if d.has("radio_luz"):
-			stats += "  ·  Luz radio %d" % int(d["radio_luz"])
+			stats += " · Luz radio %d" % int(d["radio_luz"])
 		if d.get("desbloquea_craft_municion", false):
-			stats += "  ·  Desbloquea fabricación de munición"
+			stats += " · Desbloquea fabricación de munición"
 		if d.has("produce"):
-			stats += "  ·  Produce %s" % d["produce"].keys()[0]
+			stats += " · Produce %s" % d["produce"].keys()[0]
 		var info_l := Label.new()
 		info_l.text = stats
+		info_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		info_l.add_theme_font_size_override("font_size", 11)
 		info_l.add_theme_color_override("font_color", Color(0.82, 0.84, 0.86))
 		vbox.add_child(info_l)
+		var right_col := HBoxContainer.new()
+		right_col.add_theme_constant_override("separation", 2)
+		hb.add_child(right_col)
 		var pick := Button.new()
 		pick.text = "Elegir"
-		pick.custom_minimum_size = Vector2(68, 34)
+		pick.custom_minimum_size = Vector2(64, 32)
 		pick.pressed.connect(func():
 			view.pick_catalog_piece(pid)
 			_build_panel.visible = false)
-		hb.add_child(pick)
+		right_col.add_child(pick)
 		var lbl_s := Label.new()
-		lbl_s.text = "Slot:"
-		lbl_s.add_theme_font_size_override("font_size", 11)
-		hb.add_child(lbl_s)
+		lbl_s.text = " Slot:"
+		lbl_s.add_theme_font_size_override("font_size", 10)
+		right_col.add_child(lbl_s)
 		for slot in 9:
 			var sb := Button.new()
 			sb.text = str(slot + 1)
-			sb.custom_minimum_size = Vector2(24, 32)
-			sb.add_theme_font_size_override("font_size", 11)
+			sb.custom_minimum_size = Vector2(22, 30)
+			sb.add_theme_font_size_override("font_size", 10)
 			sb.modulate = Color(0.45, 1.0, 0.55) if slot < view.hotbar.size() and view.hotbar[slot] == pid else Color.WHITE
 			sb.pressed.connect(view.assign_hotbar_slot.bind(slot, pid))
-			hb.add_child(sb)
+			right_col.add_child(sb)
 		_build_list.add_child(row)
+	if _build_scroll != null:
+		_build_scroll.set_deferred("scroll_vertical", prev_scroll)
 
 func _on_hotbar_pressed(slot: int) -> void:
 	if slot < view.hotbar.size():
@@ -1183,6 +1283,10 @@ func _update_buttons() -> void:
 		b.modulate = Color.WHITE if world.can_afford(world.cost_of(pid)) else Color(1, 0.5, 0.5)
 	_upgrade_btn.set_pressed_no_signal(view.upgrade_mode)
 	_demolish_btn.set_pressed_no_signal(view.demolish)
+	_cat_btn.set_pressed_no_signal(_build_panel.visible)
+	_equip_btn.set_pressed_no_signal(_equip_panel.visible)
+	_map_btn.set_pressed_no_signal(_tact_panel.visible)
+	_help_btn.set_pressed_no_signal(_help_panel.visible)
 
 func _update_info() -> void:
 	var sel := view.selected_chars()
@@ -1236,15 +1340,20 @@ func _item_label(id: String) -> String:
 func _update_equipment() -> void:
 	if not _equip_panel.visible:
 		return
+	var target_c: Character = view.active_controlled()
 	var sel := view.selected_chars()
+	if target_c == null and not sel.is_empty():
+		target_c = sel[0]
 	var r := world.reserve
 	var bench := world.has_ammo_bench()
 	var ammo_sig := "%d/%d/%d/%d/%d/%s" % [r.get("materiales", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0), str(bench)]
-	var sel_inv := str(sel[0].loot) + str(sel[0].ammo) if not sel.is_empty() else ""
-	var sig := "%s|%s|%s|%s|%s" % [str(world.inventory), str(view.selected), ammo_sig, sel_inv, str(world.alive_chars().map(func(c): return [c.weapon, c.armor, c.pack]))]
+	var sel_inv := str(target_c.loot) + str(target_c.ammo) if target_c != null else ""
+	var target_id := target_c.id if target_c != null else -1
+	var sig := "%s|%d|%s|%s|%s|%s" % [str(world.inventory), target_id, str(view.selected), ammo_sig, sel_inv, str(world.alive_chars().map(func(c): return [c.weapon, c.armor, c.pack]))]
 	if sig == _equip_sig:
 		return
 	_equip_sig = sig
+	var prev_scroll := _equip_scroll.scroll_vertical if _equip_scroll != null else 0
 	for ch in _equip_box.get_children():
 		ch.queue_free()
 
@@ -1262,47 +1371,56 @@ func _update_equipment() -> void:
 
 	var al := Label.new()
 	al.text = "Reserva — Mat: %d · Pistola: %d · Escopeta: %d · Rifle: %d · Flechas: %d" % [r.get("materiales", 0), r.get("balas_pistola", 0), r.get("cartuchos", 0), r.get("balas_rifle", 0), r.get("flechas", 0)]
+	al.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	al.add_theme_font_size_override("font_size", 12)
 	al.add_theme_color_override("font_color", Color(0.85, 0.92, 0.65))
 	_equip_box.add_child(al)
 
 	for c in world.alive_chars():
 		var cbox := VBoxContainer.new()
+		cbox.add_theme_constant_override("separation", 3)
 		var cl := Label.new()
-		cl.text = "%s (Def %d · domina: %s)" % [c.char_name, c.manejo_defensas, ", ".join(c.dominated)]
+		var role_tag := " ★" if c.id == target_id else ""
+		cl.text = "%s%s (Def %d · domina: %s)" % [c.char_name, role_tag, c.manejo_defensas, ", ".join(c.dominated)]
+		cl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		cl.add_theme_font_size_override("font_size", 13)
 		cl.add_theme_color_override("font_color", WorldView.CHAR_COLORS[c.id % 6])
 		cbox.add_child(cl)
-		var slot_row := HBoxContainer.new()
-		slot_row.add_theme_constant_override("separation", 6)
+		var slot_row := HFlowContainer.new()
+		slot_row.add_theme_constant_override("h_separation", 8)
+		slot_row.add_theme_constant_override("v_separation", 4)
 		cbox.add_child(slot_row)
 		for spair in [["arma", c.weapon], ["armadura", c.armor], ["mochila", c.pack]]:
 			var sl_k: String = spair[0]
 			var sl_v: String = spair[1]
+			var pair_box := HBoxContainer.new()
+			pair_box.add_theme_constant_override("separation", 4)
 			var sl_lbl := Label.new()
 			var sl_name := str(world.items[sl_v]["def"].get("nombre", sl_v)) if (sl_v != "" and world.items.has(sl_v)) else "—"
 			sl_lbl.text = "%s: %s" % [sl_k, sl_name]
 			sl_lbl.add_theme_font_size_override("font_size", 11)
-			slot_row.add_child(sl_lbl)
+			pair_box.add_child(sl_lbl)
 			if sl_v != "":
 				var char_id: int = c.id
 				var ub := Button.new()
 				ub.text = "Quitar"
 				ub.add_theme_font_size_override("font_size", 10)
 				ub.pressed.connect(func(): view._report(world.cmd_unequip(char_id, sl_k)))
-				slot_row.add_child(ub)
+				pair_box.add_child(ub)
+			slot_row.add_child(pair_box)
 		_equip_box.add_child(cbox)
 
-	if not sel.is_empty():
-		var sc: Character = sel[0]
+	if target_c != null:
+		var sc: Character = target_c
 		if not sc.loot.is_empty() or not sc.ammo.is_empty():
 			var d_hdr := Label.new()
 			d_hdr.text = "Mochila de %s (soltar para hacer espacio):" % sc.char_name
 			d_hdr.add_theme_font_size_override("font_size", 12)
 			d_hdr.add_theme_color_override("font_color", Color(0.95, 0.85, 0.55))
 			_equip_box.add_child(d_hdr)
-			var drow := HBoxContainer.new()
-			drow.add_theme_constant_override("separation", 6)
+			var drow := HFlowContainer.new()
+			drow.add_theme_constant_override("h_separation", 6)
+			drow.add_theme_constant_override("v_separation", 4)
 			_equip_box.add_child(drow)
 			for k in sc.loot:
 				var loot_k: String = str(k)
@@ -1322,7 +1440,8 @@ func _update_equipment() -> void:
 				drow.add_child(db)
 
 	var c_hdr := Label.new()
-	c_hdr.text = "\nBanco de munición (%s)" % ("LISTO para fabricar" if bench else "requiere construir 'Banco de munición' en G -> Producción")
+	c_hdr.text = "\nBanco de munición (%s)" % ("LISTO para fabricar" if bench else "requiere construir 'Banco de munición' en %s -> Producción" % GameSettings.key_name("build_menu"))
+	c_hdr.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	c_hdr.add_theme_font_size_override("font_size", 13)
 	c_hdr.add_theme_color_override("font_color", Color(0.45, 0.95, 0.55) if bench else Color(0.95, 0.72, 0.35))
 	_equip_box.add_child(c_hdr)
@@ -1344,7 +1463,8 @@ func _update_equipment() -> void:
 		_equip_box.add_child(rrow)
 
 	var h := Label.new()
-	h.text = "\nInventario común (equipar en: %s)" % (sel[0].char_name if not sel.is_empty() else "— seleccioná un personaje —")
+	h.text = "\nInventario común (equipar en: %s)" % (target_c.char_name if target_c != null else "— seleccioná un personaje —")
+	h.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_equip_box.add_child(h)
 	if world.inventory.is_empty():
 		var e := Label.new()
@@ -1364,20 +1484,24 @@ func _update_equipment() -> void:
 		var qty_txt := " (x%d)" % cnt if cnt > 1 else ""
 		b.text = "Equipar " + _item_label(item_id) + qty_txt
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		b.disabled = sel.is_empty()
+		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		b.disabled = target_c == null
 		b.pressed.connect(func():
-			var ss := view.selected_chars()
-			if not ss.is_empty():
-				var err := world.cmd_equip(ss[0].id, item_id)
+			var tc: Character = view.active_controlled()
+			if tc != null:
+				var err := world.cmd_equip(tc.id, item_id)
 				if err != "":
 					view.flash("No domina ese tipo de arma" if err == "no_domina" else err))
 		_equip_box.add_child(b)
+	if _equip_scroll != null:
+		_equip_scroll.set_deferred("scroll_vertical", prev_scroll)
 
 # ------------------------------------------------------------ comunidades IA (comercio y diplomacia)
 
 func _open_community(comm_idx: int) -> void:
 	if comm_idx < 0 or comm_idx >= world.communities.size():
 		return
+	_close_toggle_panels()
 	_comm_idx = comm_idx
 	_refresh_community()
 	_comm_panel.visible = true
@@ -1396,6 +1520,7 @@ func _format_cost(d: Dictionary) -> String:
 	return ", ".join(parts)
 
 func _refresh_community() -> void:
+	var prev_scroll := _comm_scroll.scroll_vertical if _comm_scroll != null else 0
 	for ch in _comm_box.get_children():
 		ch.queue_free()
 	if _comm_idx < 0 or _comm_idx >= world.communities.size():
@@ -1417,12 +1542,19 @@ func _refresh_community() -> void:
 
 	var in_range := _comm_in_range(comm)
 	var info := Label.new()
-	info.text = "Relación: %d/100 · %s" % [int(comm["rel"]), "Personaje en alcance de intercambio" if in_range else "Acercá un personaje al campamento para comerciar o reclutar"]
-	info.add_theme_color_override("font_color", Color(0.5, 0.95, 0.55) if in_range else Color(1.0, 0.8, 0.45))
+	if not comm["alive"]:
+		info.text = "Este campamento fue desmantelado."
+		info.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+	elif fac == "hostil":
+		info.text = "Relación: %d/100 · Campamento hostil: sus guardias atacan a la vista." % int(comm["rel"])
+		info.add_theme_color_override("font_color", Color(0.95, 0.42, 0.38))
+	else:
+		info.text = "Relación: %d/100 · %s" % [int(comm["rel"]), "Personaje en alcance de intercambio" if in_range else "Acercá un personaje al campamento para comerciar o reclutar"]
+		info.add_theme_color_override("font_color", Color(0.5, 0.95, 0.55) if in_range else Color(1.0, 0.8, 0.45))
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_comm_box.add_child(info)
 
-	if not in_range and comm["alive"]:
+	if not in_range and comm["alive"] and fac != "hostil":
 		var go_b := Button.new()
 		go_b.text = "Enviar seleccionado al campamento"
 		go_b.disabled = view.selected_chars().is_empty()
@@ -1448,6 +1580,7 @@ func _refresh_community() -> void:
 			row.add_theme_constant_override("separation", 8)
 			var ol := Label.new()
 			ol.text = "Entregar: %s   ->   Recibir: %s" % [_format_cost(of["dar"]), _format_cost(of["recibir"])]
+			ol.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			ol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			ol.add_theme_font_size_override("font_size", 12)
 			row.add_child(ol)
@@ -1463,8 +1596,9 @@ func _refresh_community() -> void:
 			row.add_child(ob)
 			_comm_box.add_child(row)
 
-		var act_row := HBoxContainer.new()
-		act_row.add_theme_constant_override("separation", 8)
+		var act_row := HFlowContainer.new()
+		act_row.add_theme_constant_override("h_separation", 8)
+		act_row.add_theme_constant_override("v_separation", 6)
 		_comm_box.add_child(act_row)
 		var gift_b := Button.new()
 		gift_b.text = "Regalar 15 materiales (+25 relación)"
@@ -1487,6 +1621,8 @@ func _refresh_community() -> void:
 					view._report(err)
 				_refresh_community())
 			act_row.add_child(rec_b)
+	if _comm_scroll != null:
+		_comm_scroll.set_deferred("scroll_vertical", prev_scroll)
 
 # ------------------------------------------------------------ slots guardar/cargar
 
@@ -1690,17 +1826,19 @@ func _mini_hover_label(tile_p: Vector2) -> String:
 	return ""
 
 func _on_mini_input(e: InputEvent) -> void:
+	var mp := (e.position as Vector2).clamp(Vector2.ZERO, Vector2(MINI, MINI))
 	if e is InputEventMouseMotion:
-		_mini_tip.text = _mini_hover_label(e.position / MINI * world.grid.width)
+		_mini_tip.text = _mini_hover_label(mp / MINI * world.grid.width)
 	var down: bool = (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) \
 		or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
 	if down:
-		view.center_on(e.position / MINI * world.grid.width)
+		view.center_on(mp / MINI * world.grid.width)
 
 func _on_tactical_input(e: InputEvent) -> void:
+	var mp := (e.position as Vector2).clamp(Vector2.ZERO, Vector2(TACT_SIZE, TACT_SIZE))
 	if e is InputEventMouseMotion:
-		_tact_tip.text = _mini_hover_label(e.position / TACT_SIZE * world.grid.width)
+		_tact_tip.text = _mini_hover_label(mp / TACT_SIZE * world.grid.width)
 	var down: bool = (e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT) \
 		or (e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0)
 	if down:
-		view.center_on(e.position / TACT_SIZE * world.grid.width)
+		view.center_on(mp / TACT_SIZE * world.grid.width)

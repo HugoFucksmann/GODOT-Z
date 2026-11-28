@@ -4,9 +4,14 @@ extends Control
 var _slots_panel: PanelContainer
 var _slots_box: VBoxContainer
 var _records_panel: PanelContainer
+var _records_scroll: ScrollContainer
 var _records_box: VBoxContainer
 var _confirm_panel: PanelContainer
 var _options_panel: OptionsPanel
+var _cont_btn: Button
+var _load_btn: Button
+var _play_btn: Button
+var _tip_lbl: Label
 
 var _cam_pivot: Node3D
 var _fire_light: OmniLight3D
@@ -36,14 +41,14 @@ func _ready() -> void:
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
 	margin.offset_right = 470.0
-	margin.add_theme_constant_override("margin_left", 36)
-	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 36)
-	margin.add_theme_constant_override("margin_bottom", 28)
+	margin.add_theme_constant_override("margin_left", 32)
+	margin.add_theme_constant_override("margin_right", 24)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_bottom", 20)
 	add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 10)
+	vb.add_theme_constant_override("separation", 8)
 	margin.add_child(vb)
 
 	var badge := Label.new()
@@ -54,7 +59,7 @@ func _ready() -> void:
 
 	var t := Label.new()
 	t.text = "TD-Z"
-	t.add_theme_font_size_override("font_size", 68)
+	t.add_theme_font_size_override("font_size", 56)
 	t.add_theme_color_override("font_color", Color(0.95, 0.97, 0.95))
 	vb.add_child(t)
 
@@ -69,44 +74,38 @@ func _ready() -> void:
 	vb.add_child(sep)
 
 	var has_save := SaveGame.any_exists()
-	var cont := Button.new()
-	cont.text = "Continuar partida"
-	cont.custom_minimum_size = Vector2(0, 48)
-	cont.disabled = not has_save
-	if has_save:
-		GameTheme.accent_button(cont, Color(0.16, 0.34, 0.24, 0.98), Color(0.45, 0.86, 0.58, 1.0))
-	cont.pressed.connect(_continue_latest)
-	vb.add_child(cont)
+	_cont_btn = Button.new()
+	_cont_btn.text = "Continuar partida"
+	_cont_btn.custom_minimum_size = Vector2(0, 42)
+	_cont_btn.pressed.connect(_continue_latest)
+	vb.add_child(_cont_btn)
 
-	var load_b := Button.new()
-	load_b.text = "Cargar ranura"
-	load_b.custom_minimum_size = Vector2(0, 44)
-	load_b.disabled = not has_save
-	load_b.pressed.connect(_open_slots)
-	vb.add_child(load_b)
+	_load_btn = Button.new()
+	_load_btn.text = "Cargar ranura"
+	_load_btn.custom_minimum_size = Vector2(0, 38)
+	_load_btn.pressed.connect(_open_slots)
+	vb.add_child(_load_btn)
 
-	var play := Button.new()
-	play.text = "Nueva partida"
-	play.custom_minimum_size = Vector2(0, 46)
-	if not has_save:
-		GameTheme.accent_button(play, Color(0.16, 0.34, 0.24, 0.98), Color(0.45, 0.86, 0.58, 1.0))
-	play.pressed.connect(func():
+	_play_btn = Button.new()
+	_play_btn.text = "Nueva partida"
+	_play_btn.custom_minimum_size = Vector2(0, 40)
+	_play_btn.pressed.connect(func():
 		if not SaveGame.read_raw(-1).is_empty():
 			_close_modals()
 			_confirm_panel.visible = true
 		else:
 			_start_new_game())
-	vb.add_child(play)
+	vb.add_child(_play_btn)
 
 	var rec_b := Button.new()
 	rec_b.text = "Récords de supervivencia"
-	rec_b.custom_minimum_size = Vector2(0, 42)
+	rec_b.custom_minimum_size = Vector2(0, 36)
 	rec_b.pressed.connect(_open_records)
 	vb.add_child(rec_b)
 
 	var opt_b := Button.new()
 	opt_b.text = "Opciones y controles"
-	opt_b.custom_minimum_size = Vector2(0, 42)
+	opt_b.custom_minimum_size = Vector2(0, 36)
 	opt_b.pressed.connect(func():
 		_close_modals()
 		_options_panel.refresh()
@@ -115,7 +114,7 @@ func _ready() -> void:
 
 	var quit := Button.new()
 	quit.text = "Salir"
-	quit.custom_minimum_size = Vector2(0, 42)
+	quit.custom_minimum_size = Vector2(0, 36)
 	quit.pressed.connect(func(): get_tree().quit())
 	vb.add_child(quit)
 
@@ -138,15 +137,16 @@ func _ready() -> void:
 		rcard.add_child(rlbl)
 		vb.add_child(rcard)
 
-	var tip := Label.new()
-	tip.text = "Combate: Flechas mover · Mouse apuntar/disparar · Bordes cámara (Dota 2) · %s Ayuda" % GameSettings.key_name("help")
-	tip.add_theme_font_size_override("font_size", 12)
-	tip.add_theme_color_override("font_color", Color(0.64, 0.70, 0.72))
-	tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	vb.add_child(tip)
+	_tip_lbl = Label.new()
+	_tip_lbl.add_theme_font_size_override("font_size", 12)
+	_tip_lbl.add_theme_color_override("font_color", Color(0.64, 0.70, 0.72))
+	_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vb.add_child(_tip_lbl)
+	_update_tip_text()
 
+	_refresh_save_buttons()
 	_build_modals()
-	(cont if has_save else play).grab_focus()
+	(_cont_btn if has_save else _play_btn).grab_focus()
 
 func _build_3d_backdrop() -> void:
 	var svc := SubViewportContainer.new()
@@ -310,9 +310,15 @@ func _build_modals() -> void:
 	_records_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_records_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_records_panel.visible = false
+	_records_scroll = ScrollContainer.new()
+	_records_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_records_scroll.custom_minimum_size = Vector2(540, 320)
+	_records_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_records_panel.add_child(_records_scroll)
 	_records_box = VBoxContainer.new()
+	_records_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_records_box.add_theme_constant_override("separation", 8)
-	_records_panel.add_child(_records_box)
+	_records_scroll.add_child(_records_box)
 	add_child(_records_panel)
 
 	_confirm_panel = PanelContainer.new()
@@ -348,7 +354,32 @@ func _build_modals() -> void:
 
 	_options_panel = OptionsPanel.new()
 	_options_panel.visible = false
+	_options_panel.settings_changed.connect(_update_tip_text)
 	add_child(_options_panel)
+
+func _update_tip_text() -> void:
+	if _tip_lbl != null:
+		_tip_lbl.text = "Combate: WASD/Flechas mover · Mouse apuntar/disparar · Bordes cámara · %s Ayuda" % GameSettings.key_name("help")
+
+func _refresh_save_buttons() -> void:
+	var has_save := SaveGame.any_exists()
+	if _cont_btn != null:
+		_cont_btn.disabled = not has_save
+		if has_save:
+			GameTheme.accent_button(_cont_btn, Color(0.16, 0.34, 0.24, 0.98), Color(0.45, 0.86, 0.58, 1.0))
+		else:
+			_cont_btn.remove_theme_stylebox_override("normal")
+			_cont_btn.remove_theme_stylebox_override("hover")
+			_cont_btn.remove_theme_stylebox_override("pressed")
+	if _load_btn != null:
+		_load_btn.disabled = not has_save
+	if _play_btn != null:
+		if not has_save:
+			GameTheme.accent_button(_play_btn, Color(0.16, 0.34, 0.24, 0.98), Color(0.45, 0.86, 0.58, 1.0))
+		else:
+			_play_btn.remove_theme_stylebox_override("normal")
+			_play_btn.remove_theme_stylebox_override("hover")
+			_play_btn.remove_theme_stylebox_override("pressed")
 
 func _continue_latest() -> void:
 	var best_slot := -1
@@ -429,9 +460,11 @@ func _open_slots() -> void:
 		db.disabled = sum.is_empty()
 		db.pressed.connect(func():
 			SaveGame.delete(sl)
+			_refresh_save_buttons()
 			_open_slots())
 		row.add_child(db)
 		_slots_box.add_child(row)
+	_refresh_save_buttons()
 	_slots_panel.visible = true
 
 func _open_records() -> void:
@@ -462,8 +495,12 @@ func _open_records() -> void:
 			var rl := Label.new()
 			rl.text = "#%d · Día %d · %02d:%02d · %d oleadas · %d abatidos · %.1f%% expl · Pts %d\n    %s (%s)" % [
 				k + 1, int(rc.get("day", 1)), rt / 60, rt % 60, int(rc.get("waves", 0)), int(rc.get("kills", 0)), float(rc.get("explored", 0.0)), int(rc.get("score", 0)), str(rc.get("reason", "")), str(rc.get("date", ""))]
+			rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rl.add_theme_font_size_override("font_size", 12)
 			_records_box.add_child(rl)
+	if _records_scroll != null:
+		_records_scroll.scroll_vertical = 0
 	_records_panel.visible = true
 
 func _unhandled_input(e: InputEvent) -> void:

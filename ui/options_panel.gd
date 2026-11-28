@@ -26,6 +26,12 @@ func _ready() -> void:
 	custom_minimum_size = Vector2(560, 520)
 	grow_horizontal = Control.GROW_DIRECTION_BOTH
 	grow_vertical = Control.GROW_DIRECTION_BOTH
+	visibility_changed.connect(func():
+		if not visible and _rebinding != "":
+			_rebinding = ""
+			if _status_lbl != null:
+				_status_lbl.text = ""
+			refresh())
 
 	var vb := VBoxContainer.new()
 	vb.add_theme_constant_override("separation", 10)
@@ -104,6 +110,7 @@ func _ready() -> void:
 		var kb := Button.new()
 		kb.custom_minimum_size = Vector2(150, 28)
 		kb.pressed.connect(func():
+			kb.release_focus()
 			_rebinding = act_id
 			if _status_lbl != null:
 				_status_lbl.text = "Presioná la nueva tecla para '%s' (Esc para cancelar)..." % GameSettings.KEY_LABELS.get(act_id, act_id)
@@ -205,7 +212,7 @@ func _is_reserved_key(k: int) -> bool:
 		KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_CAPSLOCK,
 		KEY_Q, KEY_R, KEY_Y, KEY_HOME, KEY_TAB,
 		KEY_EQUAL, KEY_PLUS, KEY_MINUS, KEY_KP_ADD, KEY_KP_SUBTRACT,
-		KEY_ESCAPE,
+		KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE,
 	]
 
 func _input(e: InputEvent) -> void:

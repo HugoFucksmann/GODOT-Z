@@ -91,21 +91,30 @@ func _to_menu() -> void:
 func _set_menu(open: bool) -> void:
 	menu_open = open
 	hud.paused_menu = open
-	if open and view != null:
-		view.clear_manual_input()
+	if open:
+		if hud != null:
+			hud.close_gameplay_modals()
+		if view != null:
+			view.clear_manual_input()
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
-		if e.keycode == GameSettings.key_of("pause") and not menu_open:
-			if world.active_pause_allowed():
-				paused = not paused
-			else:
-				view.flash("La pausa activa está desactivada en Opciones")
-		elif e.keycode == KEY_ESCAPE:
+		if world != null and world.is_over:
+			return
+		var hard_modal := menu_open or (hud != null and hud.has_hard_modal())
+		if e.keycode == KEY_ESCAPE:
 			if hud != null and hud.close_top_modal():
 				get_viewport().set_input_as_handled()
 			else:
 				_set_menu(not menu_open)
+				get_viewport().set_input_as_handled()
+		elif hard_modal:
+			return
+		elif e.keycode == GameSettings.key_of("pause"):
+			if world.active_pause_allowed():
+				paused = not paused
+			else:
+				view.flash("La pausa activa está desactivada en Opciones")
 		elif e.keycode == KEY_S and e.ctrl_pressed:
 			_save("Partida guardada")
 		elif e.keycode == GameSettings.key_of("mute"):

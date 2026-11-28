@@ -1618,7 +1618,7 @@ func _update_camera(delta: float) -> void:
 		if ch != null:
 			var target3 := Vector3(ch.pos.x * TILE, 0.0, ch.pos.y * TILE)
 			_cam_pivot.position = _cam_pivot.position.lerp(target3, minf(delta * 10.0, 1.0))
-	if not input_blocked and not _panning and not _rotating and not _boxing and get_viewport() != null:
+	if not input_blocked and not _panning and not _rotating and not _boxing and get_viewport() != null and get_viewport().gui_get_hovered_control() == null:
 		var win := get_window()
 		if win == null or win.has_focus():
 			var vp := get_viewport().get_visible_rect().size
