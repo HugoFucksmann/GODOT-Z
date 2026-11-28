@@ -969,24 +969,52 @@ static func create_blueprint(tile_size: float) -> Dictionary:
 
 # ----------------------------------------------------------------- contenedores, sitios y personas
 
-static func create_crate() -> Dictionary:
+static func create_crate(lugar: String = "") -> Dictionary:
 	var root := Node3D.new()
+	var box_col := Color(0.56, 0.38, 0.18)
+	var lid_col := Color(0.42, 0.28, 0.12)
+	var ring_col := Color(1.0, 0.85, 0.3, 0.6)
+	match lugar:
+		"hospital", "farmacia":
+			box_col = Color(0.84, 0.88, 0.89)
+			lid_col = Color(0.78, 0.20, 0.22)
+			ring_col = Color(0.35, 0.95, 0.72, 0.65)
+		"deposito_militar":
+			box_col = Color(0.28, 0.36, 0.24)
+			lid_col = Color(0.20, 0.26, 0.17)
+			ring_col = Color(1.0, 0.78, 0.22, 0.72)
+		"comisaria":
+			box_col = Color(0.24, 0.32, 0.46)
+			lid_col = Color(0.16, 0.22, 0.34)
+			ring_col = Color(0.42, 0.78, 1.0, 0.68)
+		"supermercado":
+			box_col = Color(0.42, 0.52, 0.56)
+			lid_col = Color(0.30, 0.38, 0.42)
+		"ferreteria", "taller_gasolinera", "almacen":
+			box_col = Color(0.58, 0.39, 0.21)
+			lid_col = Color(0.38, 0.26, 0.15)
+	var full_mat := mat(box_col)
 	var box: Node3D = _try_load_model("props", "caja")
 	if box == null:
-		box = _box_node(Vector3(0.85, 0.72, 0.85), Color(0.56, 0.38, 0.18), Vector3(0, 0.36, 0))
-		root.add_child(_box_node(Vector3(0.9, 0.14, 0.9), Color(0.42, 0.28, 0.12), Vector3(0, 0.68, 0)))
+		box = _box_node(Vector3(0.85, 0.72, 0.85), box_col, Vector3(0, 0.36, 0))
+		if box is MeshInstance3D:
+			(box as MeshInstance3D).material_override = full_mat
+		root.add_child(_box_node(Vector3(0.9, 0.14, 0.9), lid_col, Vector3(0, 0.68, 0)))
+		if lugar in ["hospital", "farmacia"]:
+			root.add_child(_box_node(Vector3(0.42, 0.04, 0.12), Color(0.88, 0.22, 0.24), Vector3(0, 0.76, 0)))
+			root.add_child(_box_node(Vector3(0.12, 0.04, 0.42), Color(0.88, 0.22, 0.24), Vector3(0, 0.76, 0)))
 	root.add_child(box)
 	var ring := MeshInstance3D.new()
 	ring.mesh = ring_mesh(0.68, 0.84, 24)
 	ring.position = Vector3(0, 0.04, 0)
 	var rmat := StandardMaterial3D.new()
-	rmat.albedo_color = Color(1, 0.85, 0.3, 0.6)
+	rmat.albedo_color = ring_col
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	ring.material_override = rmat
 	root.add_child(ring)
-	var out := {"root": root, "ring": ring, "rmat": rmat}
+	var out := {"root": root, "ring": ring, "rmat": rmat, "full_mat": full_mat}
 	if box is MeshInstance3D:
 		out["box"] = box
 	return out

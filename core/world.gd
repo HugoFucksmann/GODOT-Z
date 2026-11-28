@@ -321,6 +321,7 @@ func _build_map() -> void:
 			corridors.append([Vector2(rpts[k][0], rpts[k][1]), Vector2(rpts[k + 1][0], rpts[k + 1][1]), rpad])
 	for pt in mapa["puntos"]:
 		var poi: Dictionary = poi_defs[pt["tipo"]]
+		var z_tier := int(poi.get("tier_zona", 1))
 		var center := Vector2(pt["pos"][0], pt["pos"][1])
 		var radius: float = pt["radio"]
 		for lugar_id in poi["lugares"]:
@@ -391,7 +392,7 @@ func _build_map() -> void:
 						_next_container_id += 1
 						cont.pos = Vector2(cell) + Vector2(0.5, 0.5)
 						cont.lugar = lugar_id
-						Loot.roll(cont, ldef, lug, data["equipo"], rng)
+						Loot.roll(cont, ldef, lug, data["equipo"], rng, z_tier)
 						containers[cont.id] = cont
 					break
 		# Zombies del mapa: densidad por cada 100 tiles de la zona (decisión 49).
@@ -571,23 +572,35 @@ func armor_reduction(c: Character) -> float:
 	return minf(items[c.armor]["def"]["reduccion_danio"], data["equipo"]["tope_reduccion_danio"])
 
 func weapon_stats(c: Character) -> Dictionary:
-	if c.weapon != "":
+	if c.weapon != "" and items.has(c.weapon):
 		var d: Dictionary = items[c.weapon]["def"]
 		var is_ranged := d.has("municion")
+		var wtype := str(d.get("tipo", ""))
+		var default_noise := 2.5 if not is_ranged else (0.0 if wtype == "arco" else (26.0 if wtype == "escopeta" else (22.0 if wtype == "rifle" else 14.0)))
+		var noise := float(d.get("ruido", default_noise))
 		if not is_ranged:
 			return {
+				"id": c.weapon, "nombre": str(d.get("nombre", c.weapon)), "tipo": wtype,
 				"danio": d["danio"], "alcance": d["alcance"], "cadencia": d["cadencia"],
 				"municion": "", "perdigones": int(d.get("perdigones", 1)),
 				"dispersion": float(d.get("dispersion", 0.0)), "empuje": float(d.get("empuje", 0.0)),
+				"ruido": noise, "silenciada": bool(d.get("silenciada", false)),
 			}
 		if not c.prefer_melee and c.ammo.get(d["municion"], 0) > 0:
 			return {
+				"id": c.weapon, "nombre": str(d.get("nombre", c.weapon)), "tipo": wtype,
 				"danio": d["danio"], "alcance": d["alcance"], "cadencia": d["cadencia"],
 				"municion": d.get("municion", ""), "perdigones": int(d.get("perdigones", 1)),
 				"dispersion": float(d.get("dispersion", 0.0)), "empuje": float(d.get("empuje", 0.0)),
+				"ruido": noise, "silenciada": bool(d.get("silenciada", false)),
 			}
 	var b: Dictionary = data["equipo"]["ataque_basico"]
-	return {"danio": b["danio"], "alcance": b["alcance"], "cadencia": b["cadencia"], "municion": "", "perdigones": 1, "dispersion": 0.0, "empuje": 0.0}
+	return {
+		"id": str(b.get("id", "punos")), "nombre": str(b.get("nombre", "Puños")), "tipo": "cuerpo_a_cuerpo",
+		"danio": b["danio"], "alcance": b["alcance"], "cadencia": b["cadencia"],
+		"municion": "", "perdigones": 1, "dispersion": 0.0, "empuje": 0.0,
+		"ruido": float(b.get("ruido", 2.0)), "silenciada": false,
+	}
 
 func cost_of(piece_id: String) -> Dictionary:
 	return grid.defs[piece_id].get("costo", {})
@@ -1199,10 +1212,13 @@ func _spawn_boss_drop(p: Vector2) -> void:
 	cont.resources = {"materiales": rng.randi_range(12, 22), "medicina": rng.randi_range(1, 3)}
 	cont.ammo = {"balas_rifle": rng.randi_range(10, 20), "cartuchos": rng.randi_range(8, 14)}
 	var gear_pool: Array = []
-	for a in data["equipo"]["armas"]:
-		gear_pool.append(a["id"])
-	for ar in data["equipo"]["armaduras"]:
-		gear_pool.append(ar["id"])
+	for grp in [data["equipo"]["armas"], data["equipo"]["armaduras"], data["equipo"]["capacidad"]]:
+		for item_d in grp:
+			if int(item_d.get("tier", 1)) >= 2:
+				gear_pool.append(item_d["id"])
+	if gear_pool.is_empty():
+		for a in data["equipo"]["armas"]:
+			gear_pool.append(a["id"])
 	if not gear_pool.is_empty():
 		cont.items.append(gear_pool[rng.randi() % gear_pool.size()])
 	containers[cont.id] = cont
@@ -1861,7 +1877,7 @@ func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
 			c.ammo.erase(st["municion"])
 			alert.emit("%s se quedó sin munición" % c.char_name, 1)
 	var skind := _shot_fx_kind(st)
-	_emit_weapon_noise(c.pos, skind)
+	_emit_weapon_noise(c.pos, skind, float(st.get("ruido", -1.0)))
 	var kb: float = float(st.get("empuje", 0.0))
 	var max_range := float(st["alcance"])
 	var dmg := float(st["danio"])
@@ -1990,33 +2006,38 @@ func cmd_manual_fire(cid: int, aim_pos: Vector2) -> String:
 	return ""
 
 func _shot_fx_kind(st: Dictionary) -> String:
-	if st["alcance"] <= 1.6:
+	if float(st["alcance"]) <= 1.6:
 		return "melee"
 	var pellets: int = st.get("perdigones", 1)
 	var mtype: String = st["municion"]
 	if pellets > 1:
 		return "shotgun"
-	if mtype == "balas_rifle":
-		return "rifle"
 	if mtype == "flechas":
 		return "bow"
+	if bool(st.get("silenciada", false)):
+		return "silenced"
+	if mtype == "balas_rifle":
+		return "rifle"
 	return "pistol"
 
-func _emit_weapon_noise(origin: Vector2, skind: String) -> void:
-	var r := 0.0
-	match skind:
-		"shotgun":
-			r = 26.0
-		"rifle":
-			r = 22.0
-		"turret":
-			r = 20.0
-		"pistol":
-			r = 14.0
-		"melee":
-			r = 2.5
-		"bow":
-			r = 0.0
+func _emit_weapon_noise(origin: Vector2, skind: String, custom_noise: float = -1.0) -> void:
+	var r := custom_noise
+	if r < 0.0:
+		match skind:
+			"shotgun":
+				r = 26.0
+			"rifle":
+				r = 22.0
+			"turret":
+				r = 20.0
+			"pistol":
+				r = 14.0
+			"silenced":
+				r = 3.5
+			"melee":
+				r = 2.5
+			"bow":
+				r = 0.0
 	if r > 0.0:
 		swarm.emit_noise(origin, r)
 		if r >= 10.0:
@@ -2037,7 +2058,7 @@ func _fire(c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var pellets: int = st.get("perdigones", 1)
 	var kb: float = st.get("empuje", 0.0)
 	var skind := _shot_fx_kind(st)
-	_emit_weapon_noise(c.pos, skind)
+	_emit_weapon_noise(c.pos, skind, float(st.get("ruido", -1.0)))
 	if pellets > 1:
 		var hits := swarm.uids_in_cone(c.pos, dir, st["alcance"] + 0.5, st.get("dispersion", 0.55), pellets)
 		if hits.is_empty():
@@ -2069,7 +2090,7 @@ func _fire_npc(c: Character, npc: Dictionary, st: Dictionary) -> void:
 			c.ammo.erase(st["municion"])
 			alert.emit("%s se quedó sin munición" % c.char_name, 1)
 	var skind := _shot_fx_kind(st)
-	_emit_weapon_noise(c.pos, skind)
+	_emit_weapon_noise(c.pos, skind, float(st.get("ruido", -1.0)))
 	shot.emit(c.pos, np, st["alcance"] > 1.6)
 	shot_kind.emit(c.pos, np, skind)
 	zombie_hit.emit(np, st["danio"])
@@ -2411,7 +2432,7 @@ func _update_containers(dt: float) -> void:
 			var lug: Dictionary = data["lugares"]
 			for l in lug["lugares"]:
 				if l["id"] == c.lugar:
-					Loot.roll(c, l, lug, data["equipo"], rng)
+					Loot.roll(c, l, lug, data["equipo"], rng, c.zone_tier)
 
 func _mark_circle(cx: int, cy: int, r: float) -> void:
 	var ri := int(ceil(r))

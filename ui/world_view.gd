@@ -1783,7 +1783,7 @@ func _sync_containers() -> void:
 				add_child(body)
 				_container_nodes[cid] = {"root": body, "is_body": true}
 			else:
-				var cr := Art.create_crate()
+				var cr := Art.create_crate(c.lugar)
 				cr["root"].position = Vector3(c.pos.x * TILE, 0.0, c.pos.y * TILE)
 				add_child(cr["root"])
 				_container_nodes[cid] = cr
@@ -1797,7 +1797,7 @@ func _sync_containers() -> void:
 			if full:
 				cn["rmat"].albedo_color.a = 0.35 + 0.25 * sin(_t * 3.0)
 			if cn.has("box"):
-				cn["box"].material_override = _crate_full_mat if full else _crate_empty_mat
+				cn["box"].material_override = cn.get("full_mat", _crate_full_mat) if full else _crate_empty_mat
 
 func _sync_sites_and_recruits() -> void:
 	for pl in _poi_labels:
@@ -1962,12 +1962,7 @@ func _sync_chars() -> void:
 				wm.visible = false
 			else:
 				wm.visible = true
-				var wd: Dictionary = world.items[visual_wid]["def"]
-				var is_melee: bool = wd["tipo"] == "cuerpo_a_cuerpo"
-				var wlen := 0.55 if is_melee else (0.35 if wd["alcance"] < 6.0 else 0.78)
-				(wm.mesh as BoxMesh).size = Vector3(0.08, 0.09, wlen)
-				wm.position = Vector3(0, -0.1, 0.25 + wlen * 0.42)
-				wm.material_override = Art.mat(Color(0.42, 0.28, 0.15) if is_melee else Color(0.18, 0.18, 0.22), 0.4, 0.6)
+				_apply_weapon_visual(wm, visual_wid, world.items[visual_wid]["def"])
 
 		var is_sel := selected.has(c.id)
 		var is_pilot := c.id == controlled_id
@@ -2005,6 +2000,95 @@ func _sync_chars() -> void:
 			_set_hp_bar(work, work_ratio, work_col)
 		else:
 			work["root"].visible = false
+
+func _apply_weapon_visual(wm: MeshInstance3D, wid: String, wd: Dictionary) -> void:
+	var wtype := str(wd.get("tipo", ""))
+	var sz := Vector3(0.08, 0.09, 0.55)
+	var col := Color(0.2, 0.2, 0.24)
+	var rough := 0.4
+	var metal := 0.6
+	match wid:
+		"cuchillo":
+			sz = Vector3(0.04, 0.06, 0.36)
+			col = Color(0.72, 0.76, 0.80)
+			rough = 0.28; metal = 0.82
+		"machete":
+			sz = Vector3(0.04, 0.08, 0.62)
+			col = Color(0.68, 0.72, 0.76)
+			rough = 0.3; metal = 0.82
+		"katana":
+			sz = Vector3(0.035, 0.06, 0.86)
+			col = Color(0.84, 0.88, 0.94)
+			rough = 0.22; metal = 0.9
+		"palanca":
+			sz = Vector3(0.06, 0.06, 0.64)
+			col = Color(0.72, 0.22, 0.18)
+			rough = 0.5; metal = 0.55
+		"bate":
+			sz = Vector3(0.09, 0.09, 0.72)
+			col = Color(0.56, 0.38, 0.20)
+			rough = 0.75; metal = 0.05
+		"hacha":
+			sz = Vector3(0.08, 0.14, 0.72)
+			col = Color(0.62, 0.20, 0.16)
+			rough = 0.55; metal = 0.45
+		"maza":
+			sz = Vector3(0.14, 0.14, 0.82)
+			col = Color(0.32, 0.34, 0.38)
+			rough = 0.48; metal = 0.75
+		"pistola":
+			sz = Vector3(0.06, 0.09, 0.32)
+			col = Color(0.18, 0.19, 0.23)
+		"revolver":
+			sz = Vector3(0.065, 0.10, 0.36)
+			col = Color(0.58, 0.60, 0.65)
+			rough = 0.32; metal = 0.82
+		"pistola_silenciada":
+			sz = Vector3(0.055, 0.085, 0.48)
+			col = Color(0.12, 0.14, 0.16)
+			rough = 0.35; metal = 0.7
+		"subfusil":
+			sz = Vector3(0.08, 0.11, 0.52)
+			col = Color(0.16, 0.18, 0.22)
+		"recortada":
+			sz = Vector3(0.09, 0.10, 0.50)
+			col = Color(0.38, 0.25, 0.15)
+			rough = 0.6; metal = 0.35
+		"escopeta":
+			sz = Vector3(0.085, 0.10, 0.74)
+			col = Color(0.34, 0.24, 0.16)
+			rough = 0.55; metal = 0.45
+		"escopeta_tactica":
+			sz = Vector3(0.09, 0.11, 0.78)
+			col = Color(0.15, 0.17, 0.19)
+			rough = 0.38; metal = 0.68
+		"carabina":
+			sz = Vector3(0.075, 0.10, 0.76)
+			col = Color(0.24, 0.26, 0.22)
+		"rifle":
+			sz = Vector3(0.075, 0.10, 0.94)
+			col = Color(0.28, 0.22, 0.16)
+			rough = 0.5; metal = 0.5
+		"rifle_asalto":
+			sz = Vector3(0.08, 0.11, 0.86)
+			col = Color(0.18, 0.22, 0.18)
+			rough = 0.4; metal = 0.65
+		"arco":
+			sz = Vector3(0.38, 0.06, 0.24)
+			col = Color(0.46, 0.30, 0.16)
+			rough = 0.72; metal = 0.1
+		"ballesta":
+			sz = Vector3(0.44, 0.08, 0.58)
+			col = Color(0.22, 0.24, 0.20)
+			rough = 0.52; metal = 0.4
+		_:
+			var is_melee := wtype == "cuerpo_a_cuerpo"
+			var wlen := 0.55 if is_melee else (0.35 if float(wd.get("alcance", 5.0)) < 6.0 else 0.78)
+			sz = Vector3(0.08, 0.09, wlen)
+			col = Color(0.42, 0.28, 0.15) if is_melee else Color(0.18, 0.18, 0.22)
+	(wm.mesh as BoxMesh).size = sz
+	wm.position = Vector3(0, -0.1, 0.22 + sz.z * 0.42)
+	wm.material_override = Art.mat(col, rough, metal)
 
 func _sync_zombies() -> void:
 	var sw := world.swarm
@@ -2101,24 +2185,24 @@ func _on_shot_kind(from: Vector2, to: Vector2, kind: String) -> void:
 			return
 		var beam := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		var w := 0.095 if kind == "turret" else (0.08 if kind == "rifle" else (0.045 if kind == "bow" else 0.065))
+		var w := 0.095 if kind == "turret" else (0.08 if kind == "rifle" else (0.04 if kind in ["bow", "silenced"] else 0.065))
 		bm.size = Vector3(w, w, d)
 		beam.mesh = bm
 		var m := StandardMaterial3D.new()
-		var bcol := Color(0.55, 0.95, 1.0, 0.95) if kind == "turret" else (Color(0.82, 0.9, 0.7, 0.9) if kind == "bow" else Color(1.0, 0.95, 0.55, 0.95))
+		var bcol := Color(0.55, 0.95, 1.0, 0.95) if kind == "turret" else (Color(0.82, 0.9, 0.7, 0.88) if kind == "bow" else (Color(0.75, 0.88, 0.96, 0.72) if kind == "silenced" else Color(1.0, 0.95, 0.55, 0.95)))
 		m.albedo_color = bcol
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		m.emission_enabled = true
 		m.emission = bcol
-		m.emission_energy_multiplier = 3.0
+		m.emission_energy_multiplier = 2.0 if kind == "silenced" else 3.0
 		beam.material_override = m
 		add_child(beam)
 		beam.global_position = (p0 + p1) * 0.5
 		if Vector2(p1.x - p0.x, p1.z - p0.z).length() > 0.01:
 			beam.look_at(p1, Vector3.UP)
-		_fx_nodes.append({"node": beam, "mat": m, "t": 0.0, "dur": 0.16 if kind == "bow" else 0.13})
-		if kind != "bow":
+		_fx_nodes.append({"node": beam, "mat": m, "t": 0.0, "dur": 0.16 if kind == "bow" else (0.10 if kind == "silenced" else 0.13)})
+		if not kind in ["bow", "silenced"]:
 			var muz := MeshInstance3D.new()
 			var msm := SphereMesh.new()
 			msm.radius = 0.22 if kind == "shotgun" else 0.15

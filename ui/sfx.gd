@@ -28,8 +28,8 @@ func setup(w: World, v: WorldView) -> void:
 	_build_streams()
 	apply_settings()
 	w.shot_kind.connect(func(a, _b, kind):
-		var map_k := {"pistol": "shot", "shotgun": "shotgun", "rifle": "rifle", "turret": "turret", "bow": "bow", "melee": "melee"}
-		_play_at(a, map_k.get(kind, "shot"), -8.0 if kind in ["shotgun", "rifle", "turret"] else (-10.0 if kind == "bow" else -7.0)))
+		var map_k := {"pistol": "shot", "shotgun": "shotgun", "rifle": "rifle", "turret": "turret", "bow": "bow", "silenced": "silenced", "melee": "melee"}
+		_play_at(a, map_k.get(kind, "shot"), -8.0 if kind in ["shotgun", "rifle", "turret"] else (-11.0 if kind in ["bow", "silenced"] else -7.0)))
 	w.trap_triggered.connect(func(pos):
 		if _trap_t <= 0.0:
 			_trap_t = 0.18
@@ -163,6 +163,7 @@ func _build_streams() -> void:
 	_streams["rifle"] = _wav(0.24, func(t, _d): return _noise() * exp(-t * 22.0) * 0.75 + sin(TAU * 220.0 * t) * exp(-t * 24.0) * 0.55)
 	_streams["turret"] = _wav(0.18, func(t, _d): return _noise() * exp(-t * 28.0) * 0.6 + sin(TAU * 310.0 * t) * exp(-t * 22.0) * 0.45)
 	_streams["bow"] = _wav(0.16, func(t, _d): return sin(TAU * (320.0 - 150.0 * t) * t) * exp(-t * 20.0) * 0.4 + _noise() * exp(-t * 35.0) * 0.15)
+	_streams["silenced"] = _wav(0.11, func(t, _d): return _noise() * exp(-t * 48.0) * 0.35 + sin(TAU * 240.0 * t) * exp(-t * 42.0) * 0.25)
 	_streams["melee"] = _wav(0.14, func(t, _d): return (_noise() * 0.5 + sin(TAU * 90.0 * t) * 0.6) * exp(-t * 30.0))
 	_streams["trap"] = _wav(0.15, func(t, _d): return (_noise() * 0.35 + sin(TAU * 620.0 * t) * 0.45) * exp(-t * 26.0))
 	_streams["loot"] = _wav(0.25, func(t, _d): return sin(TAU * (520.0 if t < 0.1 else 780.0) * t) * 0.3 * exp(-fmod(t, 0.1) * 18.0))

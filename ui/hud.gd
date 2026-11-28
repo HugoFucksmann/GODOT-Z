@@ -903,13 +903,13 @@ func _update_portraits() -> void:
 		var wname := "puños"
 		var ammo_txt := ""
 		if c.prefer_melee:
-			if c.weapon != "" and not world.items[c.weapon]["def"].has("municion"):
-				wname = c.weapon
+			if c.weapon != "" and world.items.has(c.weapon) and not world.items[c.weapon]["def"].has("municion"):
+				wname = str(world.items[c.weapon]["def"].get("nombre", c.weapon))
 			else:
 				wname = "mele"
-		elif c.weapon != "":
-			wname = c.weapon
+		elif c.weapon != "" and world.items.has(c.weapon):
 			var def: Dictionary = world.items[c.weapon]["def"]
+			wname = str(def.get("nombre", c.weapon))
 			if def.has("municion"):
 				ammo_txt = " (%d)" % c.ammo.get(def["municion"], 0)
 		var arm_red := int(round(world.armor_reduction(c) * 100.0))
@@ -1167,12 +1167,18 @@ func _update_info() -> void:
 func _item_label(id: String) -> String:
 	var it: Dictionary = world.items[id]
 	var d: Dictionary = it["def"]
+	var label := str(d.get("nombre", id))
+	var tier := int(d.get("tier", 1))
 	match it["kind"]:
 		"arma":
-			return "%s (daño %d, alcance %.1f%s)" % [id, d["danio"], d["alcance"], ", usa " + d["municion"] if d.has("municion") else ""]
+			var noise := float(d.get("ruido", 0.0 if d.get("tipo", "") == "arco" else (2.5 if not d.has("municion") else 14.0)))
+			var noise_txt := "Sigilo" if noise <= 4.0 else ("Ruido %d" % int(round(noise)))
+			var extra := " · x%d perd." % int(d["perdigones"]) if int(d.get("perdigones", 1)) > 1 else ""
+			var ammo_txt := (", usa " + str(d["municion"])) if d.has("municion") else " (mele)"
+			return "%s [T%d] (daño %d, alc %.1f, cad %.1f, %s%s%s)" % [label, tier, d["danio"], d["alcance"], d["cadencia"], noise_txt, extra, ammo_txt]
 		"armadura":
-			return "%s (-%d%% daño)" % [id, int(d["reduccion_danio"] * 100)]
-	return "%s (+%d capacidad)" % [id, d["bonus_capacidad"]]
+			return "%s [T%d] (-%d%% daño)" % [label, tier, int(d["reduccion_danio"] * 100)]
+	return "%s [T%d] (+%d capacidad)" % [label, tier, d["bonus_capacidad"]]
 
 # ------------------------------------------------------------ equipo, inventario y fabricación
 

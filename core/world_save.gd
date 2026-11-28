@@ -61,7 +61,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 	for id in w.containers:
 		var c: LootContainer = w.containers[id]
 		conts.append({
-			"id": c.id, "pos": _v2(c.pos), "lugar": c.lugar,
+			"id": c.id, "pos": _v2(c.pos), "lugar": c.lugar, "ztier": c.zone_tier,
 			"res": c.resources, "ammo": c.ammo, "items": c.items,
 			"restock": c.restock_in, "reanim": c.reanimate_in,
 			"body": c.is_body, "bname": c.body_name,
@@ -205,6 +205,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		c.id = int(cd["id"])
 		c.pos = _fv(cd["pos"])
 		c.lugar = cd["lugar"]
+		c.zone_tier = int(cd.get("ztier", 1))
 		c.resources = _ints(cd["res"])
 		c.ammo = _ints(cd["ammo"])
 		c.items = cd["items"]

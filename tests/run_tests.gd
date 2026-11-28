@@ -66,6 +66,8 @@ func _init() -> void:
 	test_manual_combat_and_movement()
 	test_follow_and_combat_mode()
 	test_stamina_dodge_and_noise()
+	test_loot_tables_and_zone_progression()
+	test_expanded_weapons_and_noise()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -873,4 +875,147 @@ func test_stamina_dodge_and_noise() -> void:
 	ch.cooldown = 0.0
 	w.cmd_manual_fire(0, ch.pos + Vector2(5.0, 0.0))
 	check(w.swarm.state[zi] == 1 and w.swarm.alert_t[zi] > 0.0 and noise_hits[0] == 1, "disparar escopeta alerta zombies del mapa en su radio de ruido")
+
+func test_loot_tables_and_zone_progression() -> void:
+	print("tablas de botín y progresión por zona")
+	var lug_by_id: Dictionary = {}
+	for l in _data["lugares"]["lugares"]:
+		lug_by_id[l["id"]] = l
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	# 1. Casa en zona tier 1: debe poder soltar arco y flechas, pero nunca tier 3 endgame
+	var saw_arco := false
+	var saw_flechas := false
+	var saw_tier3_in_casa := false
+	for _i in 180:
+		var c := LootContainer.new()
+		Loot.roll(c, lug_by_id["casa"], _data["lugares"], _data["equipo"], rng, 1)
+		if "arco" in c.items:
+			saw_arco = true
+		if c.ammo.get("flechas", 0) > 0:
+			saw_flechas = true
+		for it in c.items:
+			if it in ["armadura_militar", "mochila_militar", "rifle"]:
+				saw_tier3_in_casa = true
+	check(saw_arco and saw_flechas, "casas civiles ahora pueden soltar arco y flechas")
+	check(not saw_tier3_in_casa, "casas de zona tier 1 nunca sueltan equipo militar tier 3")
+	# 2. Garantías temáticas por edificio
+	var guar_map := {
+		"hospital": "medicina",
+		"farmacia": "medicina",
+		"supermercado": "comida",
+		"ferreteria": "materiales",
+	}
+	var all_guar_ok := true
+	for lid in guar_map:
+		var res_key: String = guar_map[lid]
+		for _j in 20:
+			var cg := LootContainer.new()
+			Loot.roll(cg, lug_by_id[lid], _data["lugares"], _data["equipo"], rng, 1)
+			if cg.resources.get(res_key, 0) <= 0:
+				all_guar_ok = false
+				break
+	for _k in 20:
+		var cc := LootContainer.new()
+		Loot.roll(cc, lug_by_id["comisaria"], _data["lugares"], _data["equipo"], rng, 2)
+		if cc.ammo.is_empty():
+			all_guar_ok = false
+			break
+	check(all_guar_ok, "cada edificio temático garantiza su recurso o munición clave")
+	# 3. Depósito militar en zona tier 3: suelta equipo T2/T3 y escala cantidades frente a tier 1
+	var saw_mil_t3 := false
+	var total_t1 := 0
+	var total_t3 := 0
+	for _m in 80:
+		var c1 := LootContainer.new()
+		Loot.roll(c1, lug_by_id["deposito_militar"], _data["lugares"], _data["equipo"], rng, 1)
+		for k in c1.resources:
+			total_t1 += int(c1.resources[k])
+		for a in c1.ammo:
+			total_t1 += int(c1.ammo[a])
+		var c3 := LootContainer.new()
+		Loot.roll(c3, lug_by_id["deposito_militar"], _data["lugares"], _data["equipo"], rng, 3)
+		for k in c3.resources:
+			total_t3 += int(c3.resources[k])
+		for a in c3.ammo:
+			total_t3 += int(c3.ammo[a])
+		for it in c3.items:
+			if it in ["rifle", "armadura_militar", "mochila_militar"]:
+				saw_mil_t3 = true
+	check(saw_mil_t3, "depósito militar en zona tier 3 suelta armamento y equipo tier 3")
+	check(total_t3 > total_t1, "zona tier 3 genera más cantidad y tiradas de botín que zona tier 1")
+	# 4. WorldSave conserva zone_tier de contenedores
+	var w := World.new(_data, 99, false, false)
+	var has_t2_or_t3 := false
+	for c in w.containers:
+		if c.zone_tier >= 2:
+			has_t2_or_t3 = true
+			break
+	check(has_t2_or_t3, "el mapa genera contenedores con zone_tier >= 2 en POIs peligrosos")
+	if not w.containers.is_empty():
+		w.containers[0].zone_tier = 3
+		var w2 := WorldSave.from_dict(_data, WorldSave.to_dict(w))
+		check(w2.containers[0].zone_tier == 3, "WorldSave persiste zone_tier de cada contenedor")
+
+func test_expanded_weapons_and_noise() -> void:
+	print("catálogo ampliado de armas y ruido desde JSON")
+	var w := World.new(_data, 204, false, false)
+	check(w.chars[0].weapon == "pistola" and w.chars[1].weapon == "escopeta", "personajes iniciales conservan pistola y escopeta base")
+	check(_data["equipo"]["armas"].size() >= 19, "catálogo ampliado contiene todas las armas nuevas")
+	for a in _data["equipo"]["armas"]:
+		check(a.has("ruido") and a.has("nombre") and a.has("tier"), "arma %s tiene ruido, nombre y tier en JSON" % a["id"])
+	# Pistola silenciada usa ruido=3.5 desde JSON y no alerta zombie a 8 tiles; revólver (ruido=18) sí alerta
+	var ch := w.chars[0]
+	ch.pos = Vector2(50.5, 50.5)
+	ch.weapon = "pistola_silenciada"
+	ch.ammo = {"balas_pistola": 6}
+	var st_sil := w.weapon_stats(ch)
+	check(is_equal_approx(float(st_sil["ruido"]), 3.5) and w._shot_fx_kind(st_sil) == "silenced", "pistola_silenciada lee ruido=3.5 del JSON y emite FX silencioso")
+	var noise_rings := [0]
+	w.noise_emitted.connect(func(_o, _r): noise_rings[0] += 1)
+	var z_mid := w.swarm.add("caminante", ch.pos + Vector2(8.0, 0.0), ZombieSwarm.Mode.MAP, ch.pos + Vector2(8.0, 0.0), 0.0)
+	var zi := w.swarm.index_of(z_mid)
+	ch.cooldown = 0.0
+	w.cmd_manual_fire(0, ch.pos + Vector2(0.0, 5.0))
+	check(w.swarm.state[zi] == 0 and noise_rings[0] == 0, "pistola silenciada no alerta zombie a 8 tiles ni emite onda ruidosa")
+	ch.weapon = "revolver"
+	ch.cooldown = 0.0
+	w.cmd_manual_fire(0, ch.pos + Vector2(0.0, 5.0))
+	check(w.swarm.state[zi] == 1 and noise_rings[0] == 1, "revólver alerta zombie a 8 tiles según su ruido en JSON")
+	# Ballesta sigilosa (ruido 0)
+	ch.weapon = "ballesta"
+	ch.ammo = {"flechas": 4}
+	var st_xb := w.weapon_stats(ch)
+	check(is_equal_approx(float(st_xb["ruido"]), 0.0) and w._shot_fx_kind(st_xb) == "bow", "ballesta es sigilosa (ruido 0)")
+	# Escopeta táctica con múltiples perdigones y empuje
+	var c1 := w.chars[1]
+	c1.pos = Vector2(55.5, 55.5)
+	c1.weapon = "escopeta_tactica"
+	c1.ammo = {"cartuchos": 4}
+	var za := w.swarm.add("caminante", c1.pos + Vector2(2.5, -0.4), ZombieSwarm.Mode.MAP, c1.pos + Vector2(2.5, -0.4), 0.0)
+	var zb := w.swarm.add("caminante", c1.pos + Vector2(2.7, 0.4), ZombieSwarm.Mode.MAP, c1.pos + Vector2(2.7, 0.4), 0.0)
+	c1.cooldown = 0.0
+	w.cmd_manual_fire(1, c1.pos + Vector2(3.0, 0.0))
+	check(w.swarm.hp[w.swarm.index_of(za)] < 50.0 and w.swarm.hp[w.swarm.index_of(zb)] < 50.0, "escopeta táctica impacta en cono a varios objetivos")
+	# Nuevas armas aparecen en sus respectivos edificios/tiers
+	var lug_by_id: Dictionary = {}
+	for l in _data["lugares"]["lugares"]:
+		lug_by_id[l["id"]] = l
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777
+	var seen_pol := {}
+	var seen_mil := {}
+	for _i in 250:
+		var cp := LootContainer.new()
+		Loot.roll(cp, lug_by_id["comisaria"], _data["lugares"], _data["equipo"], rng, 2)
+		for it in cp.items:
+			seen_pol[it] = true
+		var cm := LootContainer.new()
+		Loot.roll(cm, lug_by_id["deposito_militar"], _data["lugares"], _data["equipo"], rng, 3)
+		for it in cm.items:
+			seen_mil[it] = true
+	check(seen_pol.has("pistola_silenciada") or seen_pol.has("revolver") or seen_pol.has("carabina"), "comisaría suelta armas nuevas Tier 2")
+	check(seen_mil.has("rifle_asalto") or seen_mil.has("escopeta_tactica"), "depósito militar Tier 3 suelta armas nuevas Tier 3")
+
+
 
