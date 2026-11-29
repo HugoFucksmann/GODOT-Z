@@ -14,6 +14,7 @@ signal save_slot_requested(slot: int)
 signal load_slot_requested(slot: int)
 signal options_changed
 signal ui_click
+signal mute_toggled
 
 const MINI := 180.0
 const TACT_SIZE := 480.0
@@ -35,6 +36,8 @@ var _expl_lbl: Label
 var _kills_lbl: Label
 var _stats_chip: PanelContainer
 var _pause_btn: Button
+var _mute_btn: Button
+var _last_muted_state := -1
 var _speed_btns := {}
 var _flash_label: Label
 var _pause_tag: Label
@@ -536,6 +539,15 @@ func _build() -> void:
 			speed_requested.emit(sv))
 		ctrl_row.add_child(sb)
 		_speed_btns[sv] = sb
+
+	_mute_btn = Button.new()
+	_mute_btn.focus_mode = Control.FOCUS_NONE
+	_mute_btn.custom_minimum_size = Vector2(28, 24)
+	GameTheme.style_icon_btn(_mute_btn, 3)
+	_mute_btn.pressed.connect(func():
+		ui_click.emit()
+		mute_toggled.emit())
+	ctrl_row.add_child(_mute_btn)
 
 	var menu_b := Button.new()
 	menu_b.icon = GameIcons.get_icon("menu", Color(0.92, 0.95, 0.96), 15)
@@ -1295,6 +1307,11 @@ func _process(delta: float) -> void:
 		_last_pause_btn_state = p_state
 		_pause_btn.icon = GameIcons.get_icon("play" if active_pause else "pause", Color(1.0, 0.88, 0.35) if active_pause else Color(0.92, 0.95, 0.96), 14)
 	_pause_btn.modulate = Color(1.0, 0.92, 0.45) if active_pause else Color.WHITE
+	var m_state := 1 if GameSettings.muted else 0
+	if _last_muted_state != m_state:
+		_last_muted_state = m_state
+		_mute_btn.icon = GameIcons.get_icon("sound_off" if m_state == 1 else "sound_on", Color(1.0, 0.45, 0.40) if m_state == 1 else Color(0.92, 0.95, 0.96), 15)
+		_mute_btn.tooltip_text = ("Activar sonido (%s)" if m_state == 1 else "Silenciar sonido (%s)") % GameSettings.key_name("mute")
 	for sv in _speed_btns:
 		var sb: Button = _speed_btns[sv]
 		var on := is_equal_approx(float(sv), spd) and not active_pause
@@ -1334,7 +1351,7 @@ func _update_world_tooltip() -> void:
 			or view._boxing or view._panning or view._rotating or vp.gui_get_hovered_control() != null:
 		_world_tooltip.hide_tooltip()
 		return
-	var mp := vp.get_mouse_position()
+	var mp := WorldViewInput.aim_screen(view)
 	var data := WorldHover.resolve(view, mp, view._mouse_tile())
 	_world_tooltip.show_data(data, mp, vp.get_visible_rect().size)
 

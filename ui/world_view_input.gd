@@ -3,10 +3,44 @@ extends RefCounted
 ## Entrada 3D, raycast de cursor, selección por caja, órdenes contextuales y movimiento de cámara para WorldView.
 
 
+static func is_mouse_captured() -> bool:
+	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+
+
+## Punto de pantalla con el que se apunta y se interactúa: el centro si el cursor está capturado, o el cursor.
+static func aim_screen(v) -> Vector2:
+	var vp: Viewport = v.get_viewport()
+	if is_mouse_captured():
+		return vp.get_visible_rect().size * 0.5
+	return vp.get_mouse_position()
+
+
+## Captura el cursor (el mouse gira la cámara) mientras se juega; lo libera para construir, menús, pausa o con Alt.
+static func update_mouse_mode(v) -> void:
+	var win: Window = v.get_window()
+	var want: bool = GameSettings.mouse_look 		and v.world != null and not v.world.is_over 		and not v.input_blocked and not v.sim_paused 		and v.build_piece == "" and not v.demolish and not v.upgrade_mode 		and not Input.is_key_pressed(KEY_ALT) 		and (win == null or win.has_focus()) 		and v.active_controlled() != null
+	var captured := is_mouse_captured()
+	if want and not captured:
+		# Se centra antes de capturar: así ningún botón del HUD queda bajo el cursor congelado.
+		v.get_viewport().warp_mouse(v.get_viewport().get_visible_rect().size * 0.5)
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		v._panning = false
+		v._rotating = false
+		v._boxing = false
+	elif not want and captured:
+		v.get_viewport().warp_mouse(v.get_viewport().get_visible_rect().size * 0.5)
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+static func release_mouse() -> void:
+	if Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
 static func mouse_tile(v) -> Vector2:
 	if v._cam == null:
 		return v.camera_center()
-	var mp: Vector2 = v.get_viewport().get_mouse_position()
+	var mp: Vector2 = aim_screen(v)
 	var ro: Vector3 = v._cam.project_ray_origin(mp)
 	var rd: Vector3 = v._cam.project_ray_normal(mp)
 	var hit: Variant = Plane(Vector3.UP, 0.0).intersects_ray(ro, rd)
@@ -35,7 +69,15 @@ static func handle_input(v, e: InputEvent) -> void:
 	elif e is InputEventMouseButton:
 		on_mouse_button(v, e)
 	elif e is InputEventMouseMotion and not v.input_blocked:
-		if v._rotating:
+		if is_mouse_captured():
+			# Como State of Decay: mover el mouse orbita la cámara alrededor del personaje.
+			var sens: float = GameSettings.cam_speed
+			v._cam_yaw -= e.relative.x * v.MOUSE_LOOK_YAW * sens
+			v._cam_yaw_target = v._cam_yaw
+			v._cam_pitch = clampf(v._cam_pitch - e.relative.y * v.MOUSE_LOOK_PITCH * sens, v.CAM_MIN_PITCH, v.CAM_MAX_PITCH)
+			v._cam_pitch_target = v._cam_pitch
+			v._apply_camera_rig()
+		elif v._rotating:
 			v._cam_yaw -= e.relative.x * 0.006
 			v._cam_yaw_target = v._cam_yaw
 			v._cam_pitch = clampf(v._cam_pitch - e.relative.y * 0.25, v.CAM_MIN_PITCH, v.CAM_MAX_PITCH)
@@ -157,14 +199,9 @@ static func on_key(v, e: InputEventKey) -> void:
 		v.get_viewport().set_input_as_handled()
 	elif k == KEY_0:
 		v._cam_yaw_target = 0.0
-		if e.shift_pressed:
-			v._cam_pitch_target = v.CAM_RTS_PITCH
-			v._cam_dist_target = v.CAM_RTS_DIST
-			v.flash("Cámara táctica")
-		else:
-			v._cam_pitch_target = v.CAM_DEFAULT_PITCH
-			v._cam_dist_target = v.CAM_DEFAULT_DIST
-			v.flash("Cámara RPG")
+		v._cam_pitch_target = v.CAM_DEFAULT_PITCH
+		v._cam_dist_target = v.CAM_DEFAULT_DIST
+		v.flash("Cámara restablecida")
 		v.get_viewport().set_input_as_handled()
 	elif k == KEY_A and e.ctrl_pressed:
 		v.selected.clear()
@@ -213,6 +250,9 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 				v._cam_dist_target = clampf(v._cam_dist_target * 1.12, v.CAM_MIN_DIST, v.CAM_MAX_DIST)
 				v.get_viewport().set_input_as_handled()
 		MOUSE_BUTTON_MIDDLE:
+			if is_mouse_captured():
+				v.get_viewport().set_input_as_handled()
+				return
 			if e.pressed:
 				v._rotating = e.shift_pressed
 				v._panning = not e.shift_pressed
@@ -230,13 +270,13 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 					var mt := mouse_tile(v)
 					v._last_drag_cell = Vector2i(floori(mt.x), floori(mt.y))
 					use_build_tool(v)
-				elif e.shift_pressed or v.sim_paused:
+				elif (e.shift_pressed or v.sim_paused) and not is_mouse_captured():
 					v._boxing = true
 					v._box_double_click = e.double_click
 					v._box_additive = e.shift_pressed
 					v._box_screen_start = v.get_viewport().get_mouse_position()
 				else:
-					var mp: Vector2 = v.get_viewport().get_mouse_position()
+					var mp: Vector2 = aim_screen(v)
 					var ch: Character = v.active_controlled()
 					var enemy_near := false
 					for zi in v.world.swarm.count:
@@ -257,7 +297,8 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 						var occ_r: float = v.world._ray_wall_dist(ch.pos, d_norm, float(st["alcance"]))
 						if WorldViewSync.aim_has_target(v, ch.pos, aim_t, d_norm, occ_r, st):
 							enemy_near = true
-					var picked_c := -1 if enemy_near else pick_char_at_screen(v, mp, 24.0)
+					# Con la mira central el clic siempre dispara: cambiar de personaje es con clic derecho o Alt + retratos.
+					var picked_c := -1 if (enemy_near or is_mouse_captured()) else pick_char_at_screen(v, mp, 24.0)
 					var should_focus := false
 					if picked_c >= 0:
 						var picked_ch: Character = v.world.chars[picked_c]
@@ -360,7 +401,7 @@ static func finish_selection(v, additive: bool, select_screen_on_unit: bool = fa
 
 ## Clic derecho: interactúa con objetos, estructuras, objetivos u otros personajes bajo el cursor 3D (Shift+clic der. en PJ = escoltar, Ctrl = encolar).
 static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
-	var mp: Vector2 = v.get_viewport().get_mouse_position()
+	var mp: Vector2 = aim_screen(v)
 	var ids: Array = []
 	for c in v.selected_chars():
 		ids.append(c.id)
@@ -548,12 +589,19 @@ static func update_camera(v, delta: float) -> void:
 	if absf(angle_difference(v._cam_yaw, v._cam_yaw_target)) > 0.002:
 		v._cam_yaw = lerp_angle(v._cam_yaw, v._cam_yaw_target, minf(delta * 10.0, 1.0))
 		v._cam_pivot.rotation.y = v._cam_yaw
+	# Siempre hay un personaje seleccionado y, con la mira central, la cámara siempre lo sigue.
+	var sel_ch: Character = v.active_controlled()
+	if sel_ch != null and v.selected.is_empty():
+		v.selected = [sel_ch.id]
+		v._sync_followers_to_principal()
+	if is_mouse_captured():
+		v._follow_cam = true
 	if v._follow_cam:
 		var ch: Character = v.active_controlled()
 		if ch != null:
 			var target3 := Vector3(ch.pos.x * v.TILE, 0.0, ch.pos.y * v.TILE)
 			v._cam_pivot.position = v._cam_pivot.position.lerp(target3, minf(delta * 10.0, 1.0))
-	if not v.input_blocked and not v._panning and not v._rotating and not v._boxing and v.get_viewport() != null and v.get_viewport().gui_get_hovered_control() == null:
+	if not v.input_blocked and not is_mouse_captured() and not v._panning and not v._rotating and not v._boxing and v.get_viewport() != null and v.get_viewport().gui_get_hovered_control() == null:
 		var win: Window = v.get_window()
 		if win == null or win.has_focus():
 			var vp: Vector2 = v.get_viewport().get_visible_rect().size

@@ -851,7 +851,8 @@ Construcción y Defensa
   • Forja artesanal: genera metal · Banco de munición: desbloquea fabricación en %s Equipo
 
 Cámara y Atajos
-  • Rueda: zoom · Q/R o Shift+medio: rotar/inclinar 3D · 0 / Shift+0: vista RPG / táctica · Y: seguir PJ
+  • Mouse: gira la cámara alrededor del PJ (la mira del centro es donde apuntás y das órdenes) · Alt (mantener): liberar el cursor para HUD, retratos y menús
+  • Rueda: acercar/alejar un poco · Q/R: girar con teclado · 0: restablecer cámara · Clic der. sobre un aliado: controlarlo
   • %s: pausa activa · %s: intercambio · %s: mapa táctico · %s: bases · %s: guardia · %s: curar · %s: silencio · Ctrl+S: guardar
 """ % [
 		GameSettings.key_name("dodge"),

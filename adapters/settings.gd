@@ -47,6 +47,7 @@ static var muted := false
 static var fullscreen := false
 static var shadows := true
 static var cam_speed := 1.0
+static var mouse_look := true   # el mouse gira la cámara (cursor capturado, mira al centro)
 static var active_pause := true
 static var hide_wave_direction := false
 static var keys: Dictionary = DEFAULT_KEYS.duplicate()
@@ -70,6 +71,7 @@ static func load_cfg() -> void:
 	fullscreen = bool(cfg.get_value("video", "fullscreen", false))
 	shadows = bool(cfg.get_value("video", "shadows", true))
 	cam_speed = float(cfg.get_value("gameplay", "cam_speed", 1.0))
+	mouse_look = bool(cfg.get_value("gameplay", "mouse_look", true))
 	active_pause = bool(cfg.get_value("gameplay", "active_pause", true))
 	hide_wave_direction = bool(cfg.get_value("gameplay", "hide_wave_direction", false))
 	for act in DEFAULT_KEYS:
@@ -84,6 +86,7 @@ static func save_cfg() -> void:
 	cfg.set_value("video", "fullscreen", fullscreen)
 	cfg.set_value("video", "shadows", shadows)
 	cfg.set_value("gameplay", "cam_speed", cam_speed)
+	cfg.set_value("gameplay", "mouse_look", mouse_look)
 	cfg.set_value("gameplay", "active_pause", active_pause)
 	cfg.set_value("gameplay", "hide_wave_direction", hide_wave_direction)
 	for act in keys:
@@ -98,6 +101,7 @@ static func reset_defaults() -> void:
 	fullscreen = false
 	shadows = true
 	cam_speed = 1.0
+	mouse_look = true
 	active_pause = true
 	hide_wave_direction = false
 	keys = DEFAULT_KEYS.duplicate()

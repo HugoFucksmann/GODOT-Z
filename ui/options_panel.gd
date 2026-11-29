@@ -17,6 +17,7 @@ var _full_cb: CheckBox
 var _shadows_cb: CheckBox
 var _cam_sl: HSlider
 var _pause_cb: CheckBox
+var _look_cb: CheckBox
 var _hide_dir_cb: CheckBox
 var _key_btns := {}
 var _rebinding := ""
@@ -128,6 +129,9 @@ func _ready() -> void:
 		_commit())
 	_cam_sl = _add_slider(p_vid, "Velocidad de cámara", 0.5, 2.0, 0.1, func(v):
 		GameSettings.cam_speed = v
+		_commit())
+	_look_cb = _add_check(p_vid, "El mouse gira la cámara (mira al centro; Alt libera el cursor)", func(on):
+		GameSettings.mouse_look = on
 		_commit())
 
 	# Tab 2: Partida
@@ -272,6 +276,7 @@ func refresh() -> void:
 	_full_cb.set_pressed_no_signal(GameSettings.fullscreen)
 	_shadows_cb.set_pressed_no_signal(GameSettings.shadows)
 	_cam_sl.set_value_no_signal(GameSettings.cam_speed)
+	_look_cb.set_pressed_no_signal(GameSettings.mouse_look)
 	_pause_cb.set_pressed_no_signal(GameSettings.active_pause)
 	_pause_cb.text = "Permitir pausa activa (%s)" % GameSettings.key_name("pause")
 	_hide_dir_cb.set_pressed_no_signal(GameSettings.hide_wave_direction)

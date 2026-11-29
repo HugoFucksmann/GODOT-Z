@@ -586,6 +586,7 @@ static func sync_chars(v) -> void:
 		var ratio: float = c.hp / c.max_hp
 		set_hp_bar(v, cn["hp"], ratio, Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1.0, 0.35, 0.25))
 		var lbl: Label3D = cn["lbl"]
+		lbl.visible = not is_pilot   # el personaje que controlás no lleva nombre flotante (queda limpio con la cámara cercana)
 		var out_ammo_c := false
 		if c.weapon != "" and not c.prefer_melee and v.world.items.has(c.weapon):
 			var wdef: Dictionary = v.world.items[c.weapon]["def"]

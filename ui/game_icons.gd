@@ -331,6 +331,18 @@ static func _render_icon(key: String, tint: Color, out_size: int) -> ImageTextur
 		"pause":
 			_rect(buf, s, 13, 11, 20, 37, hi, 2.0)
 			_rect(buf, s, 28, 11, 35, 37, hi, 2.0)
+		"sound_on":
+			_rect(buf, s, 8, 19, 16, 29, hi, 1.5)
+			_tri(buf, s, Vector2(15, 19), Vector2(27, 9), Vector2(27, 39), hi)
+			_tri(buf, s, Vector2(15, 19), Vector2(27, 39), Vector2(15, 29), hi)
+			_ring(buf, s, 28, 24, 7.0, 10.0, tint)
+			_ring(buf, s, 28, 24, 13.0, 16.0, tint)
+		"sound_off":
+			_rect(buf, s, 8, 19, 16, 29, hi, 1.5)
+			_tri(buf, s, Vector2(15, 19), Vector2(27, 9), Vector2(27, 39), hi)
+			_tri(buf, s, Vector2(15, 19), Vector2(27, 39), Vector2(15, 29), hi)
+			_seg(buf, s, 31, 17, 43, 31, 3.5, tint)
+			_seg(buf, s, 43, 17, 31, 31, 3.5, tint)
 		"sun":
 			_circle(buf, s, 24, 24, 9.0, hi)
 			for k in 8:

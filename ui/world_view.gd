@@ -15,15 +15,17 @@ const MAX_ZOMBIES_PER_KIND := 600
 const MAX_ZOMBIES_HARD_CAP := 4096
 const MAX_DECALS := 160
 const EDGE_PAN_PX := 18.0
-const CAM_MIN_DIST := 4.5
-const CAM_MAX_DIST := 96.0
-const CAM_DEFAULT_DIST := 9.2
+const CAM_MIN_DIST := 3.4
+const CAM_MAX_DIST := 13.0   # se puede alejar un poco, no demasiado (el panorama general es el mapa táctico)
+const CAM_DEFAULT_DIST := 5.8
 const CAM_RTS_DIST := 28.0
-const CAM_MIN_PITCH := -78.0
-const CAM_MAX_PITCH := -12.0
-const CAM_DEFAULT_PITCH := -24.0
+const CAM_MIN_PITCH := -50.0
+const CAM_MAX_PITCH := -6.0
+const CAM_DEFAULT_PITCH := -13.0
 const CAM_RTS_PITCH := -54.0
-const CAM_RPG_HEIGHT := 1.35
+const CAM_RPG_HEIGHT := 2.0   # altura del punto que mira la cámara: define a qué distancia cae la mira central
+const MOUSE_LOOK_YAW := 0.0028
+const MOUSE_LOOK_PITCH := 0.12
 const CAM_RPG_FOV := 54.0
 const CAM_RTS_FOV := 45.0
 const GROUND_SHADER := WorldViewScene.GROUND_SHADER
@@ -296,12 +298,33 @@ func _init_shared_mats() -> void:
 
 
 func _draw_selection_box() -> void:
+	if WorldViewInput.is_mouse_captured():
+		_draw_crosshair()
 	if not _boxing:
 		return
 	var mp := get_viewport().get_mouse_position()
 	var rect := Rect2(_box_screen_start, mp - _box_screen_start).abs()
 	_sel_ctrl.draw_rect(rect, Color(0.4, 0.8, 1.0, 0.16))
 	_sel_ctrl.draw_rect(rect, Color(0.4, 0.8, 1.0, 0.92), false, 1.5)
+
+
+## Mira del centro de la pantalla (con el cursor capturado se apunta y se dan órdenes ahí).
+func _draw_crosshair() -> void:
+	var c := WorldViewInput.aim_screen(self)
+	var col := Color(1.0, 1.0, 1.0, 0.85)
+	var shade := Color(0.0, 0.0, 0.0, 0.55)
+	for off in [Vector2(1, 1), Vector2.ZERO]:
+		var k: Color = shade if off != Vector2.ZERO else col
+		_sel_ctrl.draw_line(c + off + Vector2(-11, 0), c + off + Vector2(-4, 0), k, 2.0)
+		_sel_ctrl.draw_line(c + off + Vector2(4, 0), c + off + Vector2(11, 0), k, 2.0)
+		_sel_ctrl.draw_line(c + off + Vector2(0, -11), c + off + Vector2(0, -4), k, 2.0)
+		_sel_ctrl.draw_line(c + off + Vector2(0, 4), c + off + Vector2(0, 11), k, 2.0)
+	_sel_ctrl.draw_circle(c + Vector2(1, 1), 1.6, shade)
+	_sel_ctrl.draw_circle(c, 1.6, col)
+
+
+func _exit_tree() -> void:
+	WorldViewInput.release_mouse()
 
 
 # ------------------------------------------------------------------ API cámara / selección
@@ -659,6 +682,7 @@ func _process(delta: float) -> void:
 	if (_rotating or _panning) and not Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
 		_rotating = false
 		_panning = false
+	WorldViewInput.update_mouse_mode(self)
 	WorldViewInput.update_manual_input(self)
 	WorldViewInput.update_camera(self, delta)
 	var t := _mouse_tile()

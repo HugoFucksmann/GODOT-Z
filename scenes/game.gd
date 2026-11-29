@@ -73,6 +73,7 @@ func _ready() -> void:
 		view.apply_settings()
 		sfx.apply_settings())
 	hud.ui_click.connect(func(): sfx.play("click", -14.0))
+	hud.mute_toggled.connect(_toggle_mute)
 
 	paused = bool(data["balance"]["jugador"]["inicio_pausado"]) and world.active_pause_allowed()
 	world.defeated.connect(func(reason: String):
@@ -138,11 +139,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if k == GameSettings.key_of("mute"):
-			sfx.muted = not sfx.muted
-			GameSettings.muted = sfx.muted
-			GameSettings.save_cfg()
-			sfx.apply_settings()
-			view.flash("Sonido " + ("apagado" if sfx.muted else "encendido"))
+			_toggle_mute()
 			get_viewport().set_input_as_handled()
 			return
 		if k == KEY_EQUAL or k == KEY_KP_ADD:
@@ -210,6 +207,13 @@ func _process(delta: float) -> void:
 		steps += 1
 	if steps == 6:
 		_accum = 0.0
+
+func _toggle_mute() -> void:
+	sfx.muted = not sfx.muted
+	GameSettings.muted = sfx.muted
+	GameSettings.save_cfg()
+	sfx.apply_settings()
+	view.flash("Sonido " + ("apagado" if sfx.muted else "encendido"))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and world != null:

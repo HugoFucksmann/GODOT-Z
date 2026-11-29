@@ -355,7 +355,7 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 	lbl.position = Vector3(0, 2.15, 0)
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	lbl.font_size = 34
-	lbl.pixel_size = 0.013
+	lbl.pixel_size = 0.010
 	lbl.modulate = Color(1, 1, 0.7) if is_recruit else Color(1, 1, 1, 0.92)
 	lbl.outline_size = 7
 	root.add_child(lbl)
