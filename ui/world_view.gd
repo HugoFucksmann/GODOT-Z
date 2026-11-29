@@ -101,6 +101,7 @@ var _ghost_node: Node3D
 var _ghost_mat: StandardMaterial3D
 var _ghost_id := ""
 var _range_ring: MeshInstance3D
+var _range_ring_mat: StandardMaterial3D
 var _path_mesh: MeshInstance3D
 var _path_imm: ImmediateMesh
 var _target_rings: Array[MeshInstance3D] = []
@@ -119,6 +120,8 @@ var _box_double_click := false
 var _box_additive := false
 var _turret_aim: Dictionary = {}     # cell_idx -> float yaw
 var _turret_aim_t: Dictionary = {}   # cell_idx -> float tiempo restante tras disparo
+var _turret_recoil: Dictionary = {}  # cell_idx -> float retroceso de disparo
+var _trap_pulse: Dictionary = {}     # cell_idx -> float pulso visual al activarse
 
 var _ring_sel_mat: StandardMaterial3D
 var _ring_hold_mat: StandardMaterial3D

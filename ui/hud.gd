@@ -13,6 +13,7 @@ signal save_requested
 signal save_slot_requested(slot: int)
 signal load_slot_requested(slot: int)
 signal options_changed
+signal ui_click
 
 const MINI := 180.0
 const TACT_SIZE := 480.0
@@ -133,6 +134,7 @@ func close_gameplay_modals() -> void:
 	_release_focus()
 
 func toggle_build_panel() -> void:
+	ui_click.emit()
 	var want := not _build_panel.visible
 	if want:
 		_close_toggle_panels(_build_panel)
@@ -142,6 +144,7 @@ func toggle_build_panel() -> void:
 	_build_panel.visible = want
 
 func toggle_equip_panel() -> void:
+	ui_click.emit()
 	var want := not _equip_panel.visible
 	if want:
 		_close_toggle_panels(_equip_panel)
@@ -160,6 +163,7 @@ func toggle_equip_panel() -> void:
 	_equip_panel.visible = want
 
 func toggle_transfer_panel(left_id: int = -1, right_id: int = -1) -> void:
+	ui_click.emit()
 	var want := (not _transfer_panel.visible) or left_id >= 0 or right_id >= 0
 	if want:
 		_close_toggle_panels(_transfer_panel)
@@ -173,6 +177,7 @@ func toggle_transfer_panel(left_id: int = -1, right_id: int = -1) -> void:
 	_transfer_panel.visible = want
 
 func toggle_help_panel() -> void:
+	ui_click.emit()
 	var want := not _help_panel.visible
 	if want:
 		_close_toggle_panels(_help_panel)
@@ -226,6 +231,7 @@ func close_top_modal() -> bool:
 	return false
 
 func toggle_tactical_map() -> void:
+	ui_click.emit()
 	var want := not _tact_panel.visible
 	if want:
 		_close_toggle_panels(_tact_panel)
@@ -333,7 +339,9 @@ func _build() -> void:
 	_pause_btn.add_theme_font_size_override("font_size", 11)
 	_pause_btn.add_theme_stylebox_override("normal", compact_n)
 	_pause_btn.add_theme_stylebox_override("hover", compact_h)
-	_pause_btn.pressed.connect(func(): pause_toggled.emit())
+	_pause_btn.pressed.connect(func():
+		ui_click.emit()
+		pause_toggled.emit())
 	ctrl_row.add_child(_pause_btn)
 	for spd_val in [0.5, 1.0, 2.0, 4.0]:
 		var sv: float = float(spd_val)
@@ -344,7 +352,9 @@ func _build() -> void:
 		sb.add_theme_font_size_override("font_size", 10)
 		sb.add_theme_stylebox_override("normal", compact_n)
 		sb.add_theme_stylebox_override("hover", compact_h)
-		sb.pressed.connect(func(): speed_requested.emit(sv))
+		sb.pressed.connect(func():
+			ui_click.emit()
+			speed_requested.emit(sv))
 		ctrl_row.add_child(sb)
 		_speed_btns[sv] = sb
 	var menu_b := Button.new()
@@ -355,7 +365,9 @@ func _build() -> void:
 	menu_b.add_theme_stylebox_override("normal", compact_n)
 	menu_b.add_theme_stylebox_override("hover", compact_h)
 	menu_b.tooltip_text = "Abrir menú de pausa / opciones / guardar (Esc)"
-	menu_b.pressed.connect(func(): menu_open_requested.emit())
+	menu_b.pressed.connect(func():
+		ui_click.emit()
+		menu_open_requested.emit())
 	ctrl_row.add_child(menu_b)
 
 	# Retratos en contenedor con scroll seguro para no solaparse con la barra inferior
@@ -432,7 +444,9 @@ func _build() -> void:
 	_upgrade_btn.add_theme_stylebox_override("normal", hb_n)
 	_upgrade_btn.add_theme_stylebox_override("hover", hb_h)
 	_upgrade_btn.add_theme_stylebox_override("pressed", hb_p)
-	_upgrade_btn.pressed.connect(func(): view.set_upgrade_mode(not view.upgrade_mode))
+	_upgrade_btn.pressed.connect(func():
+		ui_click.emit()
+		view.set_upgrade_mode(not view.upgrade_mode))
 	bb.add_child(_upgrade_btn)
 	_demolish_btn = Button.new()
 	_demolish_btn.toggle_mode = true
@@ -442,7 +456,9 @@ func _build() -> void:
 	_demolish_btn.add_theme_stylebox_override("normal", hb_n)
 	_demolish_btn.add_theme_stylebox_override("hover", hb_h)
 	_demolish_btn.add_theme_stylebox_override("pressed", hb_p)
-	_demolish_btn.pressed.connect(func(): view.set_demolish(not view.demolish))
+	_demolish_btn.pressed.connect(func():
+		ui_click.emit()
+		view.set_demolish(not view.demolish))
 	bb.add_child(_demolish_btn)
 	_rep_btn = Button.new()
 	_rep_btn.focus_mode = Control.FOCUS_NONE
@@ -450,7 +466,9 @@ func _build() -> void:
 	_rep_btn.add_theme_font_size_override("font_size", 9)
 	_rep_btn.add_theme_stylebox_override("normal", hb_n)
 	_rep_btn.add_theme_stylebox_override("hover", hb_h)
-	_rep_btn.pressed.connect(func(): view.repair_damaged_selected())
+	_rep_btn.pressed.connect(func():
+		ui_click.emit()
+		view.repair_damaged_selected())
 	bb.add_child(_rep_btn)
 	_hold_btn = Button.new()
 	_hold_btn.focus_mode = Control.FOCUS_NONE
@@ -458,7 +476,9 @@ func _build() -> void:
 	_hold_btn.add_theme_font_size_override("font_size", 9)
 	_hold_btn.add_theme_stylebox_override("normal", hb_n)
 	_hold_btn.add_theme_stylebox_override("hover", hb_h)
-	_hold_btn.pressed.connect(func(): view.hold_selected())
+	_hold_btn.pressed.connect(func():
+		ui_click.emit()
+		view.hold_selected())
 	bb.add_child(_hold_btn)
 	_base_btn = Button.new()
 	_base_btn.focus_mode = Control.FOCUS_NONE
@@ -466,7 +486,9 @@ func _build() -> void:
 	_base_btn.add_theme_font_size_override("font_size", 9)
 	_base_btn.add_theme_stylebox_override("normal", hb_n)
 	_base_btn.add_theme_stylebox_override("hover", hb_h)
-	_base_btn.pressed.connect(func(): view.cycle_base_focus())
+	_base_btn.pressed.connect(func():
+		ui_click.emit()
+		view.cycle_base_focus())
 	bb.add_child(_base_btn)
 	_equip_btn = Button.new()
 	_equip_btn.toggle_mode = true
@@ -1094,6 +1116,7 @@ func _refresh_build_catalog() -> void:
 
 func _on_hotbar_pressed(slot: int) -> void:
 	if slot < view.hotbar.size():
+		ui_click.emit()
 		view.set_build_piece(view.hotbar[slot])
 
 # ------------------------------------------------------------ paneles modales y formatos

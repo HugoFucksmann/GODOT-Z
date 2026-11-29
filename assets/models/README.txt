@@ -32,17 +32,20 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
 
 2. Convención de modelado recomendada:
    - Eje vertical: +Y arriba. Frente del modelo: +Z.
-   - Origen (0, 0, 0) en el centro de la base apoyado en el suelo (y = 0).
+   - Origen (0, 0, 0) en el centro de la base; los modelos importados se apoyan automáticamente en y = 0 según su AABB (si querés mantener el Y original, agregá `"ground": false` en `data/assets.json`).
    - Escala: 1 tile lógico = 2.0 metros en 3D (por ejemplo, un muro ocupa ~1.92m x 0.8m).
-   - Para ajustar escala, rotación u offset sin re-exportar, editá `scale`, `rot_y`
-     u `offset` de ese ID en `data/assets.json`.
+   - Para ajustar escala, rotación (`rot_y`), ajuste a tile (`fit_tile`) u `offset` sin re-exportar, editá esa entrada en `data/assets.json` (también aplica a zombies y props de MultiMesh).
 
-3. Nombres de nodos opcionales (para animaciones automáticas):
-   - En `torreta.glb` / `torreta_pesada.glb`: si hay un nodo hijo llamado `Head` o `Torreta`, rota hacia el zombie.
-   - En `central.glb` / `puesto.glb`: un nodo `Flag` o `Bandera` ondea al viento.
-   - En edificios: un nodo `Techo` o `Roof` se vuelve semitransparente al entrar personajes.
-   - En zombies y árboles/rocas (MultiMesh): se extrae el Mesh del primer `MeshInstance3D`.
+3. Nombres de nodos y animaciones opcionales (para hooks automáticos):
+   - En `torreta.glb` / `torreta_pesada.glb`: un nodo `Head`, `Torreta` o `Cabezal` rota hacia el zombie y retrocede al disparar.
+   - En `torre_vigia.glb` / `torre_vigia_piedra.glb`: un nodo `OpHead`, `Operator` u `Operador` se muestra cuando hay guardia asignado y rota al disparar.
+   - En `trampa_cuchillas.glb`: un nodo `Rotor`, `Blades` o `Cuchillas` gira continuamente y acelera al activarse.
+   - En `central.glb` / `puesto.glb` / `bandera_sitio.glb`: un nodo `Flag` o `Bandera` ondea al viento.
+   - En edificios: los grupos o mallas bajo `Techo` / `Roof` y `Muros` / `Walls` / `Paredes` se vuelven semitransparentes al entrar personajes (conservando sus texturas y materiales originales).
+   - En `superviviente.glb` / `recluta.glb`: si incluye un `AnimationPlayer` con clips `walk` / `run` / `caminar` / `correr` e `idle` / `quieto` / `stand`, se reproducen automáticamente; opcionalmente un nodo `Weapon` / `Arma` / `HandR` / `ManoD` sostiene el arma equipada.
+   - En zombies y árboles/rocas (MultiMesh): se extrae el Mesh del primer `MeshInstance3D` (respetando su material/textura propio si trae uno, o usando vertex colors si no).
 
 4. Audios externos opcionales (`res://assets/audio/`):
    - Podés sobrescribir cualquier sonido procedural colocando `.ogg`, `.wav` o `.mp3` en `res://assets/audio/` con el ID correspondiente:
-     `shot`, `shotgun`, `rifle`, `turret`, `bow`, `melee`, `trap`, `loot`, `build`, `upgrade`, `craft`, `trade`, `boss`, `heal`, `death`, `wave`, `recruit`, `blip`, `break`, `groan`, `amb_day`, `amb_night`.
+     `shot`, `shotgun`, `rifle`, `turret`, `bow`, `silenced`, `melee`, `hit`, `trap`, `loot`, `build`, `upgrade`, `craft`, `trade`, `boss`, `heal`, `death`, `wave`, `recruit`, `blip`, `click`, `break`, `dodge`, `groan`, `amb_day`, `amb_night`.
+

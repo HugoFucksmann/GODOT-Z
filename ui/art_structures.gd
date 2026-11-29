@@ -30,13 +30,23 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 	var custom := ArtCore.try_load_model("edificios", lugar, Vector2(w, d))
 	if custom != null:
 		root.add_child(custom)
-		var roof_mat_c := StandardMaterial3D.new()
-		roof_mat_c.albedo_color = roof_col
-		roof_mat_c.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		var roof_node_c := ArtCore.find_named_node(custom, ["Techo", "Roof"])
-		if roof_node_c is MeshInstance3D:
-			(roof_node_c as MeshInstance3D).material_override = roof_mat_c
-		return {"root": root, "roof_mat": roof_mat_c, "roof_col": roof_col, "rect": rect_tiles}
+		var roof_mats_c := _prepare_fading_mats(custom, ["Techo", "Roof"], roof_col)
+		var wall_mats_c := _prepare_fading_mats(custom, ["Muros", "Walls", "Paredes", "Wall"], wall_col)
+		var out_b := {
+			"root": root,
+			"roof_mats": roof_mats_c,
+			"wall_mats": wall_mats_c,
+			"roof_col": roof_col,
+			"wall_col": wall_col,
+			"rect": rect_tiles,
+		}
+		if not roof_mats_c.is_empty():
+			out_b["roof_mat"] = roof_mats_c[0]["mat"]
+			out_b["roof_col"] = roof_mats_c[0]["col"]
+		if not wall_mats_c.is_empty():
+			out_b["wall_mat"] = wall_mats_c[0]["mat"]
+			out_b["wall_col"] = wall_mats_c[0]["col"]
+		return out_b
 
 	# Suelo interior oscuro
 	var floor_m := ArtCore.box_node(Vector3(w - 0.1, 0.08, d - 0.1), Color(0.18, 0.16, 0.14), Vector3(0, 0.04, 0))
@@ -177,7 +187,61 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 			root.add_child(ArtCore.box_node(Vector3(0.75, 0.75, 0.75), Color(0.45, 0.36, 0.22), Vector3(iw * 0.35, 0.38, -id * 0.30)))
 
 	root.add_child(roof_node)
-	return {"root": root, "roof_mat": roof_mat, "roof_col": roof_col, "wall_mat": wall_mat, "wall_col": wall_shaded, "rect": rect_tiles}
+	return {
+		"root": root,
+		"roof_mat": roof_mat,
+		"roof_col": roof_col,
+		"roof_mats": [{"mat": roof_mat, "col": roof_col}],
+		"wall_mat": wall_mat,
+		"wall_col": wall_shaded,
+		"wall_mats": [{"mat": wall_mat, "col": wall_shaded}],
+		"rect": rect_tiles,
+	}
+
+
+static func _prepare_fading_mats(custom: Node, names: Array, fallback_col: Color) -> Array:
+	var target := ArtCore.find_named_node(custom, names)
+	if target == null:
+		return []
+	var meshes: Array[MeshInstance3D] = []
+	ArtCore.collect_meshes_under(target, meshes)
+	if meshes.is_empty():
+		return []
+	var out: Array = []
+	var cloned := {}
+	for mi in meshes:
+		if mi.material_override != null:
+			var dup := _clone_fade_mat(mi.material_override, fallback_col, cloned, out)
+			mi.material_override = dup
+		elif mi.mesh != null and mi.mesh.get_surface_count() > 0:
+			for s_i in mi.mesh.get_surface_count():
+				var src_mat := mi.get_active_material(s_i)
+				var dup := _clone_fade_mat(src_mat, fallback_col, cloned, out)
+				mi.set_surface_override_material(s_i, dup)
+		else:
+			var m := StandardMaterial3D.new()
+			m.albedo_color = fallback_col
+			m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mi.material_override = m
+			out.append({"mat": m, "col": fallback_col})
+	return out
+
+
+static func _clone_fade_mat(src: Material, fallback_col: Color, cloned: Dictionary, out: Array) -> BaseMaterial3D:
+	if src != null and cloned.has(src):
+		return cloned[src]
+	var m: BaseMaterial3D = null
+	if src is BaseMaterial3D:
+		m = (src as BaseMaterial3D).duplicate() as BaseMaterial3D
+	else:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = fallback_col
+		m = sm
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if src != null:
+		cloned[src] = m
+	out.append({"mat": m, "col": m.albedo_color})
+	return m
 
 
 static func create_central(tile_size: float) -> Dictionary:
@@ -280,11 +344,20 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			var hnode := ArtCore.find_named_node(custom, ["Head", "Torreta", "Cabezal"])
 			if hnode != null:
 				info["head"] = hnode
+		elif id == "trampa_cuchillas":
+			var rnode := ArtCore.find_named_node(custom, ["Rotor", "Blades", "Cuchillas"])
+			if rnode != null:
+				info["rotor"] = rnode
 		elif id == "puesto":
 			var fnode := ArtCore.find_named_node(custom, ["Flag", "Bandera"])
 			if fnode != null:
 				info["flag"] = fnode
 		elif id == "foco":
+			var pool_c := MeshInstance3D.new()
+			pool_c.mesh = ArtCore.ring_mesh(0.2, tile_size * 3.8, 32)
+			pool_c.position = Vector3(0, 0.03, 0)
+			pool_c.material_override = ArtCore.mat(Color(1.0, 0.92, 0.65, 0.08), 1.0, 0.0, true)
+			root.add_child(pool_c)
 			var fl := OmniLight3D.new()
 			fl.position = Vector3(0, 3.1, 0)
 			fl.light_color = Color(1.0, 0.92, 0.72)
@@ -292,7 +365,12 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			fl.omni_range = 18.0
 			root.add_child(fl)
 			info["floodlight"] = fl
+			info["pool"] = pool_c
 		elif id in ["torre_vigia", "torre_vigia_piedra"]:
+			var op_hc := ArtCore.find_named_node(custom, ["OpHead", "Operator", "Operador"])
+			if op_hc != null:
+				op_hc.visible = false
+				info["op_head"] = op_hc
 			var op_q := Label3D.new()
 			op_q.text = "?"
 			op_q.position = Vector3(0, 3.35 if id == "torre_vigia_piedra" else 3.05, 0)
@@ -308,6 +386,9 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			var aw := _make_ammo_warn_label(aw_y)
 			root.add_child(aw)
 			info["ammo_warn"] = aw
+		var dmg_c := _make_dmg_marks(tile_size)
+		root.add_child(dmg_c)
+		info["dmg_marks"] = dmg_c
 		var bar_yc := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
 		var hp_c := ArtCore.make_hp_bar(tile_size * 0.85, bar_yc)
 		hp_c["root"].visible = false
@@ -596,14 +677,7 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 		_:
 			root.add_child(ArtCore.box_node(Vector3(s * 0.85, 1.0, s * 0.85), Color.WHITE, Vector3(0, 0.5, 0)))
 
-	var dmg_marks := Node3D.new()
-	dmg_marks.visible = false
-	var crack_mat := ArtCore.mat(Color(0.08, 0.06, 0.05, 0.92), 0.95)
-	for sz_z in [-s * 0.25, s * 0.25]:
-		var cr := ArtCore.box_node(Vector3(s * 0.76, 0.09, 0.06), Color(0.08, 0.06, 0.05), Vector3(0, 0.95, sz_z))
-		cr.rotation.z = 0.55 if sz_z > 0 else -0.55
-		cr.material_override = crack_mat
-		dmg_marks.add_child(cr)
+	var dmg_marks := _make_dmg_marks(s)
 	root.add_child(dmg_marks)
 	info["dmg_marks"] = dmg_marks
 
@@ -618,6 +692,18 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 	root.add_child(up_bar["root"])
 	info["up"] = up_bar
 	return info
+
+
+static func _make_dmg_marks(s: float) -> Node3D:
+	var dmg_marks := Node3D.new()
+	dmg_marks.visible = false
+	var crack_mat := ArtCore.mat(Color(0.08, 0.06, 0.05, 0.92), 0.95)
+	for sz_z in [-s * 0.25, s * 0.25]:
+		var cr := ArtCore.box_node(Vector3(s * 0.76, 0.09, 0.06), Color(0.08, 0.06, 0.05), Vector3(0, 0.95, sz_z))
+		cr.rotation.z = 0.55 if sz_z > 0 else -0.55
+		cr.material_override = crack_mat
+		dmg_marks.add_child(cr)
+	return dmg_marks
 
 
 static func _make_ammo_warn_label(y: float) -> Label3D:

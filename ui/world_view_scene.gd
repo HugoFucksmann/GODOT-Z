@@ -408,11 +408,13 @@ static func make_decor(v) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = Art.decor_mesh(kind)
+		var dmesh := Art.decor_mesh(kind)
+		mm.mesh = dmesh
 		mm.instance_count = list.size()
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = Art.vcolor_material()
+		if dmesh.get_surface_count() == 0 or dmesh.surface_get_material(0) == null:
+			mmi.material_override = Art.vcolor_material()
 		v.add_child(mmi)
 		v._decor_mm[kind] = mmi
 		for i in list.size():
@@ -433,12 +435,14 @@ static func make_zombies_mm(v) -> void:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
-		mm.mesh = Art.zombie_mesh(k, sw.type_ids[k])
+		var zmesh := Art.zombie_mesh(k, sw.type_ids[k])
+		mm.mesh = zmesh
 		mm.instance_count = v.MAX_ZOMBIES_PER_KIND
 		mm.visible_instance_count = 0
 		var mmi := MultiMeshInstance3D.new()
 		mmi.multimesh = mm
-		mmi.material_override = Art.vcolor_material()
+		if zmesh.get_surface_count() == 0 or zmesh.surface_get_material(0) == null:
+			mmi.material_override = Art.vcolor_material()
 		v.add_child(mmi)
 		v._zombie_mm.append(mmi)
 
@@ -514,7 +518,12 @@ static func make_overlays(v) -> void:
 
 	v._range_ring = MeshInstance3D.new()
 	v._range_ring.mesh = Art.ring_mesh(0.96, 1.0, 64)
-	v._range_ring.material_override = Art.mat(Color(0.35, 0.9, 1.0, 0.55), 1.0, 0.0, true)
+	v._range_ring_mat = StandardMaterial3D.new()
+	v._range_ring_mat.albedo_color = Color(0.35, 0.9, 1.0, 0.55)
+	v._range_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	v._range_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	v._range_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	v._range_ring.material_override = v._range_ring_mat
 	v._range_ring.visible = false
 	v.add_child(v._range_ring)
 
@@ -655,6 +664,7 @@ static func update_atmosphere(v, delta: float) -> void:
 		v._sky_mat.sky_top_color = v._sky_mat.sky_top_color.lerp(sky_top, k)
 		v._sky_mat.sky_horizon_color = v._sky_mat.sky_horizon_color.lerp(sky_hor, k)
 		v._sky_mat.ground_horizon_color = v._sky_mat.sky_horizon_color * 0.72
+	ArtCore.set_street_lamp_night(1.0 if night else clampf(dusk * 0.75, 0.0, 1.0))
 
 
 static func update_fog_texture(v) -> void:

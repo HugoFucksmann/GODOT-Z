@@ -72,6 +72,7 @@ func _ready() -> void:
 		GameSettings.apply_to_world(world)
 		view.apply_settings()
 		sfx.apply_settings())
+	hud.ui_click.connect(func(): sfx.play("click", -14.0))
 
 	paused = bool(data["balance"]["jugador"]["inicio_pausado"]) and world.active_pause_allowed()
 	world.defeated.connect(func(reason: String):

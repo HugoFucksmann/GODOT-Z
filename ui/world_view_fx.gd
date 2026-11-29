@@ -85,6 +85,7 @@ static func acquire_fx_mesh(v, mesh: Mesh, mat: StandardMaterial3D) -> MeshInsta
 
 
 static func on_shot_kind(v, from: Vector2, to: Vector2, kind: String) -> void:
+	var shot_y := 1.15
 	if kind == "turret":
 		var fcell: Vector2i = v.world.cell_of(from)
 		if v.world.grid.in_bounds(fcell.x, fcell.y):
@@ -93,18 +94,32 @@ static func on_shot_kind(v, from: Vector2, to: Vector2, kind: String) -> void:
 			if d2.length_squared() > 0.001:
 				v._turret_aim[fi] = atan2(d2.x, d2.y)
 				v._turret_aim_t[fi] = 1.4
+			v._turret_recoil[fi] = 1.0
 		if from.distance_to(v.camera_center()) < 16.0:
 			v._shake_amp = maxf(v._shake_amp, 0.055)
 	else:
-		for ch in v.world.alive_chars():
-			if ch.pos.distance_squared_to(from) < 0.2:
-				v._char_recoil[ch.id] = 1.0
-				break
+		var tower_shot := false
+		var fcell: Vector2i = v.world.cell_of(from)
+		if kind == "rifle" and v.world.grid.in_bounds(fcell.x, fcell.y):
+			var fi: int = v.world.grid.idx(fcell.x, fcell.y)
+			var fpid: String = v.world.grid.piece[fi]
+			if fpid in ["torre_vigia", "torre_vigia_piedra"] and v.world.grid.operators.has(fi):
+				tower_shot = true
+				shot_y = 3.05 if fpid == "torre_vigia_piedra" else 2.85
+				var d2 := to - from
+				if d2.length_squared() > 0.001:
+					v._turret_aim[fi] = atan2(d2.x, d2.y)
+					v._turret_aim_t[fi] = 1.2
+		if not tower_shot:
+			for ch in v.world.alive_chars():
+				if ch.pos.distance_squared_to(from) < 0.2:
+					v._char_recoil[ch.id] = 1.0
+					break
 		if kind == "shotgun" and from.distance_to(v.camera_center()) < 16.0:
 			v._shake_amp = maxf(v._shake_amp, 0.08)
 
 	var tile: float = v.TILE
-	var p0 := Vector3(from.x * tile, 1.15, from.y * tile)
+	var p0 := Vector3(from.x * tile, shot_y, from.y * tile)
 	var p1 := Vector3(to.x * tile, 0.95, to.y * tile)
 	if kind != "melee":
 		var d := p0.distance_to(p1)
@@ -171,16 +186,21 @@ static func on_char_dodged(v, cid: int, dir: Vector2) -> void:
 
 
 static func on_trap_triggered(v, pos2: Vector2) -> void:
-	if v._fx_nodes.size() > 160 or not v.world.cell_visible(v.world.cell_of(pos2)):
+	var tcell: Vector2i = v.world.cell_of(pos2)
+	if not v.world.cell_visible(tcell):
+		return
+	if v.world.grid.in_bounds(tcell.x, tcell.y):
+		v._trap_pulse[v.world.grid.idx(tcell.x, tcell.y)] = 0.28
+	if v._fx_nodes.size() > 160:
 		return
 	var p3 := Vector3(pos2.x * v.TILE, 0.28, pos2.y * v.TILE)
 	var bm := fx_box_mesh(v, Vector3(0.12, 0.12, 0.12))
-	for _k in 2:
-		var m := acquire_fx_mat(v, Color(0.95, 0.78, 0.35, 0.95), false, Color(1.0, 0.65, 0.2), 1.0)
+	for _k in 4:
+		var m := acquire_fx_mat(v, Color(0.95, 0.78, 0.35, 0.95), false, Color(1.0, 0.65, 0.2), 1.3)
 		var sp := acquire_fx_mesh(v, bm, m)
 		sp.position = p3
-		var vel := Vector3(randf_range(-1.8, 1.8), randf_range(1.6, 3.0), randf_range(-1.8, 1.8))
-		v._fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": vel, "t": 0.0, "dur": 0.24})
+		var vel := Vector3(randf_range(-2.2, 2.2), randf_range(1.8, 3.3), randf_range(-2.2, 2.2))
+		v._fx_nodes.append({"node": sp, "mat": m, "pooled": true, "vel": vel, "t": 0.0, "dur": 0.26})
 
 
 static func on_zombie_hit(v, pos2: Vector2, amount: float) -> void:

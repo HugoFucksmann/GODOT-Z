@@ -144,17 +144,29 @@ static func create_crate(lugar: String = "") -> Dictionary:
 		"ferreteria", "taller_gasolinera", "almacen":
 			box_col = Color(0.58, 0.39, 0.21)
 			lid_col = Color(0.38, 0.26, 0.15)
-	var full_mat := ArtCore.mat(box_col)
+	var full_mat: Material = ArtCore.mat(box_col)
+	var empty_mat: Material = null
 	var box: Node3D = ArtCore.try_load_model("props", "caja")
+	var is_custom_box := box != null
 	if box == null:
-		box = ArtCore.box_node(Vector3(0.85, 0.72, 0.85), box_col, Vector3(0, 0.36, 0))
-		if box is MeshInstance3D:
-			(box as MeshInstance3D).material_override = full_mat
+		var pbox := ArtCore.box_node(Vector3(0.85, 0.72, 0.85), box_col, Vector3(0, 0.36, 0))
+		pbox.material_override = full_mat
+		box = pbox
 		root.add_child(ArtCore.box_node(Vector3(0.9, 0.14, 0.9), lid_col, Vector3(0, 0.68, 0)))
 		if lugar in ["hospital", "farmacia"]:
 			root.add_child(ArtCore.box_node(Vector3(0.42, 0.04, 0.12), Color(0.88, 0.22, 0.24), Vector3(0, 0.76, 0)))
 			root.add_child(ArtCore.box_node(Vector3(0.12, 0.04, 0.42), Color(0.88, 0.22, 0.24), Vector3(0, 0.76, 0)))
 	root.add_child(box)
+	var box_mi := ArtCore.find_first_mesh_instance(box)
+	if is_custom_box and box_mi != null:
+		var src_mat := box_mi.get_active_material(0)
+		if src_mat is BaseMaterial3D:
+			var fm := (src_mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+			var em := (src_mat as BaseMaterial3D).duplicate() as BaseMaterial3D
+			em.albedo_color = ArtCore.shade(em.albedo_color, 0.42)
+			full_mat = fm
+			empty_mat = em
+			box_mi.material_override = full_mat
 	var ring := MeshInstance3D.new()
 	ring.mesh = ArtCore.ring_mesh(0.68, 0.84, 24)
 	ring.position = Vector3(0, 0.04, 0)
@@ -166,20 +178,35 @@ static func create_crate(lugar: String = "") -> Dictionary:
 	ring.material_override = rmat
 	root.add_child(ring)
 	var out := {"root": root, "ring": ring, "rmat": rmat, "full_mat": full_mat}
-	if box is MeshInstance3D:
-		out["box"] = box
+	if empty_mat != null:
+		out["empty_mat"] = empty_mat
+	if box_mi != null:
+		out["box"] = box_mi
 	return out
 
 
 static func create_body() -> Node3D:
+	var root := Node3D.new()
 	var custom := ArtCore.try_load_model("props", "cuerpo")
 	if custom != null:
-		return custom
-	var root := Node3D.new()
-	var torso := ArtCore.box_node(Vector3(0.45, 0.22, 0.75), Color(0.28, 0.24, 0.3), Vector3(0, 0.11, 0))
-	torso.rotation.y = 0.4
-	root.add_child(torso)
-	root.add_child(ArtCore.box_node(Vector3(0.28, 0.24, 0.28), Color(0.7, 0.55, 0.45), Vector3(0.18, 0.12, 0.45)))
+		root.add_child(custom)
+	else:
+		var torso := ArtCore.box_node(Vector3(0.45, 0.22, 0.75), Color(0.28, 0.24, 0.3), Vector3(0, 0.11, 0))
+		torso.rotation.y = 0.4
+		root.add_child(torso)
+		root.add_child(ArtCore.box_node(Vector3(0.28, 0.24, 0.28), Color(0.7, 0.55, 0.45), Vector3(0.18, 0.12, 0.45)))
+	var warn := MeshInstance3D.new()
+	warn.name = "ReanimWarn"
+	warn.mesh = ArtCore.ring_mesh(0.42, 0.58, 20)
+	warn.position = Vector3(0, 0.04, 0)
+	var wmat := StandardMaterial3D.new()
+	wmat.albedo_color = Color(1.0, 0.32, 0.18, 0.75)
+	wmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	wmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	wmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	warn.material_override = wmat
+	warn.visible = false
+	root.add_child(warn)
 	return root
 
 
@@ -218,6 +245,12 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 	var custom := ArtCore.try_load_model("entidades", "recluta" if is_recruit else "superviviente")
 	if custom != null:
 		rig.add_child(custom)
+		var shad_c := MeshInstance3D.new()
+		shad_c.mesh = ArtCore.disc_mesh()
+		shad_c.scale = Vector3(0.46, 1.0, 0.46)
+		shad_c.position = Vector3(0, 0.025, 0)
+		shad_c.material_override = ArtCore.mat(Color(0.02, 0.02, 0.03, 0.45), 1.0, 0.0, true)
+		root.add_child(shad_c)
 		var ring_c := MeshInstance3D.new()
 		ring_c.mesh = ArtCore.ring_mesh(0.58, 0.72, 24)
 		ring_c.position = Vector3(0, 0.04, 0)
@@ -245,6 +278,12 @@ static func create_person(cloth: Color, hair: Color, char_label: String, is_recr
 		var ap := ArtCore.find_anim_player(custom)
 		if ap != null:
 			out_cp["anim"] = ap
+		var w_sock := ArtCore.find_named_node(custom, ["Weapon", "Arma", "HandR", "ManoD"])
+		if w_sock is Node3D:
+			var wm_c := ArtCore.box_node(Vector3(0.08, 0.09, 0.65), Color(0.18, 0.18, 0.2), Vector3(0, 0, 0.3), 0.4, 0.6)
+			wm_c.visible = false
+			(w_sock as Node3D).add_child(wm_c)
+			out_cp["weapon_mesh"] = wm_c
 		return out_cp
 	var skin := Color(0.86, 0.7, 0.58)
 	var pants := ArtCore.shade(cloth, 0.45)
@@ -459,7 +498,7 @@ static func create_road_prop(kind: String, tint: Color = Color(0.45, 0.22, 0.18)
 			root.add_child(ArtCore.cyl_node(0.09, 0.06, 3.6, Color(0.28, 0.31, 0.34), Vector3(0, 1.8, 0), 6))
 			root.add_child(ArtCore.box_node(Vector3(0.12, 0.1, 0.95), Color(0.28, 0.31, 0.34), Vector3(0, 3.55, 0.42), 0.5, 0.6))
 			var lb := ArtCore.box_node(Vector3(0.24, 0.08, 0.32), Color(1.0, 0.86, 0.55), Vector3(0, 3.48, 0.78))
-			lb.material_override = ArtCore.mat(Color(1.0, 0.86, 0.55), 0.4, 0.0, false, Color(1.0, 0.78, 0.4), 1.6)
+			lb.material_override = ArtCore.street_lamp_mat()
 			root.add_child(lb)
 	return root
 

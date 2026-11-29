@@ -3,59 +3,76 @@ extends Node
 ## Sonido procedural completo + ambiente día/noche y carga opcional de audios en res://assets/audio/.
 
 const RATE := 22050
+const _MIN_CD_MS := {
+	"shot": 45, "shotgun": 70, "rifle": 55, "turret": 60, "bow": 60,
+	"silenced": 45, "melee": 75, "hit": 110, "trap": 120, "blip": 120,
+	"click": 40, "dodge": 120, "groan": 800,
+}
+const _PRIORITY_KINDS := {
+	"boss": 4, "wave": 4, "death": 4, "break": 3, "recruit": 3,
+	"upgrade": 2, "craft": 2, "trade": 2, "build": 2, "heal": 2, "loot": 2,
+	"blip": 2, "click": 2,
+	"shotgun": 1, "rifle": 1, "turret": 1, "shot": 1, "bow": 1, "silenced": 1,
+	"melee": 1, "dodge": 1, "trap": 1, "hit": 0, "groan": 0,
+}
 
 var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
-var _amb_player: AudioStreamPlayer
-var _amb_night := false
+var _player_prio := PackedInt32Array()
+var _player_ts := PackedInt32Array()
+var _last_play_ms := {}
+var _amb_day_p: AudioStreamPlayer
+var _amb_night_p: AudioStreamPlayer
+var _amb_mix := 0.0
 var _world: World
 var _view: WorldView
 var _groan_t := 3.0
-var _trap_t := 0.0
 var _rng := RandomNumberGenerator.new()
 var muted := false
+
 
 func setup(w: World, v: WorldView) -> void:
 	_world = w
 	_view = v
 	_rng.randomize()
+	_player_prio.resize(14)
+	_player_prio.fill(0)
+	_player_ts.resize(14)
+	_player_ts.fill(0)
 	for _i in 14:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_players.append(p)
-	_amb_player = AudioStreamPlayer.new()
-	add_child(_amb_player)
+	_amb_day_p = AudioStreamPlayer.new()
+	add_child(_amb_day_p)
+	_amb_night_p = AudioStreamPlayer.new()
+	add_child(_amb_night_p)
 	_build_streams()
 	apply_settings()
 	w.shot_kind.connect(func(a, _b, kind):
 		var map_k := {"pistol": "shot", "shotgun": "shotgun", "rifle": "rifle", "turret": "turret", "bow": "bow", "silenced": "silenced", "melee": "melee"}
 		_play_at(a, map_k.get(kind, "shot"), -8.0 if kind in ["shotgun", "rifle", "turret"] else (-11.0 if kind in ["bow", "silenced"] else -7.0)))
-	w.trap_triggered.connect(func(pos):
-		if _trap_t <= 0.0:
-			_trap_t = 0.18
-			_play_at(pos, "trap", -11.0))
+	w.zombie_hit.connect(func(pos, _amt): _play_at(pos, "hit", -14.5))
+	w.trap_triggered.connect(func(pos): _play_at(pos, "trap", -11.0))
 	w.sfx.connect(func(kind): play(kind, -4.0))
 	w.wave_started.connect(func(_n, _cnt):
-		for i in w.swarm.count:
+		for i in range(w.swarm.count - 1, -1, -1):
 			if w.swarm.is_boss(i):
 				play("boss", -2.0)
 				break)
 	w.alert.connect(func(_t, level):
-		if level == 1:
+		if level >= 2:
+			play("blip", -8.0, 1.18)
+		elif level == 1:
 			play("blip", -12.0))
-	_update_ambient(true)
+	_update_ambient(0.0, true)
+
 
 func apply_settings() -> void:
 	GameSettings.ensure_loaded()
 	muted = GameSettings.muted
-	if _amb_player != null:
-		if muted or GameSettings.master_vol <= 0.01 or GameSettings.ambient_vol <= 0.01:
-			_amb_player.stop()
-		else:
-			var amb_gain := maxf(GameSettings.master_vol * GameSettings.ambient_vol, 0.001)
-			_amb_player.volume_db = linear_to_db(amb_gain) - 18.0
-			if not _amb_player.playing and _streams.has("amb_day"):
-				_update_ambient(true)
+	_update_ambient(0.0, true)
+
 
 func _sfx_gain_db() -> float:
 	GameSettings.ensure_loaded()
@@ -63,6 +80,15 @@ func _sfx_gain_db() -> float:
 	if g <= 0.001:
 		return -80.0
 	return linear_to_db(g)
+
+
+func can_play_kind(kind: String, now_ms: int) -> bool:
+	var cd := int(_MIN_CD_MS.get(kind, 0))
+	if cd <= 0:
+		return true
+	var prev := int(_last_play_ms.get(kind, -999999))
+	return now_ms - prev >= cd
+
 
 func _play_at(tile_pos: Vector2, kind: String, base_db: float) -> void:
 	if _view == null:
@@ -74,42 +100,80 @@ func _play_at(tile_pos: Vector2, kind: String, base_db: float) -> void:
 	var atten := clampf(maxf(dist - 12.0, 0.0) * 0.55, 0.0, 22.0)
 	play(kind, base_db - atten)
 
+
 func play(kind: String, vol_db: float = -6.0, pitch: float = 1.0) -> void:
 	if muted or not _streams.has(kind):
 		return
 	var gain_db := _sfx_gain_db()
 	if gain_db <= -75.0:
 		return
-	for p in _players:
-		if not p.playing:
-			p.stream = _streams[kind]
-			p.volume_db = vol_db + gain_db
-			p.pitch_scale = pitch * _rng.randf_range(0.94, 1.06)
-			p.play()
-			return
+	var now_ms := Time.get_ticks_msec()
+	if not can_play_kind(kind, now_ms):
+		return
+	var prio := int(_PRIORITY_KINDS.get(kind, 1))
+	var chosen_idx := -1
+	for i in _players.size():
+		if not _players[i].playing:
+			chosen_idx = i
+			break
+	if chosen_idx < 0:
+		var best_prio := prio
+		var oldest_ts := 0x7fffffff
+		for i in _players.size():
+			var p_prio := _player_prio[i]
+			var p_ts := _player_ts[i]
+			if p_prio < best_prio or (p_prio == prio and p_ts < oldest_ts and prio >= 2):
+				best_prio = p_prio
+				oldest_ts = p_ts
+				chosen_idx = i
+	if chosen_idx < 0:
+		return
+	_last_play_ms[kind] = now_ms
+	_player_prio[chosen_idx] = prio
+	_player_ts[chosen_idx] = now_ms
+	var p := _players[chosen_idx]
+	p.stream = _streams[kind]
+	p.volume_db = vol_db + gain_db
+	p.pitch_scale = pitch * _rng.randf_range(0.94, 1.06)
+	p.play()
 
-func _update_ambient(force: bool = false) -> void:
-	if _amb_player == null or _world == null:
+
+func _update_ambient(delta: float, force: bool = false) -> void:
+	if _amb_day_p == null or _amb_night_p == null or _world == null:
 		return
-	if muted or GameSettings.master_vol <= 0.01 or GameSettings.ambient_vol <= 0.01:
-		if _amb_player.playing:
-			_amb_player.stop()
+	GameSettings.ensure_loaded()
+	var amb_gain := GameSettings.master_vol * GameSettings.ambient_vol
+	if muted or amb_gain <= 0.01:
+		if _amb_day_p.playing:
+			_amb_day_p.stop()
+		if _amb_night_p.playing:
+			_amb_night_p.stop()
 		return
-	var night := _world.is_night()
-	if force or night != _amb_night or not _amb_player.playing:
-		_amb_night = night
-		var key := "amb_night" if night else "amb_day"
-		if _streams.has(key):
-			_amb_player.stream = _streams[key]
-			_amb_player.volume_db = linear_to_db(maxf(GameSettings.master_vol * GameSettings.ambient_vol, 0.001)) - 18.0
-			_amb_player.play()
+	var target := 1.0 if _world.is_night() else 0.0
+	_amb_mix = target if force else move_toward(_amb_mix, target, delta * 0.45)
+	var base_db := linear_to_db(maxf(amb_gain, 0.001)) - 18.0
+	var day_w := clampf(1.0 - _amb_mix, 0.0, 1.0)
+	var night_w := clampf(_amb_mix, 0.0, 1.0)
+	_sync_amb_channel(_amb_day_p, "amb_day", day_w, base_db)
+	_sync_amb_channel(_amb_night_p, "amb_night", night_w, base_db)
+
+
+func _sync_amb_channel(player: AudioStreamPlayer, key: String, weight: float, base_db: float) -> void:
+	if weight <= 0.01 or not _streams.has(key):
+		if player.playing:
+			player.stop()
+		return
+	if player.stream != _streams[key]:
+		player.stream = _streams[key]
+	player.volume_db = base_db + linear_to_db(weight)
+	if not player.playing:
+		player.play()
+
 
 func _process(delta: float) -> void:
-	if _trap_t > 0.0:
-		_trap_t -= delta
 	if _world == null or _world.is_over:
 		return
-	_update_ambient(false)
+	_update_ambient(delta, false)
 	if _view != null and _view.sim_paused:
 		return
 	_groan_t -= delta
@@ -119,9 +183,36 @@ func _process(delta: float) -> void:
 	var view := _view.camera_view_rect()
 	var n := 0
 	var sw := _world.swarm
-	for i in sw.count:
-		if view.has_point(sw.pos[i]) and _world.cell_visible(_world.cell_of(sw.pos[i])):
-			n += 1
+	var vis_arr: PackedByteArray = _world.visible
+	var gw: int = _world.grid.width
+	var gh: int = _world.grid.height
+	if sw._sp_w > 0 and sw._sp_h > 0:
+		var x0 := clampi(int(floor(view.position.x)), 0, sw._sp_w - 1)
+		var x1 := clampi(int(floor(view.end.x)), 0, sw._sp_w - 1)
+		var y0 := clampi(int(floor(view.position.y)), 0, sw._sp_h - 1)
+		var y1 := clampi(int(floor(view.end.y)), 0, sw._sp_h - 1)
+		for cy in range(y0, y1 + 1):
+			var row := cy * sw._sp_w
+			for cx in range(x0, x1 + 1):
+				if cx < gw and cy < gh and vis_arr[cy * gw + cx] == 0:
+					continue
+				var zi := sw._cell_head[row + cx]
+				while zi >= 0:
+					if view.has_point(sw.pos[zi]):
+						n += 1
+						if n >= 10:
+							break
+					zi = sw._znext[zi]
+				if n >= 10:
+					break
+			if n >= 10:
+				break
+	else:
+		for i in sw.count:
+			if view.has_point(sw.pos[i]) and _world.cell_visible(_world.cell_of(sw.pos[i])):
+				n += 1
+				if n >= 10:
+					break
 	if n > 0:
 		play("groan", -16.0 + minf(n, 10) * 0.8, _rng.randf_range(0.8, 1.15))
 
@@ -167,6 +258,7 @@ func _build_streams() -> void:
 	_streams["bow"] = _wav(0.16, func(t, _d): return sin(TAU * (320.0 - 150.0 * t) * t) * exp(-t * 20.0) * 0.4 + _noise() * exp(-t * 35.0) * 0.15)
 	_streams["silenced"] = _wav(0.11, func(t, _d): return _noise() * exp(-t * 48.0) * 0.35 + sin(TAU * 240.0 * t) * exp(-t * 42.0) * 0.25)
 	_streams["melee"] = _wav(0.14, func(t, _d): return (_noise() * 0.5 + sin(TAU * 90.0 * t) * 0.6) * exp(-t * 30.0))
+	_streams["hit"] = _wav(0.08, func(t, _d): return (_noise() * 0.35 + sin(TAU * 115.0 * t) * 0.55) * exp(-t * 44.0))
 	_streams["trap"] = _wav(0.15, func(t, _d): return (_noise() * 0.35 + sin(TAU * 620.0 * t) * 0.45) * exp(-t * 26.0))
 	_streams["loot"] = _wav(0.25, func(t, _d): return sin(TAU * (520.0 if t < 0.1 else 780.0) * t) * 0.3 * exp(-fmod(t, 0.1) * 18.0))
 	_streams["build"] = _wav(0.3, func(t, _d): return (sin(TAU * 210.0 * t) * 0.5 + _noise() * 0.3) * exp(-fmod(t, 0.15) * 40.0))

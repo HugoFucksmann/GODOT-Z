@@ -78,6 +78,7 @@ func _init() -> void:
 	test_phase1_sim_bugfixes()
 	test_phase2_ui_helpers()
 	test_phase3_perf_and_scaling()
+	test_phase4_visual_audio_models()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -2020,4 +2021,100 @@ func test_phase3_perf_and_scaling() -> void:
 		"_update_fog limpia visible completo si fog_version fue alterado externamente")
 
 
+func test_phase4_visual_audio_models() -> void:
+	print("fase 4: modelos 3D, hooks visuales, audio SFX y metadatos visuales")
+
+	# 1. ArtCore.apply_model_transform: auto-ground, rot_y antes de escala y opt-out ground=false
+	var bm := BoxMesh.new()
+	bm.size = Vector3(2.0, 2.0, 1.0)
+	var mi := MeshInstance3D.new()
+	mi.mesh = bm
+	mi.position = Vector3(0.0, -0.5, 0.0) # parte inferior en y = -1.5
+	var holder := ArtCore.apply_model_transform(mi, {"rot_y": 90.0, "scale": [1.0, 2.0, 1.0]}, Vector2(4.0, 2.0))
+	var box_t: Array = []
+	ArtCore.collect_mesh_aabb(holder, Transform3D.IDENTITY, box_t)
+	var ab_t: AABB = box_t[0] if not box_t.is_empty() else AABB()
+	check(not box_t.is_empty() and absf(ab_t.position.y) < 0.02,
+		"ArtCore.apply_model_transform apoya el modelo en y=0 tras rotar y escalar")
+	check(absf(ab_t.size.x - 4.0) < 0.05 and absf(ab_t.size.z - 2.0) < 0.05,
+		"ArtCore.apply_model_transform aplica rot_y antes de fit_footprint")
+	holder.free()
+
+	var mi2 := MeshInstance3D.new()
+	mi2.mesh = bm
+	mi2.position = Vector3(0.0, 1.25, 0.0)
+	var holder2 := ArtCore.apply_model_transform(mi2, {"ground": false})
+	var box_f: Array = []
+	ArtCore.collect_mesh_aabb(holder2, Transform3D.IDENTITY, box_f)
+	var ab_f: AABB = box_f[0] if not box_f.is_empty() else AABB()
+	check(not box_f.is_empty() and absf(ab_f.position.y - 0.25) < 0.02,
+		"ArtCore.apply_model_transform respeta ground=false sin reasentar")
+	holder2.free()
+
+	# 2. ArtCore.transform_mesh para MultiMesh: rotación, escala, ground y offset en ArrayMesh
+	var tm := ArtCore.transform_mesh(bm, {"rot_y": 90.0, "scale": [1.0, 2.0, 1.0], "offset": [0.0, 0.3, 0.0]})
+	var tm_ab := tm.get_aabb()
+	check(tm is ArrayMesh and absf(tm_ab.position.y - 0.3) < 0.02 and absf(tm_ab.size.x - 1.0) < 0.02 and absf(tm_ab.size.z - 2.0) < 0.02,
+		"ArtCore.transform_mesh transforma vértices con rot_y, escala, ground y offset")
+
+	# 3. Hooks visuales en edificios, piezas, cajas, cuerpos, personas y faroles
+	var bld := ArtStructures.create_building(Rect2i(4, 4, 3, 2), "hospital", 2.0)
+	var b_roofs: Array = bld.get("roof_mats", [])
+	var b_walls: Array = bld.get("wall_mats", [])
+	check(not b_roofs.is_empty() and not b_walls.is_empty(),
+		"ArtStructures.create_building expone roof_mats y wall_mats para desvanecimiento")
+	(bld["root"] as Node3D).free()
+
+	var p_foco := ArtStructures.create_piece("foco", 2.0)
+	var p_blade := ArtStructures.create_piece("trampa_cuchillas", 2.0)
+	var p_tower := ArtStructures.create_piece("torre_vigia", 2.0)
+	check(p_foco.has("pool") and p_foco.has("floodlight") and p_foco.has("dmg_marks"),
+		"ArtStructures.create_piece(foco) crea pool, floodlight y dmg_marks")
+	check(p_blade.has("rotor") and p_tower.has("op_head") and p_tower.has("op_q"),
+		"ArtStructures.create_piece expone rotor y operadores de torre")
+	(p_foco["root"] as Node3D).free()
+	(p_blade["root"] as Node3D).free()
+	(p_tower["root"] as Node3D).free()
+
+	var cr := ArtEntities.create_crate("deposito_militar")
+	var bd := ArtEntities.create_body()
+	var ps := ArtEntities.create_person(Color.CORNFLOWER_BLUE, Color.SADDLE_BROWN, "Ana", false)
+	var warn_node: Node = bd.get_node_or_null("ReanimWarn")
+	check(cr.has("full_mat") and cr.has("rmat") and warn_node != null and not (warn_node as Node3D).visible,
+		"ArtEntities crea caja con materiales y cuerpo con anillo ReanimWarn oculto")
+	check(ps.has("lbl") and ps.has("ring") and ps.has("hp"),
+		"ArtEntities.create_person expone lbl, ring y hp")
+	(cr["root"] as Node3D).free()
+	bd.free()
+	(ps["root"] as Node3D).free()
+
+	ArtCore.set_street_lamp_night(0.0)
+	var day_e := ArtCore.street_lamp_mat().emission_energy_multiplier
+	ArtCore.set_street_lamp_night(1.0)
+	var night_e := ArtCore.street_lamp_mat().emission_energy_multiplier
+	check(night_e > day_e * 5.0,
+		"ArtCore.set_street_lamp_night incrementa la emisión de faroles de día a noche")
+	ArtCore.set_street_lamp_night(0.0)
+
+	# 4. Sfx: streams completos (incluidos hit/silenced/click/ambientes) y cooldowns por tipo
+	var sfx := Sfx.new()
+	sfx._build_streams()
+	check(sfx._streams.size() >= 25 and sfx._streams.has("hit") and sfx._streams.has("silenced") and sfx._streams.has("click") and sfx._streams.has("dodge") and sfx._streams.has("amb_day") and sfx._streams.has("amb_night"),
+		"Sfx._build_streams sintetiza los 25+ streams esperados incluyendo hit, silenced, click y ambientes")
+	sfx._last_play_ms["hit"] = 1000
+	check(not sfx.can_play_kind("hit", 1050) and sfx.can_play_kind("hit", 1120) and sfx.can_play_kind("boss", 1005),
+		"Sfx.can_play_kind aplica cooldown por tipo y respeta sonidos prioritarios sin límite")
+	sfx.free()
+
+	# 5. Metadatos de mundo usados por lectura visual (radio de foco y max_amount de recursos)
+	var w_meta := World.new(_data, 99, true, true)
+	var foco_r := w_meta.piece_light_radius("foco")
+	var rn_ok := not w_meta.resource_nodes.is_empty()
+	for rnode_v in w_meta.resource_nodes.values():
+		var rnode: Dictionary = rnode_v
+		if not rnode.has("max_amount") or int(rnode["max_amount"]) <= 0:
+			rn_ok = false
+			break
+	check(foco_r > 0.0 and rn_ok,
+		"World expone radio_luz para foco y max_amount positivo en nodos de recurso")
 

@@ -5,6 +5,7 @@ extends RefCounted
 static var _mats := {}
 static var _vcolor_mat: StandardMaterial3D
 static var _vcolor_unshaded: StandardMaterial3D
+static var _lamp_mat: StandardMaterial3D
 static var _ring_meshes := {}
 static var _disc_mesh: ArrayMesh
 static var _assets_cfg := {}
@@ -50,6 +51,15 @@ static func find_named_node(node: Node, names: Array) -> Node:
 	return null
 
 
+static func collect_meshes_under(node: Node, out: Array[MeshInstance3D]) -> void:
+	if node == null:
+		return
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		out.append(node as MeshInstance3D)
+	for ch in node.get_children():
+		collect_meshes_under(ch, out)
+
+
 static func collect_mesh_aabb(node: Node, xform: Transform3D, out: Array) -> void:
 	var xf := xform
 	if node is Node3D:
@@ -88,6 +98,88 @@ static func find_anim_player(node: Node) -> AnimationPlayer:
 	return null
 
 
+static func _vec3_from_cfg(cfg: Dictionary, key: String, fallback: Vector3) -> Vector3:
+	var raw: Variant = cfg.get(key, null)
+	if raw is Array and (raw as Array).size() >= 3:
+		var arr: Array = raw
+		return Vector3(float(arr[0]), float(arr[1]), float(arr[2]))
+	return fallback
+
+
+static func apply_model_transform(inst: Node3D, cfg: Dictionary, fit_footprint: Vector2 = Vector2.ZERO) -> Node3D:
+	var holder := Node3D.new()
+	var rot_pivot := Node3D.new()
+	rot_pivot.rotation.y = deg_to_rad(float(cfg.get("rot_y", 0.0)))
+	rot_pivot.add_child(inst)
+	holder.add_child(rot_pivot)
+
+	var sc := _vec3_from_cfg(cfg, "scale", Vector3.ONE)
+	var target_w := fit_footprint.x
+	var target_d := fit_footprint.y
+	if target_w <= 0.0 and cfg.has("fit_tile"):
+		var ft := float(cfg["fit_tile"]) * 2.0
+		target_w = ft
+		target_d = ft
+
+	var box_arr := []
+	collect_mesh_aabb(rot_pivot, Transform3D.IDENTITY, box_arr)
+	var min_y := 0.0
+	if not box_arr.is_empty():
+		var ab: AABB = box_arr[0]
+		min_y = ab.position.y
+		if target_w > 0.0 and target_d > 0.0:
+			var sx := target_w / maxf(ab.size.x, 0.01)
+			var sz := target_d / maxf(ab.size.z, 0.01)
+			var uni := minf(sx, sz)
+			sc *= Vector3(sx if fit_footprint != Vector2.ZERO else uni, uni, sz if fit_footprint != Vector2.ZERO else uni)
+
+	rot_pivot.scale = sc
+	var off := _vec3_from_cfg(cfg, "offset", Vector3.ZERO)
+	var ground_y := (-min_y * sc.y) if (bool(cfg.get("ground", true)) and not box_arr.is_empty()) else 0.0
+	rot_pivot.position = Vector3(off.x, ground_y + off.y, off.z)
+	return holder
+
+
+static func transform_mesh(src: Mesh, cfg: Dictionary, pre_xf: Transform3D = Transform3D.IDENTITY) -> Mesh:
+	if src == null:
+		return null
+	var rot_b := Basis(Vector3.UP, deg_to_rad(float(cfg.get("rot_y", 0.0))))
+	var sc := _vec3_from_cfg(cfg, "scale", Vector3.ONE)
+	var off := _vec3_from_cfg(cfg, "offset", Vector3.ZERO)
+	var ground := bool(cfg.get("ground", true))
+
+	var rot_pre := Transform3D(rot_b, Vector3.ZERO) * pre_xf
+	var raw_ab := src.get_aabb()
+	var ab := AABB(rot_pre * raw_ab.get_endpoint(0), Vector3.ZERO)
+	for corner_i in range(1, 8):
+		ab = ab.expand(rot_pre * raw_ab.get_endpoint(corner_i))
+
+	if cfg.has("fit_tile"):
+		var ft := float(cfg["fit_tile"]) * 2.0
+		var uni := minf(ft / maxf(ab.size.x, 0.01), ft / maxf(ab.size.z, 0.01))
+		sc *= Vector3(uni, uni, uni)
+
+	var ground_y := (-ab.position.y * sc.y) if ground else 0.0
+	var pos := Vector3(off.x, ground_y + off.y, off.z)
+	var xf := Transform3D(Basis.from_scale(sc) * rot_b, pos) * pre_xf
+	if xf.is_equal_approx(Transform3D.IDENTITY):
+		return src
+
+	var out_mesh := ArrayMesh.new()
+	for s_i in src.get_surface_count():
+		if src is ArrayMesh and (src as ArrayMesh).surface_get_primitive_type(s_i) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		st.append_from(src, s_i, xf)
+		var dst_idx := out_mesh.get_surface_count()
+		st.commit(out_mesh)
+		var sm := src.surface_get_material(s_i)
+		if sm != null:
+			out_mesh.surface_set_material(dst_idx, sm)
+	return out_mesh if out_mesh.get_surface_count() > 0 else src
+
+
 static func try_load_model(category: String, id: String, fit_footprint: Vector2 = Vector2.ZERO) -> Node3D:
 	var cfg := asset_entry(category, id)
 	var path := str(cfg.get("path", ""))
@@ -100,7 +192,7 @@ static func try_load_model(category: String, id: String, fit_footprint: Vector2 
 		if spawned is Node3D:
 			inst = spawned as Node3D
 		else:
-			spawned.queue_free()
+			spawned.free()
 			return null
 	elif res is Mesh:
 		var mi := MeshInstance3D.new()
@@ -108,31 +200,7 @@ static func try_load_model(category: String, id: String, fit_footprint: Vector2 
 		inst = mi
 	else:
 		return null
-	var holder := Node3D.new()
-	holder.add_child(inst)
-	var rot_y := deg_to_rad(float(cfg.get("rot_y", 0.0)))
-	inst.rotation.y = rot_y
-	var sc_arr: Array = cfg.get("scale", [1.0, 1.0, 1.0])
-	var sc := Vector3(float(sc_arr[0]), float(sc_arr[1]), float(sc_arr[2]))
-	var target_w := fit_footprint.x
-	var target_d := fit_footprint.y
-	if target_w <= 0.0 and cfg.has("fit_tile"):
-		var ft := float(cfg["fit_tile"]) * 2.0
-		target_w = ft
-		target_d = ft
-	if target_w > 0.0 and target_d > 0.0:
-		var box_arr := []
-		collect_mesh_aabb(inst, Transform3D.IDENTITY, box_arr)
-		if not box_arr.is_empty():
-			var ab: AABB = box_arr[0]
-			var sx := target_w / maxf(ab.size.x, 0.01)
-			var sz := target_d / maxf(ab.size.z, 0.01)
-			var uni := minf(sx, sz)
-			sc *= Vector3(sx if fit_footprint != Vector2.ZERO else uni, uni, sz if fit_footprint != Vector2.ZERO else uni)
-	inst.scale = sc
-	var off_arr: Array = cfg.get("offset", [0.0, 0.0, 0.0])
-	inst.position = Vector3(float(off_arr[0]), float(off_arr[1]), float(off_arr[2]))
-	return holder
+	return apply_model_transform(inst, cfg, fit_footprint)
 
 
 static func try_load_mesh(category: String, id: String) -> Mesh:
@@ -141,14 +209,40 @@ static func try_load_mesh(category: String, id: String) -> Mesh:
 	if res == null:
 		return null
 	if res is Mesh:
-		return res as Mesh
+		return transform_mesh(res as Mesh, cfg)
 	if res is PackedScene:
 		var tmp: Node = (res as PackedScene).instantiate()
 		var mi := find_first_mesh_instance(tmp)
-		var out: Mesh = mi.mesh if mi != null else null
-		tmp.queue_free()
+		var out: Mesh = null
+		if mi != null and mi.mesh != null:
+			var pre_xf := Transform3D.IDENTITY
+			var cur: Node = mi
+			while cur != null and cur != tmp:
+				if cur is Node3D:
+					pre_xf = (cur as Node3D).transform * pre_xf
+				cur = cur.get_parent()
+			out = transform_mesh(mi.mesh, cfg, pre_xf)
+		tmp.free()
 		return out
 	return null
+
+
+static func street_lamp_mat() -> StandardMaterial3D:
+	if _lamp_mat == null:
+		_lamp_mat = StandardMaterial3D.new()
+		_lamp_mat.albedo_color = Color(0.58, 0.56, 0.50)
+		_lamp_mat.roughness = 0.35
+		_lamp_mat.emission_enabled = true
+		_lamp_mat.emission = Color(1.0, 0.80, 0.42)
+		_lamp_mat.emission_energy_multiplier = 0.1
+	return _lamp_mat
+
+
+static func set_street_lamp_night(night_k: float) -> void:
+	var m := street_lamp_mat()
+	var k := clampf(night_k, 0.0, 1.0)
+	m.albedo_color = Color(0.55, 0.54, 0.48).lerp(Color(1.0, 0.90, 0.62), k)
+	m.emission_energy_multiplier = lerpf(0.08, 2.2, k)
 
 
 static func vcolor_material() -> StandardMaterial3D:

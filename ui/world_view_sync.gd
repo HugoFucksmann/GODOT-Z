@@ -71,14 +71,29 @@ static func sync_buildings(v) -> void:
 		if binfo.get("_last_shade", -1.0) != shade or binfo.get("_last_a", -1.0) != target_a:
 			binfo["_last_shade"] = shade
 			binfo["_last_a"] = target_a
-			var rmat: StandardMaterial3D = binfo["roof_mat"]
-			var col: Color = binfo["roof_col"]
-			rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
-			if binfo.has("wall_mat"):
-				var wmat: StandardMaterial3D = binfo["wall_mat"]
+			var roof_mats: Array = binfo.get("roof_mats", [])
+			if not roof_mats.is_empty():
+				for rm_entry in roof_mats:
+					var rmat: BaseMaterial3D = rm_entry["mat"]
+					var col: Color = rm_entry["col"]
+					rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, col.a * target_a)
+			elif binfo.has("roof_mat"):
+				var rmat: BaseMaterial3D = binfo["roof_mat"]
+				var col: Color = binfo["roof_col"]
+				rmat.albedo_color = Color(col.r * shade, col.g * shade, col.b * shade, target_a)
+			var target_wall_a := 0.20 if inside else (0.28 if occluding else 1.0)
+			var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if target_wall_a < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
+			var wall_mats: Array = binfo.get("wall_mats", [])
+			if not wall_mats.is_empty():
+				for wm_entry in wall_mats:
+					var wmat: BaseMaterial3D = wm_entry["mat"]
+					var wcol: Color = wm_entry["col"]
+					if wmat.transparency != want_mode:
+						wmat.transparency = want_mode
+					wmat.albedo_color = Color(wcol.r * shade, wcol.g * shade, wcol.b * shade, wcol.a * target_wall_a)
+			elif binfo.has("wall_mat"):
+				var wmat: BaseMaterial3D = binfo["wall_mat"]
 				var wcol: Color = binfo["wall_col"]
-				var target_wall_a := 0.20 if inside else (0.28 if occluding else 1.0)
-				var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if target_wall_a < 0.99 else BaseMaterial3D.TRANSPARENCY_DISABLED
 				if wmat.transparency != want_mode:
 					wmat.transparency = want_mode
 				wmat.albedo_color = Color(wcol.r * shade, wcol.g * shade, wcol.b * shade, target_wall_a)
@@ -97,6 +112,8 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 				v._piece_nodes.erase(i)
 				v._turret_aim.erase(i)
 				v._turret_aim_t.erase(i)
+				v._turret_recoil.erase(i)
+				v._trap_pulse.erase(i)
 		for i in v._blueprint_nodes.keys():
 			if not g.blueprints.has(i):
 				v._blueprint_nodes[i]["root"].queue_free()
@@ -161,14 +178,24 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 			elif pid in ["torre_vigia", "torre_vigia_piedra"]:
 				var manned := g.operators.has(i)
 				if pn.has("op_head"):
-					pn["op_head"].visible = manned
+					var oph: Node3D = pn["op_head"]
+					oph.visible = manned
 					if manned:
-						pn["op_head"].material_override = v._op_head_mats[int(g.operators[i]) % 6]
+						oph.material_override = v._op_head_mats[int(g.operators[i]) % 6]
+						var op_t := float(v._turret_aim_t.get(i, 0.0))
+						if op_t > 0.0:
+							v._turret_aim_t[i] = maxf(op_t - delta, 0.0)
+						var op_yaw: float = v._turret_aim.get(i, INF)
+						if op_yaw != INF:
+							oph.rotation.y = lerp_angle(oph.rotation.y, op_yaw, 0.35)
 				if pn.has("op_q"):
 					pn["op_q"].visible = not manned
 					if not manned:
 						pn["op_q"].modulate.a = 0.55 + 0.45 * sin(v._t * 5.0)
 			elif pid in ["torreta", "torreta_pesada"] and pn.has("head"):
+				var hnode: Node3D = pn["head"]
+				if not pn.has("_head_pos"):
+					pn["_head_pos"] = hnode.position
 				var aim_hold := float(v._turret_aim_t.get(i, 0.0))
 				if aim_hold > 0.0:
 					v._turret_aim_t[i] = maxf(aim_hold - delta, 0.0)
@@ -196,13 +223,35 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 						target_yaw = atan2(dir.x, dir.y)
 						v._turret_aim[i] = target_yaw
 				if target_yaw != INF:
-					pn["head"].rotation.y = lerp_angle(pn["head"].rotation.y, target_yaw, 0.3)
+					hnode.rotation.y = lerp_angle(hnode.rotation.y, target_yaw, 0.3)
+				var rec := float(v._turret_recoil.get(i, 0.0))
+				if rec > 0.0:
+					rec = maxf(rec - delta * 6.5, 0.0)
+					if rec <= 0.0:
+						v._turret_recoil.erase(i)
+					else:
+						v._turret_recoil[i] = rec
+				var hbase: Vector3 = pn["_head_pos"]
+				hnode.position = hbase - hnode.basis.z * (0.20 * rec)
 			elif pid == "huerto" and pn.has("crops"):
 				var crops: Array = pn["crops"]
 				for k in crops.size():
 					crops[k].rotation.z = sin(v._t * 2.2 + k) * 0.08
-			elif pid == "trampa_cuchillas" and pn.has("rotor"):
-				(pn["rotor"] as Node3D).rotation.y = fposmod(v._t * 6.0 + float(i), TAU)
+			elif pid.begins_with("trampa_"):
+				var tp := float(v._trap_pulse.get(i, 0.0))
+				if tp > 0.0:
+					tp = maxf(tp - delta, 0.0)
+					if tp <= 0.0:
+						v._trap_pulse.erase(i)
+					else:
+						v._trap_pulse[i] = tp
+					var pk := tp / 0.28
+					root.scale = Vector3(1.0 + pk * 0.14, 1.0 + pk * 0.26, 1.0 + pk * 0.14)
+				elif not root.scale.is_equal_approx(Vector3.ONE):
+					root.scale = Vector3.ONE
+				if pid == "trampa_cuchillas" and pn.has("rotor"):
+					var rot_spd := 6.0 + (tp / 0.28) * 16.0
+					(pn["rotor"] as Node3D).rotation.y = fposmod((pn["rotor"] as Node3D).rotation.y + delta * rot_spd, TAU)
 			if pn.has("ammo_warn"):
 				var out_ammo: bool = v.world.defense_out_of_ammo(i)
 				pn["ammo_warn"].visible = out_ammo
@@ -241,7 +290,7 @@ static func sync_containers(v) -> void:
 				var body := Art.create_body()
 				body.position = Vector3(c.pos.x * tile, 0.0, c.pos.y * tile)
 				v.add_child(body)
-				v._container_nodes[cid] = {"root": body, "is_body": true}
+				v._container_nodes[cid] = {"root": body, "is_body": true, "warn": body.get_node_or_null("ReanimWarn")}
 			else:
 				var cr := Art.create_crate(c.lugar)
 				cr["root"].position = Vector3(c.pos.x * tile, 0.0, c.pos.y * tile)
@@ -254,7 +303,21 @@ static func sync_containers(v) -> void:
 		var vis: bool = v.world.visible[ci] == 1 or (c.is_body and v.world.explored[ci] == 1)
 		if cn["root"].visible != vis:
 			cn["root"].visible = vis
-		if vis and not c.is_body:
+		if vis and c.is_body:
+			var warn_n: Variant = cn.get("warn", null)
+			if warn_n is MeshInstance3D:
+				var warn_mi := warn_n as MeshInstance3D
+				var show_reanim: bool = c.reanimate_in > 0.0
+				warn_mi.visible = show_reanim
+				if show_reanim:
+					var urgent := c.reanimate_in < 12.0
+					var pulse_spd := 9.0 if urgent else 3.5
+					var p01 := 0.5 + 0.5 * sin(v._t * pulse_spd)
+					warn_mi.scale = Vector3.ONE * (0.92 + 0.22 * p01)
+					var wmat := warn_mi.material_override as StandardMaterial3D
+					if wmat != null:
+						wmat.albedo_color = Color(1.0, 0.24 if urgent else 0.42, 0.14, 0.35 + 0.55 * p01)
+		elif vis and not c.is_body:
 			var full := not c.is_empty()
 			cn["ring"].visible = full
 			if full:
@@ -263,7 +326,7 @@ static func sync_containers(v) -> void:
 				var full_i := 1 if full else 0
 				if int(cn.get("_last_full", -1)) != full_i:
 					cn["_last_full"] = full_i
-					cn["box"].material_override = cn.get("full_mat", v._crate_full_mat) if full else v._crate_empty_mat
+					cn["box"].material_override = cn.get("full_mat", v._crate_full_mat) if full else cn.get("empty_mat", v._crate_empty_mat)
 
 
 static func sync_resource_nodes(v) -> void:
@@ -279,8 +342,15 @@ static func sync_resource_nodes(v) -> void:
 			v.add_child(nm["root"])
 			v._node_meshes[nid] = nm
 		var nmesh: Dictionary = v._node_meshes[nid]
+		var amt := int(nd.get("amount", 0))
 		var cell: Vector2i = v.world.cell_of(nd["pos"])
-		nmesh["root"].visible = int(nd.get("amount", 0)) > 0 and v.world.cell_explored(cell)
+		var show_node := amt > 0 and v.world.cell_explored(cell)
+		nmesh["root"].visible = show_node
+		if show_node and nmesh.has("body"):
+			var max_amt := maxi(int(nd.get("max_amount", amt)), 1)
+			var ratio := clampf(float(amt) / float(max_amt), 0.0, 1.0)
+			var sc := lerpf(0.60, 1.0, ratio)
+			(nmesh["body"] as Node3D).scale = Vector3(sc, sc, sc)
 
 
 static func sync_sites_and_recruits(v) -> void:
@@ -432,7 +502,9 @@ static func sync_chars(v) -> void:
 			cn["arm_l"].rotation.x = -swing * 0.7
 		if cn.has("arm_r"):
 			cn["arm_r"].rotation.x = -rec * 0.72
-		rig.position.y = absf(sin(phase)) * (0.10 if c.sprinting else 0.07) if moving else 0.0
+		if cn.has("anim"):
+			_play_custom_char_anim(cn["anim"] as AnimationPlayer, moving, c.sprinting, enc)
+		rig.position.y = absf(sin(phase)) * (0.10 if c.sprinting else 0.07) if (moving and not cn.has("anim")) else 0.0
 
 		var prev_hp: float = float(v._char_prev_hp.get(c.id, c.hp))
 		if c.hp > prev_hp + 2.0:
@@ -503,6 +575,18 @@ static func sync_chars(v) -> void:
 			cn["ring"].material_override = v._ring_pilot_mat if is_pilot else (v._ring_hold_mat if is_hold else v._ring_sel_mat)
 		var ratio: float = c.hp / c.max_hp
 		set_hp_bar(v, cn["hp"], ratio, Color(0.35, 0.95, 0.3) if ratio > 0.4 else Color(1.0, 0.35, 0.25))
+		var lbl: Label3D = cn["lbl"]
+		var out_ammo_c := false
+		if c.weapon != "" and not c.prefer_melee and v.world.items.has(c.weapon):
+			var wdef: Dictionary = v.world.items[c.weapon]["def"]
+			if wdef.has("municion") and int(c.ammo.get(wdef["municion"], 0)) <= 0:
+				out_ammo_c = true
+		if ratio < 0.30:
+			lbl.modulate = Color(1.0, 0.42, 0.36, 0.96)
+		elif out_ammo_c or enc:
+			lbl.modulate = Color(1.0, 0.80, 0.34, 0.95)
+		else:
+			lbl.modulate = Color(1.0, 1.0, 1.0, 0.92)
 
 		var work: Dictionary = cn["work"]
 		var work_ratio := -1.0
@@ -535,6 +619,33 @@ static func sync_chars(v) -> void:
 			set_hp_bar(v, work, work_ratio, work_col)
 		else:
 			work["root"].visible = false
+
+
+static func _play_custom_char_anim(ap: AnimationPlayer, moving: bool, sprinting: bool, enc: bool) -> void:
+	if ap == null:
+		return
+	var list := ap.get_animation_list()
+	if list.is_empty():
+		return
+	var wants: Array[String] = ["run", "correr", "walk", "caminar"] if (moving and sprinting) else (["walk", "caminar", "run", "correr"] if moving else ["idle", "quieto", "stand"])
+	var chosen := ""
+	for wname in wants:
+		for anim_name in list:
+			if String(anim_name).to_lower().find(wname) >= 0:
+				chosen = String(anim_name)
+				break
+		if chosen != "":
+			break
+	if chosen == "":
+		if not moving:
+			if ap.is_playing():
+				ap.stop()
+			return
+		chosen = String(list[0])
+	var spd := (1.45 if sprinting else (0.72 if enc else 1.0)) if moving else 1.0
+	ap.speed_scale = spd
+	if ap.current_animation != chosen or not ap.is_playing():
+		ap.play(chosen)
 
 
 static func apply_weapon_visual(wm: MeshInstance3D, wid: String, wd: Dictionary) -> void:
@@ -750,6 +861,7 @@ static func update_overlays(v) -> void:
 	var show_range := false
 	var range_pos := Vector2.ZERO
 	var range_r := 0.0
+	var range_col := Color(0.35, 0.9, 1.0, 0.55)
 	if show_cursor_overlays:
 		v._hover_box.visible = true
 		v._hover_box.position = Vector3((v._hover.x + 0.5) * tile, 0.09, (v._hover.y + 0.5) * tile)
@@ -804,20 +916,37 @@ static func update_overlays(v) -> void:
 				show_range = true
 				range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
 				range_r = float(d["alcance"]) * tile
+			elif d.has("radio_luz"):
+				show_range = true
+				range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
+				range_r = float(d["radio_luz"]) * tile
+				range_col = Color(1.0, 0.88, 0.42, 0.55)
 	else:
 		sync_ghost(v, "")
 		v._hover_box.visible = false
 		if not v.input_blocked and not over_ui and g.in_bounds(v._hover.x, v._hover.y):
 			var hi := g.idx(v._hover.x, v._hover.y)
 			var hpid := g.piece[hi]
-			if hpid != "" and g.defs[hpid].has("alcance"):
-				show_range = true
-				range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
-				range_r = float(g.defs[hpid]["alcance"]) * tile
+			if hpid != "":
+				var hdef: Dictionary = g.defs[hpid]
+				if hdef.has("alcance"):
+					show_range = true
+					range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
+					range_r = float(hdef["alcance"]) * tile
+					var unmanned: bool = bool(hdef.get("requiere_operador", false)) and not g.operators.has(hi)
+					if v.world.defense_out_of_ammo(hi) or unmanned:
+						range_col = Color(1.0, 0.45, 0.25, 0.62)
+				elif hdef.has("radio_luz"):
+					show_range = true
+					range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
+					range_r = float(hdef["radio_luz"]) * tile
+					range_col = Color(1.0, 0.88, 0.42, 0.55)
 	v._range_ring.visible = show_range
 	if show_range:
 		v._range_ring.position = Vector3(range_pos.x, 0.06, range_pos.y)
 		v._range_ring.scale = Vector3(range_r, 1.0, range_r)
+		if v._range_ring_mat != null:
+			v._range_ring_mat.albedo_color = range_col
 	update_aim_overlay(v, show_radius or over_ui)
 
 	# Anillos de órdenes de destino/ataque, cola de órdenes y trazado de camino 3D para seleccionados
