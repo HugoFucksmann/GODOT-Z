@@ -56,8 +56,8 @@ static func zombie_mesh(kind: int, type_id: String = "") -> Mesh:
 	return ArtEntities.zombie_mesh(kind, type_id)
 
 
-static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float) -> Dictionary:
-	return ArtStructures.create_building(rect_tiles, lugar, tile_size)
+static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float, facing: int = 0) -> Dictionary:
+	return ArtStructures.create_building(rect_tiles, lugar, tile_size, facing)
 
 
 static func create_central(tile_size: float) -> Dictionary:

@@ -15,17 +15,22 @@ const LUGAR_PALETTE := {
 }
 
 
-static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float) -> Dictionary:
+static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float, facing: int = 0) -> Dictionary:
+	var f := posmod(facing, 4)
+	var swapped := (f == 1 or f == 3)
+	var front_tiles: int = rect_tiles.size.y if swapped else rect_tiles.size.x
+	var side_tiles: int = rect_tiles.size.x if swapped else rect_tiles.size.y
 	var pal: Array = LUGAR_PALETTE.get(lugar, [Color(0.5, 0.5, 0.5), Color(0.4, 0.3, 0.3)])
 	var wall_col: Color = pal[0]
 	var roof_col: Color = pal[1]
-	var w := float(rect_tiles.size.x) * tile_size
-	var d := float(rect_tiles.size.y) * tile_size
+	var w := float(front_tiles) * tile_size
+	var d := float(side_tiles) * tile_size
 	var h := 2.4
 
 	var root := Node3D.new()
 	var center_t := Vector2(rect_tiles.position) + Vector2(rect_tiles.size) * 0.5
 	root.position = Vector3(center_t.x * tile_size, 0.0, center_t.y * tile_size)
+	root.rotation.y = Grid.rot_to_yaw(f)
 
 	var custom := ArtCore.try_load_model("edificios", lugar, Vector2(w, d))
 	if custom != null:
@@ -39,6 +44,7 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 			"roof_col": roof_col,
 			"wall_col": wall_col,
 			"rect": rect_tiles,
+			"facing": f,
 		}
 		if not roof_mats_c.is_empty():
 			out_b["roof_mat"] = roof_mats_c[0]["mat"]
@@ -65,7 +71,7 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 	# Ventanas con marco en fachadas (+Z, -Z) y laterales (+X, -X)
 	var win_mat := ArtCore.mat(Color(0.08, 0.12, 0.16), 0.25, 0.3)
 	var frame_col := ArtCore.shade(wall_col, 0.45)
-	var nwin := maxi(int(rect_tiles.size.x), 3)
+	var nwin := maxi(front_tiles, 3)
 	for k in nwin:
 		var wx := -w * 0.5 + w * (k + 0.5) / nwin
 		if k == nwin / 2:
@@ -80,7 +86,7 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 		var wb := ArtCore.box_node(Vector3(0.68, 0.62, 0.1), Color(0.09, 0.12, 0.16), Vector3(wx, 1.38, -d * 0.5 - 0.02))
 		wb.material_override = win_mat
 		root.add_child(wb)
-	var nside := maxi(int(rect_tiles.size.y) - 1, 1)
+	var nside := maxi(side_tiles - 1, 1)
 	for ks in nside:
 		var wz := -d * 0.5 + d * (ks + 0.5) / nside
 		for sx in [-1.0, 1.0]:
@@ -118,15 +124,18 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 		roof_node.add_child(c1)
 		roof_node.add_child(c2)
 	else:
+		var lbl_holder := Node3D.new()
+		lbl_holder.position = Vector3(0, 0.3, 0)
+		lbl_holder.rotation.y = -Grid.rot_to_yaw(f)
 		var lbl := Label3D.new()
 		lbl.text = lugar.replace("_", " ").capitalize()
-		lbl.position = Vector3(0, 0.3, 0)
 		lbl.rotation_degrees = Vector3(-90, 0, 0)
 		lbl.font_size = 44
 		lbl.pixel_size = 0.018
 		lbl.outline_size = 8
 		lbl.modulate = Color(1, 1, 1, 0.85)
-		roof_node.add_child(lbl)
+		lbl_holder.add_child(lbl)
+		roof_node.add_child(lbl_holder)
 
 	# Detalles 3D por tipo de lugar
 	match lugar:
@@ -196,6 +205,7 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float)
 		"wall_col": wall_shaded,
 		"wall_mats": [{"mat": wall_mat, "col": wall_shaded}],
 		"rect": rect_tiles,
+		"facing": f,
 	}
 
 
@@ -730,10 +740,19 @@ static func _apply_ghost_mat(node: Node, gmat: StandardMaterial3D) -> void:
 
 static func create_preview_ghost(id: String, tile_size: float) -> Dictionary:
 	var info := create_piece(id, tile_size)
+	var dir_arrow := MeshInstance3D.new()
+	dir_arrow.name = "DirArrow"
+	var ast := SurfaceTool.new()
+	ast.begin(Mesh.PRIMITIVE_TRIANGLES)
+	ArtCore.tri(ast, Vector3(0.0, 0.07, tile_size * 0.66), Vector3(tile_size * 0.16, 0.07, tile_size * 0.44), Vector3(-tile_size * 0.16, 0.07, tile_size * 0.44), Color.WHITE)
+	ast.generate_normals()
+	dir_arrow.mesh = ast.commit()
+	(info["root"] as Node3D).add_child(dir_arrow)
 	var gmat := StandardMaterial3D.new()
 	gmat.albedo_color = Color(0.3, 1.0, 0.45, 0.42)
 	gmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	gmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	gmat.emission_enabled = true
 	gmat.emission = Color(0.2, 0.9, 0.4)
 	gmat.emission_energy_multiplier = 0.6

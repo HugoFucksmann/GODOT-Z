@@ -49,7 +49,7 @@ var nav := AStarGrid2D.new()
 var chars: Array[Character] = []
 var containers: Dictionary = {}               # id -> LootContainer
 var resource_nodes: Dictionary = {}           # id -> {"id","kind","pos","amount","max_amount","respawn_in"}
-var buildings: Array = []                     # {"rect": Rect2i, "lugar": String}
+var buildings: Array = []                     # {"rect": Rect2i, "lugar": String, "facing": int}
 var recruits: Array = []                      # {"id","pos","stats","taken"}
 var sites: Array = []                         # {"id","nombre","pos","founded"}
 var communities: Array = []                   # asentamientos IA (aliada/neutral/hostil)
@@ -267,8 +267,8 @@ func _build_start_base() -> void:
 func _rasterize_rivers_and_bridges() -> void:
 	WorldMapGen.rasterize_rivers_and_bridges(self)
 
-func _mark_building_walls(rect: Rect2i) -> void:
-	WorldMapGen.mark_building_walls(self, rect)
+func _mark_building_walls(rect: Rect2i, facing: int = 0) -> void:
+	WorldMapGen.mark_building_walls(self, rect, facing)
 
 func _build_map() -> void:
 	WorldMapGen.build_map(self)
@@ -613,7 +613,7 @@ func cmd_gather(cids: Array, node_id: int, queue: bool = false) -> void:
 			_assign(chars[id], {"type": "gather", "nid": node_id}, queue)
 
 ## Devuelve "" si salió bien o el motivo.
-func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = false) -> String:
+func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = false, rot: int = 0) -> String:
 	if not grid.defs.has(piece_id):
 		return "pieza_desconocida"
 	var d: Dictionary = grid.defs[piece_id]
@@ -625,7 +625,7 @@ func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = fals
 	var t: float = d.get("tiempo_construccion", 0)
 	if t <= 0.0:
 		_pay(d["costo"])
-		grid.place(cell, piece_id)
+		grid.place(cell, piece_id, rot)
 		_evict_blocked_units(cell)
 		piece_built.emit(cell, piece_id)
 		sfx.emit("build")
@@ -638,7 +638,7 @@ func cmd_build(cids: Array, cell: Vector2i, piece_id: String, queue: bool = fals
 	if builders.is_empty():
 		return "sin_personaje"
 	_pay(d["costo"])
-	grid.start_blueprint(cell, piece_id)
+	grid.start_blueprint(cell, piece_id, rot)
 	for c in builders:
 		_assign(c, {"type": "build", "i": grid.idx(cell.x, cell.y)}, queue)
 	return ""

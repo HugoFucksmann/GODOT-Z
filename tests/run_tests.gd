@@ -79,6 +79,7 @@ func _init() -> void:
 	test_phase2_ui_helpers()
 	test_phase3_perf_and_scaling()
 	test_phase4_visual_audio_models()
+	test_expansion_orientation()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -2117,4 +2118,148 @@ func test_phase4_visual_audio_models() -> void:
 			break
 	check(foco_r > 0.0 and rn_ok,
 		"World expone radio_luz para foco y max_amount positivo en nodos de recurso")
+
+
+func test_expansion_orientation() -> void:
+	print("expansión punto 1: orientación en Grid, World, MapGen, Save y ArtStructures")
+
+	# 1. Grid: helpers estáticos, place(rot), set_piece_rot, blueprint->finish y upgrade conservando rot
+	check(is_equal_approx(Grid.rot_to_yaw(0), 0.0) and is_equal_approx(Grid.rot_to_yaw(1), PI * 0.5)
+		and is_equal_approx(Grid.rot_to_yaw(2), PI) and is_equal_approx(Grid.rot_to_yaw(3), PI * 1.5)
+		and Grid.rot_to_dir(0) == Vector2i(0, 1) and Grid.rot_to_dir(1) == Vector2i(1, 0)
+		and Grid.rot_to_dir(2) == Vector2i(0, -1) and Grid.rot_to_dir(3) == Vector2i(-1, 0)
+		and Grid.rot_label(0) == "Sur" and Grid.rot_label(1) == "Este"
+		and Grid.rot_label(2) == "Norte" and Grid.rot_label(3) == "Oeste",
+		"Grid helpers de rotación convierten pasos 0..3 a yaw, dirección y etiqueta")
+
+	var wg := _bare_world()
+	var g := wg.grid
+	var cell_p := g.central + Vector2i(2, 0)
+	check(g.place(cell_p, "muro_madera", 3) == "" and g.piece_rot[g.idx(cell_p.x, cell_p.y)] == 3,
+		"Grid.place registra piece_rot inicial")
+	check(g.set_piece_rot(cell_p, 1) and g.piece_rot[g.idx(cell_p.x, cell_p.y)] == 1,
+		"Grid.set_piece_rot actualiza orientación de pieza existente")
+	check(not g.set_piece_rot(g.central, 2),
+		"Grid.set_piece_rot impide rotar la Base Central")
+	check(g.start_upgrade(cell_p) == "", "Grid.start_upgrade acepta muro entero rotado")
+	g.finish_upgrade(g.idx(cell_p.x, cell_p.y))
+	check(g.piece[g.idx(cell_p.x, cell_p.y)] == "muro_piedra" and g.piece_rot[g.idx(cell_p.x, cell_p.y)] == 1,
+		"Grid.finish_upgrade conserva la orientación original tras mejorar pieza")
+
+	var cell_bp := g.central + Vector2i(3, 0)
+	check(g.start_blueprint(cell_bp, "torreta", 2) == ""
+		and int(g.blueprints[g.idx(cell_bp.x, cell_bp.y)].get("rot", -1)) == 2,
+		"Grid.start_blueprint guarda rot en la obra")
+	g.finish_blueprint(g.idx(cell_bp.x, cell_bp.y))
+	check(g.piece[g.idx(cell_bp.x, cell_bp.y)] == "torreta"
+		and g.piece_rot[g.idx(cell_bp.x, cell_bp.y)] == 2,
+		"Grid.finish_blueprint aplica la orientación de la obra al completarse")
+
+	g.remove(cell_p)
+	check(g.piece_rot[g.idx(cell_p.x, cell_p.y)] == 0,
+		"Grid.remove limpia piece_rot a 0")
+
+	# 2. World.cmd_build con rot (blueprint e instantánea si hay material)
+	var wc := _bare_world()
+	wc.reserve["madera"] = 100
+	wc.reserve["piedra"] = 100
+	wc.reserve["metal"] = 100
+	var c0: Character = wc.chars[0]
+	c0.pos = Vector2(wc.grid.central) + Vector2(1.5, 1.5)
+	var target_instant := wc.grid.central + Vector2i(2, 2)
+	var target_bp := wc.grid.central + Vector2i(2, -2)
+	check(wc.cmd_build([c0.id], target_instant, "barricada", false, 3) == ""
+		and wc.grid.piece_rot[wc.grid.idx(target_instant.x, target_instant.y)] == 3,
+		"World.cmd_build conserva rot=3 en construcción instantánea")
+	check(wc.cmd_build([c0.id], target_bp, "muro_piedra", false, 2) == ""
+		and int(wc.grid.blueprints[wc.grid.idx(target_bp.x, target_bp.y)].get("rot", -1)) == 2,
+		"World.cmd_build conserva rot=2 en obra planificada")
+
+	# 3. WorldMapGen: puerta de edificio en las 4 direcciones + mapa real y base inicial
+	for f in 4:
+		var wm := _bare_world()
+		var rect := Rect2i(20, 20, 5, 5)
+		WorldMapGen.mark_building_walls(wm, rect, f)
+		var door_cell := Vector2i.ZERO
+		match f:
+			0:
+				door_cell = Vector2i(rect.position.x + 2, rect.end.y - 1)
+			1:
+				door_cell = Vector2i(rect.end.x - 1, rect.position.y + 2)
+			2:
+				door_cell = Vector2i(rect.position.x + 2, rect.position.y)
+			3:
+				door_cell = Vector2i(rect.position.x, rect.position.y + 2)
+		var ext := WorldMapGen._doorway_exit_cell(rect, f)
+		check(wm.grid.terrain[wm.grid.idx(door_cell.x, door_cell.y)] == Grid.TERRAIN_OPEN
+			and not wm.grid.is_terrain_blocked(wm.grid.idx(ext.x, ext.y)),
+			"WorldMapGen.mark_building_walls abre puerta transitables para facing=%d" % f)
+
+	var wmap := World.new(_data, 7, true, true)
+	var bld_has_facing := not wmap.buildings.is_empty()
+	for b in wmap.buildings:
+		var bf := int(b.get("facing", -1))
+		if bf < 0 or bf > 3:
+			bld_has_facing = false
+			break
+	var start_wall_n := wmap.grid.central + Vector2i(0, -5)
+	var start_wall_e := wmap.grid.central + Vector2i(5, 0)
+	var sw_n_rot := wmap.grid.piece_rot[wmap.grid.idx(start_wall_n.x, start_wall_n.y)]
+	var sw_e_rot := wmap.grid.piece_rot[wmap.grid.idx(start_wall_e.x, start_wall_e.y)]
+	check(bld_has_facing and (wmap.grid.piece[wmap.grid.idx(start_wall_n.x, start_wall_n.y)] == "" or sw_n_rot == 2)
+		and (wmap.grid.piece[wmap.grid.idx(start_wall_e.x, start_wall_e.y)] == "" or sw_e_rot == 1),
+		"WorldMapGen asigna facing válido a edificios y orienta muros iniciales hacia afuera")
+
+	# 4. WorldSave: persistencia de piece_rot, blueprint.rot, building.facing y compatibilidad v2 legado
+	var raw_save: Dictionary = JSON.parse_string(JSON.stringify(WorldSave.to_dict(wc)))
+	var wc_loaded := WorldSave.from_dict(_data, raw_save)
+	check(wc_loaded != null
+		and wc_loaded.grid.piece_rot[wc_loaded.grid.idx(target_instant.x, target_instant.y)] == 3
+		and int(wc_loaded.grid.blueprints[wc_loaded.grid.idx(target_bp.x, target_bp.y)].get("rot", -1)) == 2,
+		"WorldSave preserva orientación de piezas construidas y obras al guardar/cargar")
+
+	var raw_map_save: Dictionary = JSON.parse_string(JSON.stringify(WorldSave.to_dict(wmap)))
+	var wmap_loaded := WorldSave.from_dict(_data, raw_map_save)
+	var facing_match := wmap_loaded != null and wmap_loaded.buildings.size() == wmap.buildings.size()
+	if facing_match:
+		for bi in wmap.buildings.size():
+			if int(wmap_loaded.buildings[bi].get("facing", -1)) != int(wmap.buildings[bi].get("facing", 0)):
+				facing_match = false
+				break
+	check(facing_match, "WorldSave preserva facing de edificios POI en guardado/carga")
+
+	# Compatibilidad retroactiva: arrays v2 antiguos sin elemento extra de rotación/facing
+	var legacy_save := raw_map_save.duplicate(true)
+	for p_arr in legacy_save.get("pieces", []):
+		if p_arr is Array and p_arr.size() >= 4:
+			p_arr.resize(3)
+	for bp_arr in legacy_save.get("blueprints", []):
+		if bp_arr is Array and bp_arr.size() >= 6:
+			bp_arr.resize(5)
+	for b_arr in legacy_save.get("buildings", []):
+		if b_arr is Array and b_arr.size() >= 6:
+			b_arr.resize(5)
+	var w_legacy := WorldSave.from_dict(_data, legacy_save)
+	check(w_legacy != null and w_legacy.buildings.size() == wmap.buildings.size()
+		and int(w_legacy.buildings[0].get("facing", -1)) == 0,
+		"WorldSave carga partidas v2 previas sin campo rot/facing usando default 0")
+
+	# 5. ArtStructures: rotación de edificios (facing 0..3) y flecha DirArrow en ghost
+	var bld_ok := true
+	for f in 4:
+		var br := Rect2i(10, 10, 4, 3)
+		var b_info := ArtStructures.create_building(br, "casa", 2.0, f)
+		var b_root: Node3D = b_info["root"]
+		if int(b_info.get("facing", -1)) != f or not is_equal_approx(b_root.rotation.y, Grid.rot_to_yaw(f)):
+			bld_ok = false
+		b_root.free()
+	check(bld_ok, "ArtStructures.create_building aplica facing 0..3 y rotación Y acorde al Grid")
+
+	var ghost := ArtStructures.create_preview_ghost("torreta", 2.0)
+	var g_root: Node3D = ghost["root"]
+	var arrow := g_root.get_node_or_null("DirArrow")
+	check(arrow != null and arrow is MeshInstance3D,
+		"ArtStructures.create_preview_ghost incluye marcador direccional DirArrow")
+	g_root.free()
+
 

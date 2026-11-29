@@ -445,7 +445,7 @@ Cámara (estilo RPG / Táctica)
 Construcción y Defensa (estilo 7 Days to Die)
   Recursos atados a construcción: Madera (MAD), Hormigón/Piedra (PIE) y Metal (MET). Se obtienen saqueando, en nodos del mapa o con Forja artesanal.
   %s / Tab: abrir menú completo (marcos, muros, barricadas, puertas, trampas, torres, focos, forja y banco de munición)
-  1-9: barra rápida · Clic izquierdo (o arrastrar) construye/mejora · Clic derecho o Esc cancela
+  1-9: barra rápida · R: rotar pieza (90°) · Clic izquierdo (o arrastrar) construye/mejora · Clic derecho o Esc cancela
   Marco de madera: colocación rápida y recuperable al 100%% intacto; base de la cadena Marco -> Madera -> Hormigón -> Metal
   %s: mejorar piezas (requiere vida completa; repará primero con su material principal)
   %s: demoler (100%% en obra o marco intacto, 50%% proporcional al daño) · %s: reparar dañadas en cadena

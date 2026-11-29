@@ -344,7 +344,7 @@ static func make_roads(v) -> void:
 
 static func make_buildings(v) -> void:
 	for b in v.world.buildings:
-		var binfo := Art.create_building(b["rect"], b["lugar"], v.TILE)
+		var binfo := Art.create_building(b["rect"], b["lugar"], v.TILE, int(b.get("facing", 0)))
 		v.add_child(binfo["root"])
 		v._building_nodes.append(binfo)
 

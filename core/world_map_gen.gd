@@ -10,11 +10,18 @@ static func build_start_base(w) -> void:
 	var r := 5
 	var n := 0
 	for a in range(-r, r + 1):
-		for pt in [Vector2i(c.x + a, c.y - r), Vector2i(c.x + a, c.y + r), Vector2i(c.x - r, c.y + a), Vector2i(c.x + r, c.y + a)]:
+		for entry in [
+			[Vector2i(c.x + a, c.y - r), 2],
+			[Vector2i(c.x + a, c.y + r), 0],
+			[Vector2i(c.x - r, c.y + a), 3],
+			[Vector2i(c.x + r, c.y + a), 1],
+		]:
+			var pt: Vector2i = entry[0]
+			var rot: int = entry[1]
 			n += 1
 			if n % 4 == 0 or n % 7 == 0:
 				continue
-			if g.place(pt, "muro_madera") == "":
+			if g.place(pt, "muro_madera", rot) == "":
 				var i := g.idx(pt.x, pt.y)
 				g.hp[i] *= 0.4 + 0.4 * w.rng.randf()
 
@@ -55,15 +62,65 @@ static func rasterize_rivers_and_bridges(w) -> void:
 					g.set_terrain(Vector2i(x, y), Grid.TERRAIN_BRIDGE)
 
 
-static func mark_building_walls(w, rect: Rect2i) -> void:
+static func _doorway_exit_cell(rect: Rect2i, facing: int) -> Vector2i:
+	var f := posmod(facing, 4)
+	match f:
+		1:
+			return Vector2i(rect.end.x, rect.position.y + rect.size.y / 2)
+		2:
+			return Vector2i(rect.position.x + rect.size.x / 2, rect.position.y - 1)
+		3:
+			return Vector2i(rect.position.x - 1, rect.position.y + rect.size.y / 2)
+	return Vector2i(rect.position.x + rect.size.x / 2, rect.end.y)
+
+
+static func _dir_to_facing(dir: Vector2) -> int:
+	if absf(dir.x) > absf(dir.y):
+		return 1 if dir.x > 0.0 else 3
+	return 0 if dir.y >= 0.0 else 2
+
+
+static func _pick_building_facing(w, rect: Rect2i, road_segs: Array, poi_center: Vector2) -> int:
 	var g: Grid = w.grid
+	var rcenter := Vector2(rect.position) + Vector2(rect.size) * 0.5
+	var best_dir := poi_center - rcenter
+	var best_d2 := INF
+	for seg in road_segs:
+		var cl := Geometry2D.get_closest_point_to_segment(rcenter, seg[0], seg[1])
+		var d2 := rcenter.distance_squared_to(cl)
+		if d2 < best_d2:
+			best_d2 = d2
+			best_dir = cl - rcenter
+	var primary := _dir_to_facing(best_dir) if best_dir.length_squared() > 0.01 else 0
+	var candidates := [primary, (primary + 1) % 4, (primary + 3) % 4, (primary + 2) % 4]
+	for f in candidates:
+		var ext := _doorway_exit_cell(rect, f)
+		if g.in_bounds(ext.x, ext.y) and not g.is_terrain_blocked(g.idx(ext.x, ext.y)):
+			return f
+	return primary
+
+
+static func mark_building_walls(w, rect: Rect2i, facing: int = 0) -> void:
+	var g: Grid = w.grid
+	var f := posmod(facing, 4)
 	var door_x := rect.position.x + rect.size.x / 2
+	var door_y := rect.position.y + rect.size.y / 2
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			var on_edge := x == rect.position.x or x == rect.end.x - 1 or y == rect.position.y or y == rect.end.y - 1
 			if not on_edge:
 				continue
-			if y == rect.end.y - 1 and (x == door_x or (rect.size.x >= 5 and x == door_x - 1)):
+			var is_door := false
+			match f:
+				0:
+					is_door = (y == rect.end.y - 1) and (x == door_x or (rect.size.x >= 5 and x == door_x - 1))
+				1:
+					is_door = (x == rect.end.x - 1) and (y == door_y or (rect.size.y >= 5 and y == door_y - 1))
+				2:
+					is_door = (y == rect.position.y) and (x == door_x or (rect.size.x >= 5 and x == door_x - 1))
+				3:
+					is_door = (x == rect.position.x) and (y == door_y or (rect.size.y >= 5 and y == door_y - 1))
+			if is_door:
 				continue
 			g.set_terrain(Vector2i(x, y), Grid.TERRAIN_WALL)
 
@@ -82,6 +139,11 @@ static func build_map(w) -> void:
 	var keepout := Vector2(g.central)
 	var mapa: Dictionary = w.data["mapa"]
 	var corridors := build_map_corridors(w)
+	var road_segs: Array = []
+	for rd in mapa.get("carreteras", []):
+		var rpts: Array = rd["puntos"]
+		for k in rpts.size() - 1:
+			road_segs.append([Vector2(rpts[k][0], rpts[k][1]), Vector2(rpts[k + 1][0], rpts[k + 1][1])])
 	var poi_keepouts: Array = []
 	for r_pt in mapa.get("reclutas", []):
 		var rp := Vector2(r_pt["pos"][0], r_pt["pos"][1]) + Vector2(0.5, 0.5)
@@ -155,8 +217,9 @@ static func build_map(w) -> void:
 					if clash:
 						continue
 					occupied.append(rect)
-					w.buildings.append({"rect": rect, "lugar": lugar_id})
-					mark_building_walls(w, rect)
+					var facing := _pick_building_facing(w, rect, road_segs, center)
+					w.buildings.append({"rect": rect, "lugar": lugar_id, "facing": facing})
+					mark_building_walls(w, rect, facing)
 					var nc: int = w.rng.randi_range(ldef["contenedores"][0], ldef["contenedores"][1])
 					var used := {}
 					for _c in nc:

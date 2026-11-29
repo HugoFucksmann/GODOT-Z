@@ -125,14 +125,18 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 				if not v._piece_nodes.has(i):
 					var cell := g.cell_of(i)
 					var pn := Art.create_central(tile) if pid == Grid.CENTRAL_ID else Art.create_piece(pid, tile)
+					var prot := int(g.piece_rot[i])
 					pn["type_id"] = pid
+					pn["rot"] = prot
 					pn["root"].position = Vector3((cell.x + 0.5) * tile, 0.0, (cell.y + 0.5) * tile)
+					pn["root"].rotation.y = Grid.rot_to_yaw(prot)
 					v.add_child(pn["root"])
 					v._piece_nodes[i] = pn
 			elif g.blueprints.has(i) and not v._blueprint_nodes.has(i):
 				var cell := g.cell_of(i)
 				var bp := Art.create_blueprint(tile)
 				bp["root"].position = Vector3((cell.x + 0.5) * tile, 0.0, (cell.y + 0.5) * tile)
+				bp["root"].rotation.y = Grid.rot_to_yaw(int(g.blueprints[i].get("rot", 0)))
 				v.add_child(bp["root"])
 				v._blueprint_nodes[i] = bp
 
@@ -145,6 +149,10 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 		var pid: String = pn["type_id"]
 		var cell := Vector2i(i % gw, int(i / gw))
 		var root: Node3D = pn["root"]
+		var cur_rot := int(g.piece_rot[i])
+		if int(pn.get("rot", 0)) != cur_rot:
+			pn["rot"] = cur_rot
+			root.rotation.y = Grid.rot_to_yaw(cur_rot)
 		var piece_vis := pid == Grid.CENTRAL_ID or pid == "puesto" or exp_arr[i] == 1
 		if root.visible != piece_vis:
 			root.visible = piece_vis
@@ -187,7 +195,8 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 							v._turret_aim_t[i] = maxf(op_t - delta, 0.0)
 						var op_yaw: float = v._turret_aim.get(i, INF)
 						if op_yaw != INF:
-							oph.rotation.y = lerp_angle(oph.rotation.y, op_yaw, 0.35)
+							var base_yaw := Grid.rot_to_yaw(int(pn.get("rot", 0)))
+							oph.rotation.y = lerp_angle(oph.rotation.y, op_yaw - base_yaw, 0.35)
 				if pn.has("op_q"):
 					pn["op_q"].visible = not manned
 					if not manned:
@@ -223,7 +232,8 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 						target_yaw = atan2(dir.x, dir.y)
 						v._turret_aim[i] = target_yaw
 				if target_yaw != INF:
-					hnode.rotation.y = lerp_angle(hnode.rotation.y, target_yaw, 0.3)
+					var base_yaw := Grid.rot_to_yaw(int(pn.get("rot", 0)))
+					hnode.rotation.y = lerp_angle(hnode.rotation.y, target_yaw - base_yaw, 0.3)
 				var rec := float(v._turret_recoil.get(i, 0.0))
 				if rec > 0.0:
 					rec = maxf(rec - delta * 6.5, 0.0)
@@ -906,12 +916,13 @@ static func update_overlays(v) -> void:
 			v._hover_mat.albedo_color = Color(0.3, 1.0, 0.4, 0.48) if ok else Color(1.0, 0.3, 0.3, 0.48)
 			sync_ghost(v, v.build_piece)
 			v._ghost_node.position = Vector3((v._hover.x + 0.5) * tile, 0.0, (v._hover.y + 0.5) * tile)
+			v._ghost_node.rotation.y = Grid.rot_to_yaw(v.build_rot)
 			v._ghost_mat.albedo_color = Color(0.3, 1.0, 0.45, 0.42) if ok else Color(1.0, 0.25, 0.25, 0.42)
 			v._ghost_mat.emission = Color(0.2, 0.9, 0.4) if ok else Color(0.9, 0.2, 0.2)
 			var d: Dictionary = g.defs[v.build_piece]
 			var fail_code := err if err != "" else ("" if can_pay else "sin_materiales")
 			var fail_msg := ("\n" + WorldView.error_text(fail_code)) if fail_code != "" else ""
-			v._hover_lbl.text = "%s · %s · %ds%s" % [d["nombre"], v._fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0)), fail_msg]
+			v._hover_lbl.text = "%s · %s · %ds · [R] %s%s" % [d["nombre"], v._fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0)), Grid.rot_label(v.build_rot), fail_msg]
 			if d.has("alcance"):
 				show_range = true
 				range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile

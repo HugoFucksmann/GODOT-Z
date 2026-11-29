@@ -23,6 +23,7 @@ var terrain := PackedByteArray()       # 0 = abierto, 1 = agua, 2 = puente, 3 = 
 var piece := PackedStringArray()        # id por tile ("" = libre)
 var hp := PackedFloat32Array()
 var blocks := PackedByteArray()         # 1 = bloquea a los zombies (piezas destructibles)
+var piece_rot := PackedByteArray()      # orientación 0..3 (pasos de 90°: 0=Sur/+Z, 1=Este/+X, 2=Norte/-Z, 3=Oeste/-X)
 var blueprints: Dictionary = {}         # idx -> {"id", "progress"}  (decisión 71: no bloquean)
 var upgrades: Dictionary = {}           # idx -> {"id", "progress"}  (mejora en sitio de material)
 var operators: Dictionary = {}          # idx -> id de personaje
@@ -46,6 +47,8 @@ func _init(w: int, h: int, piece_defs: Array, central_def: Dictionary, radio_con
 	piece.resize(n)
 	hp.resize(n)
 	blocks.resize(n)
+	piece_rot.resize(n)
+	piece_rot.fill(0)
 	central = central_cell if central_cell.x >= 0 else Vector2i(w / 2, h / 2)
 	central_idx = idx(central.x, central.y)
 	bases.append({"cell": central, "radius": radio_construccion})
@@ -85,11 +88,35 @@ func has_piece(id: String) -> bool:
 func max_hp(id: String) -> float:
 	return float(defs[id]["vida"])
 
-func _put(i: int, id: String) -> void:
+static func rot_to_yaw(rot: int) -> float:
+	return float(posmod(rot, 4)) * (PI * 0.5)
+
+static func rot_to_dir(rot: int) -> Vector2i:
+	match posmod(rot, 4):
+		1:
+			return Vector2i(1, 0)
+		2:
+			return Vector2i(0, -1)
+		3:
+			return Vector2i(-1, 0)
+	return Vector2i(0, 1)
+
+static func rot_label(rot: int) -> String:
+	match posmod(rot, 4):
+		1:
+			return "Este"
+		2:
+			return "Norte"
+		3:
+			return "Oeste"
+	return "Sur"
+
+func _put(i: int, id: String, rot: int = 0) -> void:
 	var d: Dictionary = defs[id]
 	piece[i] = id
 	hp[i] = d["vida"]
 	blocks[i] = 1 if d.get("bloquea", true) else 0
+	piece_rot[i] = posmod(rot, 4)
 	version += 1
 	cell_changed.emit(i)
 
@@ -97,6 +124,7 @@ func _clear(i: int) -> void:
 	piece[i] = ""
 	hp[i] = 0.0
 	blocks[i] = 0
+	piece_rot[i] = 0
 	upgrades.erase(i)
 	operators.erase(i)
 	version += 1
@@ -123,19 +151,33 @@ func can_build(cell: Vector2i, id: String) -> String:
 	return ""
 
 ## Coloca una pieza ya terminada. Devuelve "" si pudo o el motivo del rechazo.
-func place(cell: Vector2i, id: String) -> String:
+func place(cell: Vector2i, id: String, rot: int = 0) -> String:
 	var err := can_build(cell, id)
 	if err != "":
 		return err
-	_put(idx(cell.x, cell.y), id)
+	_put(idx(cell.x, cell.y), id, rot)
 	return ""
 
-func start_blueprint(cell: Vector2i, id: String) -> String:
+func set_piece_rot(cell: Vector2i, rot: int) -> bool:
+	if not in_bounds(cell.x, cell.y):
+		return false
+	var i := idx(cell.x, cell.y)
+	if piece[i] == "" or i == central_idx:
+		return false
+	var nr := posmod(rot, 4)
+	if piece_rot[i] == nr:
+		return false
+	piece_rot[i] = nr
+	version += 1
+	cell_changed.emit(i)
+	return true
+
+func start_blueprint(cell: Vector2i, id: String, rot: int = 0) -> String:
 	var err := can_build(cell, id)
 	if err != "":
 		return err
 	var max_bp_hp := maxf(float(defs[id]["vida"]) * obra_vida_rel, 10.0)
-	blueprints[idx(cell.x, cell.y)] = {"id": id, "progress": 0.0, "hp": max_bp_hp, "max_hp": max_bp_hp}
+	blueprints[idx(cell.x, cell.y)] = {"id": id, "progress": 0.0, "hp": max_bp_hp, "max_hp": max_bp_hp, "rot": posmod(rot, 4)}
 	version += 1
 	cell_changed.emit(idx(cell.x, cell.y))
 	return ""
@@ -156,8 +198,9 @@ func damage_blueprint(i: int, amount: float) -> bool:
 
 func finish_blueprint(i: int) -> void:
 	var bp: Dictionary = blueprints[i]
+	var rot := int(bp.get("rot", 0))
 	blueprints.erase(i)
-	_put(i, bp["id"])
+	_put(i, bp["id"], rot)
 
 func cancel_blueprint(i: int) -> void:
 	blueprints.erase(i)
@@ -193,8 +236,9 @@ func start_upgrade(cell: Vector2i) -> String:
 func finish_upgrade(i: int) -> String:
 	var up: Dictionary = upgrades[i]
 	var next_id: String = up["id"]
+	var rot := int(piece_rot[i])
 	upgrades.erase(i)
-	_put(i, next_id)
+	_put(i, next_id, rot)
 	return next_id
 
 func cancel_upgrade(i: int) -> void:

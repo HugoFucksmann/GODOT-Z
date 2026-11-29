@@ -46,11 +46,11 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 	var pieces := []
 	for i in g.piece.size():
 		if g.piece[i] != "":
-			pieces.append([i, g.piece[i], g.hp[i]])
+			pieces.append([i, g.piece[i], g.hp[i], g.piece_rot[i]])
 	var bps := []
 	for i in g.blueprints:
 		var bp: Dictionary = g.blueprints[i]
-		bps.append([i, bp["id"], bp["progress"], bp.get("hp", 20.0), bp.get("max_hp", 20.0)])
+		bps.append([i, bp["id"], bp["progress"], bp.get("hp", 20.0), bp.get("max_hp", 20.0), int(bp.get("rot", 0))])
 	var ups := []
 	for i in g.upgrades:
 		ups.append([i, g.upgrades[i]["id"], g.upgrades[i]["progress"]])
@@ -88,7 +88,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 	var blds := []
 	for b in w.buildings:
 		var r: Rect2i = b["rect"]
-		blds.append([r.position.x, r.position.y, r.size.x, r.size.y, b["lugar"]])
+		blds.append([r.position.x, r.position.y, r.size.x, r.size.y, b["lugar"], int(b.get("facing", 0))])
 	var sw := w.swarm
 	var zs := []
 	for i in sw.count:
@@ -166,7 +166,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		var pid := str(p[1])
 		if not g.defs.has(pid):
 			continue
-		g._put(i, pid)
+		var prot := posmod(int(p[3]), 4) if p.size() >= 4 else 0
+		g._put(i, pid, prot)
 		g.hp[i] = float(p[2])
 	for b in d.get("blueprints", []):
 		if not (b is Array) or b.size() < 3:
@@ -177,7 +178,8 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 			var def_bp_hp := maxf(float(g.defs[bid]["vida"]) * g.obra_vida_rel, 10.0)
 			var cur_bp_hp := float(b[3]) if b.size() >= 4 else def_bp_hp
 			var max_bp_hp := float(b[4]) if b.size() >= 5 else def_bp_hp
-			g.blueprints[bi] = {"id": bid, "progress": float(b[2]), "hp": cur_bp_hp, "max_hp": max_bp_hp}
+			var brot := posmod(int(b[5]), 4) if b.size() >= 6 else 0
+			g.blueprints[bi] = {"id": bid, "progress": float(b[2]), "hp": cur_bp_hp, "max_hp": max_bp_hp, "rot": brot}
 	for u in d.get("upgrades", []):
 		if not (u is Array) or u.size() < 3:
 			continue
@@ -212,8 +214,9 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 		if not (b is Array) or b.size() < 5:
 			continue
 		var rect := Rect2i(int(b[0]), int(b[1]), int(b[2]), int(b[3]))
-		w.buildings.append({"rect": rect, "lugar": b[4]})
-		w._mark_building_walls(rect)
+		var facing := posmod(int(b[5]), 4) if b.size() >= 6 else 0
+		w.buildings.append({"rect": rect, "lugar": b[4], "facing": facing})
+		w._mark_building_walls(rect, facing)
 	w._sync_nav_terrain()
 	for cd in d.get("chars", []):
 		var c := Character.new()

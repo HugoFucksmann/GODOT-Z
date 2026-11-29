@@ -102,6 +102,10 @@ static func on_key(v, e: InputEventKey) -> void:
 			else:
 				v.focus_character(ch.id, true)
 			v.get_viewport().set_input_as_handled()
+	elif k == KEY_R and not e.ctrl_pressed and not e.alt_pressed and v.build_piece != "":
+		v.build_rot = posmod(v.build_rot + (3 if e.shift_pressed else 1), 4)
+		v.world.sfx.emit("click")
+		v.get_viewport().set_input_as_handled()
 	elif k == GameSettings.key_of("demolish"):
 		v.set_demolish(not v.demolish)
 		v.get_viewport().set_input_as_handled()
@@ -292,7 +296,7 @@ static func use_build_tool(v) -> void:
 	if v.upgrade_mode:
 		v._report(v.world.cmd_upgrade(ids, cell))
 		return
-	v._report(v.world.cmd_build(ids, cell, v.build_piece))
+	v._report(v.world.cmd_build(ids, cell, v.build_piece, false, v.build_rot))
 
 
 static func finish_selection(v, additive: bool, select_screen_on_unit: bool = false) -> void:
@@ -508,7 +512,8 @@ static func update_camera(v, delta: float) -> void:
 		v._cam_pitch = lerpf(v._cam_pitch, v._cam_pitch_target, zk)
 		v._apply_camera_rig()
 	if not v.input_blocked and not Input.is_key_pressed(KEY_CTRL):
-		var rot := float(Input.is_key_pressed(KEY_R)) - float(Input.is_key_pressed(KEY_Q))
+		var rot_r := 0.0 if v.build_piece != "" else float(Input.is_key_pressed(KEY_R))
+		var rot := rot_r - float(Input.is_key_pressed(KEY_Q))
 		if rot != 0.0:
 			v._cam_yaw += rot * 1.8 * delta
 			v._cam_yaw_target = v._cam_yaw

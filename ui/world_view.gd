@@ -33,6 +33,7 @@ var world: World
 var selected: Array[int] = []
 var controlled_id := 0
 var build_piece := ""
+var build_rot := 0
 var demolish := false
 var upgrade_mode := false
 var hotbar: Array[String] = []
@@ -664,13 +665,13 @@ func _process(delta: float) -> void:
 		if _drag_building and build_piece != "" and world.grid.defs.has(build_piece):
 			_last_drag_cell = _hover
 			if world.grid.defs[build_piece].get("tiempo_construccion", 0) <= 0:
-				world.cmd_build([], _hover, build_piece)
+				world.cmd_build([], _hover, build_piece, false, build_rot)
 			else:
 				var ids: Array = []
 				for c in selected_chars():
 					ids.append(c.id)
 				if not ids.is_empty():
-					world.cmd_build(ids, _hover, build_piece, true)
+					world.cmd_build(ids, _hover, build_piece, true, build_rot)
 		elif _drag_upgrading and upgrade_mode:
 			_last_drag_cell = _hover
 			var ids: Array = []
