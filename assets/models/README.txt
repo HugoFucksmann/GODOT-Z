@@ -22,13 +22,28 @@ Cómo reemplazar los modelos procedurales sin tocar el código:
      almacen.glb, deposito_militar.glb
 
    - entidades/:
-     superviviente.glb, recluta.glb, npc.glb,
-     caminante.glb, corredor.glb, bruto.glb, acechador.glb, titan.glb
+     superviviente.glb, superviviente_hombre.glb, superviviente_mujer.glb,
+     recluta.glb, npc.glb, guardia_aliado.glb, guardia_neutral.glb, saqueador.glb,
+     caminante.glb, corredor.glb, bruto.glb, acechador.glb, titan.glb,
+     oficinista.glb, enfermera.glb, mecanico.glb, policia_mujer.glb, obrero.glb, bombera.glb
+
+   - armas/:
+     cuchillo.glb, bate.glb, palanca.glb, hacha.glb, machete.glb, katana.glb, maza.glb,
+     pistola.glb, revolver.glb, pistola_silenciada.glb, subfusil.glb,
+     escopeta.glb, recortada.glb, escopeta_tactica.glb,
+     carabina.glb, rifle.glb, rifle_asalto.glb, arco.glb, ballesta.glb
+
+   - equipo/:
+     chaleco_improvisado.glb, chaleco_policial.glb, armadura_militar.glb,
+     mochila_chica.glb, cartuchera.glb, chaleco_tactico.glb, mochila_militar.glb,
+     balas_pistola.glb, cartuchos.glb, balas_rifle.glb, flechas.glb
 
    - props/:
      caja.glb, cuerpo.glb, bandera_sitio.glb,
      tree.glb, dead_tree.glb, bush.glb, rock.glb,
-     nodo_madera.glb, nodo_piedra.glb, nodo_metal.glb
+     nodo_madera.glb, nodo_piedra.glb, nodo_metal.glb,
+     recurso_madera.glb, recurso_piedra.glb, recurso_metal.glb,
+     recurso_comida.glb, recurso_agua.glb, recurso_medicina.glb
 
 2. Convención de modelado recomendada:
    - Eje vertical: +Y arriba. Frente del modelo: +Z.

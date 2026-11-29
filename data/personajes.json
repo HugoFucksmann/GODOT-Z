@@ -1,14 +1,29 @@
 {
-  "_nota": "Personajes iniciales y rangos de reclutamiento. Los 2 iniciales se disenan a mano (decision 45). Los reclutas se generan dentro de rangos. manejo_defensas se traduce mediante tabla_manejo_defensas en piezas.json.",
+  "_nota": "Personajes iniciales, rangos de reclutamiento y arquetipos NPC de comunidades. Los 2 iniciales se disenan a mano (decision 45). Los reclutas se generan dentro de rangos. manejo_defensas se traduce mediante tabla_manejo_defensas en piezas.json.",
   "iniciales": [
-    {"id": "protagonista", "nombre": "Protagonista", "vida": 100, "armas_dominadas": ["cuerpo_a_cuerpo", "pistola"], "manejo_defensas": 1},
-    {"id": "companero",    "nombre": "Companero",    "vida": 120, "armas_dominadas": ["cuerpo_a_cuerpo", "escopeta"], "manejo_defensas": 2}
+    {"id": "protagonista", "nombre": "Protagonista", "modelo": "superviviente_hombre", "imagen": "res://assets/imagenes/personajes/superviviente_hombre.png", "vida": 100, "armas_dominadas": ["cuerpo_a_cuerpo", "pistola"], "manejo_defensas": 1},
+    {"id": "companero",    "nombre": "Companero",    "modelo": "superviviente_mujer",  "imagen": "res://assets/imagenes/personajes/superviviente_mujer.png",  "vida": 120, "armas_dominadas": ["cuerpo_a_cuerpo", "escopeta"], "manejo_defensas": 2}
   ],
   "reclutas": {
+    "modelo": "recluta",
+    "imagen": "res://assets/imagenes/personajes/recluta.png",
+    "variantes_modelo": ["recluta", "recluta_mujer", "veterano"],
+    "variantes_imagen": [
+      "res://assets/imagenes/personajes/recluta.png",
+      "res://assets/imagenes/personajes/recluta_mujer.png",
+      "res://assets/imagenes/personajes/veterano.png"
+    ],
     "vida": [70, 130],
     "manejo_defensas": [0, 3],
     "cantidad_tipos_arma": [1, 3],
     "tipos_arma_posibles": ["cuerpo_a_cuerpo", "pistola", "escopeta", "rifle", "arco"],
     "costo": {"madera": 15, "piedra": 5, "metal": 5}
-  }
+  },
+  "npcs": [
+    {"id": "guardia_aliado",  "nombre": "Guardia aliado",     "faccion": "aliada",  "modelo": "guardia_aliado",  "imagen": "res://assets/imagenes/personajes/guardia_aliado.png"},
+    {"id": "guardia_neutral", "nombre": "Guardia neutral",    "faccion": "neutral", "modelo": "guardia_neutral", "imagen": "res://assets/imagenes/personajes/guardia_neutral.png"},
+    {"id": "saqueador",       "nombre": "Saqueador",          "faccion": "hostil",  "modelo": "saqueador",       "imagen": "res://assets/imagenes/personajes/saqueador.png"},
+    {"id": "veterano",        "nombre": "Veterano aliado",    "faccion": "aliada",  "modelo": "veterano",        "imagen": "res://assets/imagenes/personajes/veterano.png"},
+    {"id": "recluta_mujer",   "nombre": "Exploradora aliada", "faccion": "aliada",  "modelo": "recluta_mujer",   "imagen": "res://assets/imagenes/personajes/recluta_mujer.png"}
+  ]
 }

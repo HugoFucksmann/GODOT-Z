@@ -3,31 +3,33 @@
   "tipos_arma": ["cuerpo_a_cuerpo", "pistola", "escopeta", "rifle", "arco"],
   "ataque_basico": {"id": "punos", "nombre": "Puños", "danio": 5, "alcance": 1, "cadencia": 1.0, "ruido": 2.0},
   "armas": [
-    {"id": "cuchillo",           "nombre": "Cuchillo táctico",      "tipo": "cuerpo_a_cuerpo", "tier": 1, "danio": 10, "alcance": 1.0,  "cadencia": 1.25, "peso": 1, "ruido": 1.5,  "valor_progreso": 2},
-    {"id": "bate",               "nombre": "Bate de madera",        "tipo": "cuerpo_a_cuerpo", "tier": 1, "danio": 14, "alcance": 1.5,  "cadencia": 0.9,  "peso": 3, "empuje": 0.45, "ruido": 2.5, "valor_progreso": 3},
-    {"id": "palanca",            "nombre": "Palanca",               "tipo": "cuerpo_a_cuerpo", "tier": 1, "danio": 16, "alcance": 1.35, "cadencia": 1.0,  "peso": 3, "empuje": 0.35, "ruido": 2.5, "valor_progreso": 3},
-    {"id": "hacha",              "nombre": "Hacha de bombero",      "tipo": "cuerpo_a_cuerpo", "tier": 2, "danio": 21, "alcance": 1.5,  "cadencia": 0.85, "peso": 4, "empuje": 0.55, "ruido": 3.0, "valor_progreso": 5},
-    {"id": "machete",            "nombre": "Machete",               "tipo": "cuerpo_a_cuerpo", "tier": 2, "danio": 22, "alcance": 1.35, "cadencia": 1.25, "peso": 2, "ruido": 2.0,  "valor_progreso": 5},
-    {"id": "katana",             "nombre": "Katana",                "tipo": "cuerpo_a_cuerpo", "tier": 3, "danio": 30, "alcance": 1.6,  "cadencia": 1.35, "peso": 2, "empuje": 0.25, "ruido": 1.5, "valor_progreso": 8},
-    {"id": "maza",               "nombre": "Maza pesada",           "tipo": "cuerpo_a_cuerpo", "tier": 3, "danio": 35, "alcance": 1.6,  "cadencia": 0.68, "peso": 5, "empuje": 0.95, "ruido": 4.5, "valor_progreso": 8},
-    {"id": "pistola",            "nombre": "Pistola 9mm",           "tipo": "pistola",         "tier": 1, "municion": "balas_pistola", "danio": 14, "alcance": 7.0,  "cadencia": 1.5,  "peso": 2, "ruido": 14.0, "valor_progreso": 5},
-    {"id": "revolver",           "nombre": "Revólver .357",         "tipo": "pistola",         "tier": 2, "municion": "balas_pistola", "danio": 24, "alcance": 7.5,  "cadencia": 1.1,  "peso": 2, "empuje": 0.35, "ruido": 18.0, "valor_progreso": 7},
-    {"id": "pistola_silenciada", "nombre": "Pistola silenciada",    "tipo": "pistola",         "tier": 2, "municion": "balas_pistola", "danio": 15, "alcance": 7.5,  "cadencia": 1.45, "peso": 2, "ruido": 3.5,  "silenciada": true, "valor_progreso": 8},
-    {"id": "subfusil",           "nombre": "Subfusil",              "tipo": "pistola",         "tier": 2, "municion": "balas_pistola", "danio": 11, "alcance": 6.5,  "cadencia": 2.7,  "peso": 3, "ruido": 16.0, "valor_progreso": 8},
-    {"id": "escopeta",           "nombre": "Escopeta de corredera", "tipo": "escopeta",        "tier": 2, "municion": "cartuchos",     "danio": 18, "alcance": 4.5,  "cadencia": 0.8,  "peso": 4, "perdigones": 4, "dispersion": 0.55, "empuje": 0.6,  "ruido": 26.0, "valor_progreso": 8},
-    {"id": "recortada",          "nombre": "Escopeta recortada",    "tipo": "escopeta",        "tier": 1, "municion": "cartuchos",     "danio": 14, "alcance": 3.2,  "cadencia": 0.95, "peso": 3, "perdigones": 4, "dispersion": 0.72, "empuje": 0.55, "ruido": 22.0, "valor_progreso": 6},
-    {"id": "escopeta_tactica",   "nombre": "Escopeta táctica",      "tipo": "escopeta",        "tier": 3, "municion": "cartuchos",     "danio": 22, "alcance": 5.5,  "cadencia": 1.15, "peso": 4, "perdigones": 5, "dispersion": 0.45, "empuje": 0.75, "ruido": 28.0, "valor_progreso": 10},
-    {"id": "carabina",           "nombre": "Carabina táctica",      "tipo": "rifle",           "tier": 2, "municion": "balas_rifle",   "danio": 22, "alcance": 9.5,  "cadencia": 1.45, "peso": 4, "ruido": 20.0, "valor_progreso": 8},
-    {"id": "rifle",              "nombre": "Rifle de precisión",    "tipo": "rifle",           "tier": 3, "municion": "balas_rifle",   "danio": 32, "alcance": 12.5, "cadencia": 0.7,  "peso": 5, "ruido": 24.0, "valor_progreso": 10},
-    {"id": "rifle_asalto",       "nombre": "Rifle de asalto",       "tipo": "rifle",           "tier": 3, "municion": "balas_rifle",   "danio": 19, "alcance": 10.0, "cadencia": 2.4,  "peso": 5, "ruido": 25.0, "valor_progreso": 11},
-    {"id": "arco",               "nombre": "Arco compuesto",        "tipo": "arco",            "tier": 1, "municion": "flechas",       "danio": 18, "alcance": 9.5,  "cadencia": 0.85, "peso": 3, "ruido": 0.0,  "valor_progreso": 6},
-    {"id": "ballesta",           "nombre": "Ballesta",              "tipo": "arco",            "tier": 2, "municion": "flechas",       "danio": 30, "alcance": 11.5, "cadencia": 0.65, "peso": 4, "empuje": 0.25, "ruido": 0.0, "valor_progreso": 8}
+    {"id": "cuchillo",           "nombre": "Cuchillo táctico",      "tipo": "cuerpo_a_cuerpo", "tier": 1, "danio": 10, "alcance": 1.0,  "cadencia": 1.25, "peso": 1, "ruido": 1.5,  "valor_progreso": 2,  "imagen": "res://assets/imagenes/armas/cuchillo.png"},
+    {"id": "bate",               "nombre": "Bate de madera",        "tipo": "cuerpo_a_cuerpo", "tier": 1, "danio": 14, "alcance": 1.5,  "cadencia": 0.9,  "peso": 3, "empuje": 0.45, "ruido": 2.5, "valor_progreso": 3, "imagen": "res://assets/imagenes/armas/bate.png"},
+    {"id": "palanca",            "nombre": "Palanca",               "tipo": "cuerpo_a_cuerpo", "tier": 1, "danio": 16, "alcance": 1.35, "cadencia": 1.0,  "peso": 3, "empuje": 0.35, "ruido": 2.5, "valor_progreso": 3, "imagen": "res://assets/imagenes/armas/palanca.png"},
+    {"id": "hacha",              "nombre": "Hacha de bombero",      "tipo": "cuerpo_a_cuerpo", "tier": 2, "danio": 21, "alcance": 1.5,  "cadencia": 0.85, "peso": 4, "empuje": 0.55, "ruido": 3.0, "valor_progreso": 5, "imagen": "res://assets/imagenes/armas/hacha.png"},
+    {"id": "machete",            "nombre": "Machete",               "tipo": "cuerpo_a_cuerpo", "tier": 2, "danio": 22, "alcance": 1.35, "cadencia": 1.25, "peso": 2, "ruido": 2.0,  "valor_progreso": 5,  "imagen": "res://assets/imagenes/armas/machete.png"},
+    {"id": "katana",             "nombre": "Katana",                "tipo": "cuerpo_a_cuerpo", "tier": 3, "danio": 30, "alcance": 1.6,  "cadencia": 1.35, "peso": 2, "empuje": 0.25, "ruido": 1.5, "valor_progreso": 8, "imagen": "res://assets/imagenes/armas/katana.png"},
+    {"id": "maza",               "nombre": "Maza pesada",           "tipo": "cuerpo_a_cuerpo", "tier": 3, "danio": 35, "alcance": 1.6,  "cadencia": 0.68, "peso": 5, "empuje": 0.95, "ruido": 4.5, "valor_progreso": 8, "imagen": "res://assets/imagenes/armas/maza.png"},
+    {"id": "lanza",              "nombre": "Lanza improvisada",     "tipo": "cuerpo_a_cuerpo", "tier": 2, "danio": 20, "alcance": 2.1,  "cadencia": 1.0,  "peso": 3, "empuje": 0.40, "ruido": 1.5, "valor_progreso": 5, "imagen": "res://assets/imagenes/armas/lanza.png"},
+    {"id": "pistola",            "nombre": "Pistola 9mm",           "tipo": "pistola",         "tier": 1, "municion": "balas_pistola", "danio": 14, "alcance": 7.0,  "cadencia": 1.5,  "peso": 2, "ruido": 14.0, "valor_progreso": 5,  "imagen": "res://assets/imagenes/armas/pistola.png"},
+    {"id": "revolver",           "nombre": "Revólver .357",         "tipo": "pistola",         "tier": 2, "municion": "balas_pistola", "danio": 24, "alcance": 7.5,  "cadencia": 1.1,  "peso": 2, "empuje": 0.35, "ruido": 18.0, "valor_progreso": 7, "imagen": "res://assets/imagenes/armas/revolver.png"},
+    {"id": "pistola_silenciada", "nombre": "Pistola silenciada",    "tipo": "pistola",         "tier": 2, "municion": "balas_pistola", "danio": 15, "alcance": 7.5,  "cadencia": 1.45, "peso": 2, "ruido": 3.5,  "silenciada": true, "valor_progreso": 8, "imagen": "res://assets/imagenes/armas/pistola_silenciada.png"},
+    {"id": "subfusil",           "nombre": "Subfusil",              "tipo": "pistola",         "tier": 2, "municion": "balas_pistola", "danio": 11, "alcance": 6.5,  "cadencia": 2.7,  "peso": 3, "ruido": 16.0, "valor_progreso": 8,  "imagen": "res://assets/imagenes/armas/subfusil.png"},
+    {"id": "escopeta",           "nombre": "Escopeta de corredera", "tipo": "escopeta",        "tier": 2, "municion": "cartuchos",     "danio": 18, "alcance": 4.5,  "cadencia": 0.8,  "peso": 4, "perdigones": 4, "dispersion": 0.55, "empuje": 0.6,  "ruido": 26.0, "valor_progreso": 8,  "imagen": "res://assets/imagenes/armas/escopeta.png"},
+    {"id": "recortada",          "nombre": "Escopeta recortada",    "tipo": "escopeta",        "tier": 1, "municion": "cartuchos",     "danio": 14, "alcance": 3.2,  "cadencia": 0.95, "peso": 3, "perdigones": 4, "dispersion": 0.72, "empuje": 0.55, "ruido": 22.0, "valor_progreso": 6,  "imagen": "res://assets/imagenes/armas/recortada.png"},
+    {"id": "escopeta_tactica",   "nombre": "Escopeta táctica",      "tipo": "escopeta",        "tier": 3, "municion": "cartuchos",     "danio": 22, "alcance": 5.5,  "cadencia": 1.15, "peso": 4, "perdigones": 5, "dispersion": 0.45, "empuje": 0.75, "ruido": 28.0, "valor_progreso": 10, "imagen": "res://assets/imagenes/armas/escopeta_tactica.png"},
+    {"id": "escopeta_doble",     "nombre": "Escopeta doble cañón",  "tipo": "escopeta",        "tier": 2, "municion": "cartuchos",     "danio": 24, "alcance": 4.2,  "cadencia": 0.7,  "peso": 4, "perdigones": 6, "dispersion": 0.65, "empuje": 0.85, "ruido": 29.0, "valor_progreso": 8,  "imagen": "res://assets/imagenes/armas/escopeta_doble.png"},
+    {"id": "carabina",           "nombre": "Carabina táctica",      "tipo": "rifle",           "tier": 2, "municion": "balas_rifle",   "danio": 22, "alcance": 9.5,  "cadencia": 1.45, "peso": 4, "ruido": 20.0, "valor_progreso": 8,  "imagen": "res://assets/imagenes/armas/carabina.png"},
+    {"id": "rifle",              "nombre": "Rifle de precisión",    "tipo": "rifle",           "tier": 3, "municion": "balas_rifle",   "danio": 32, "alcance": 12.5, "cadencia": 0.7,  "peso": 5, "ruido": 24.0, "valor_progreso": 10, "imagen": "res://assets/imagenes/armas/rifle.png"},
+    {"id": "rifle_asalto",       "nombre": "Rifle de asalto",       "tipo": "rifle",           "tier": 3, "municion": "balas_rifle",   "danio": 19, "alcance": 10.0, "cadencia": 2.4,  "peso": 5, "ruido": 25.0, "valor_progreso": 11, "imagen": "res://assets/imagenes/armas/rifle_asalto.png"},
+    {"id": "arco",               "nombre": "Arco compuesto",        "tipo": "arco",            "tier": 1, "municion": "flechas",       "danio": 18, "alcance": 9.5,  "cadencia": 0.85, "peso": 3, "ruido": 0.0,  "valor_progreso": 6,  "imagen": "res://assets/imagenes/armas/arco.png"},
+    {"id": "ballesta",           "nombre": "Ballesta",              "tipo": "arco",            "tier": 2, "municion": "flechas",       "danio": 30, "alcance": 11.5, "cadencia": 0.65, "peso": 4, "empuje": 0.25, "ruido": 0.0, "valor_progreso": 8, "imagen": "res://assets/imagenes/armas/ballesta.png"}
   ],
   "municion": [
-    {"id": "balas_pistola", "peso": 0.1},
-    {"id": "cartuchos",     "peso": 0.2},
-    {"id": "balas_rifle",   "peso": 0.2},
-    {"id": "flechas",       "peso": 0.1}
+    {"id": "balas_pistola", "nombre": "Balas de pistola", "peso": 0.1, "imagen": "res://assets/imagenes/equipo/balas_pistola.png"},
+    {"id": "cartuchos",     "nombre": "Cartuchos",        "peso": 0.2, "imagen": "res://assets/imagenes/equipo/cartuchos.png"},
+    {"id": "balas_rifle",   "nombre": "Balas de rifle",   "peso": 0.2, "imagen": "res://assets/imagenes/equipo/balas_rifle.png"},
+    {"id": "flechas",       "nombre": "Flechas",          "peso": 0.1, "imagen": "res://assets/imagenes/equipo/flechas.png"}
   ],
   "recetas_municion": [
     {"id": "balas_pistola", "nombre": "Balas de pistola", "cantidad": 12, "costo": {"metal": 3, "piedra": 2}},
@@ -36,16 +38,24 @@
     {"id": "flechas",       "nombre": "Flechas",          "cantidad": 10, "costo": {"madera": 3, "piedra": 1}}
   ],
   "capacidad": [
-    {"id": "mochila_chica",   "tier": 1, "bonus_capacidad": 10, "peso": 0, "valor_progreso": 2},
-    {"id": "cartuchera",      "tier": 1, "bonus_capacidad": 5,  "peso": 0, "valor_progreso": 2},
-    {"id": "chaleco_tactico", "tier": 2, "bonus_capacidad": 8,  "peso": 0, "valor_progreso": 3},
-    {"id": "mochila_militar", "tier": 3, "bonus_capacidad": 20, "peso": 0, "valor_progreso": 6}
+    {"id": "mochila_chica",   "nombre": "Mochila chica",   "tier": 1, "bonus_capacidad": 10, "peso": 0, "valor_progreso": 2, "imagen": "res://assets/imagenes/equipo/mochila_chica.png"},
+    {"id": "cartuchera",      "nombre": "Cartuchera",      "tier": 1, "bonus_capacidad": 5,  "peso": 0, "valor_progreso": 2, "imagen": "res://assets/imagenes/equipo/cartuchera.png"},
+    {"id": "chaleco_tactico", "nombre": "Chaleco táctico", "tier": 2, "bonus_capacidad": 8,  "peso": 0, "valor_progreso": 3, "imagen": "res://assets/imagenes/equipo/chaleco_tactico.png"},
+    {"id": "mochila_militar", "nombre": "Mochila militar", "tier": 3, "bonus_capacidad": 20, "peso": 0, "valor_progreso": 6, "imagen": "res://assets/imagenes/equipo/mochila_militar.png"}
   ],
   "tope_reduccion_danio": 0.5,
   "armaduras": [
-    {"id": "chaleco_improvisado", "tier": 1, "reduccion_danio": 0.10, "peso": 2, "valor_progreso": 2},
-    {"id": "chaleco_policial",    "tier": 2, "reduccion_danio": 0.25, "peso": 4, "valor_progreso": 5},
-    {"id": "armadura_militar",    "tier": 3, "reduccion_danio": 0.40, "peso": 6, "valor_progreso": 9}
+    {"id": "chaleco_improvisado", "nombre": "Chaleco improvisado", "tier": 1, "reduccion_danio": 0.10, "peso": 2, "valor_progreso": 2, "imagen": "res://assets/imagenes/equipo/chaleco_improvisado.png"},
+    {"id": "chaleco_policial",    "nombre": "Chaleco policial",    "tier": 2, "reduccion_danio": 0.25, "peso": 4, "valor_progreso": 5, "imagen": "res://assets/imagenes/equipo/chaleco_policial.png"},
+    {"id": "armadura_militar",    "nombre": "Armadura militar",    "tier": 3, "reduccion_danio": 0.40, "peso": 6, "valor_progreso": 9, "imagen": "res://assets/imagenes/equipo/armadura_militar.png"}
+  ],
+  "recursos": [
+    {"id": "madera",   "nombre": "Madera",   "peso": 0.2,  "imagen": "res://assets/imagenes/recursos/madera.png"},
+    {"id": "piedra",   "nombre": "Piedra",   "peso": 0.25, "imagen": "res://assets/imagenes/recursos/piedra.png"},
+    {"id": "metal",    "nombre": "Metal",    "peso": 0.25, "imagen": "res://assets/imagenes/recursos/metal.png"},
+    {"id": "comida",   "nombre": "Comida",   "peso": 0.3,  "imagen": "res://assets/imagenes/recursos/comida.png"},
+    {"id": "agua",     "nombre": "Agua",     "peso": 0.3,  "imagen": "res://assets/imagenes/recursos/agua.png"},
+    {"id": "medicina", "nombre": "Medicina", "peso": 0.2,  "imagen": "res://assets/imagenes/recursos/medicina.png"}
   ],
   "peso_recursos": {"madera": 0.2, "piedra": 0.25, "metal": 0.25, "comida": 0.3, "agua": 0.3, "medicina": 0.2}
 }
