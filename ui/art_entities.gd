@@ -77,7 +77,7 @@ static func zombie_mesh(kind: int, type_id: String = "") -> Mesh:
 	var pants := ArtCore.shade(cloth, 0.55)
 	var is_heavy := (tid == "bruto" or tid == "titan" or kind == 2 or kind == 4)
 	var is_boss := (tid == "titan" or kind == 4)
-	var is_stalker := (tid == "acechador" or kind == 3)
+	var is_stalker := (bool(DataLoader.zombie_def(tid).get("sigiloso", false)) or kind == 3)
 	var w := 0.76 if is_boss else (0.64 if is_heavy else (0.40 if is_stalker else 0.45))
 	# Botas y piernas
 	ArtCore.add_box(st, Vector3(-0.12, 0.08, 0.03), Vector3(0.16 if is_heavy else 0.14, 0.16, 0.22), ArtCore.shade(pants, 0.6))

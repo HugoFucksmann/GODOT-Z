@@ -420,7 +420,7 @@ static func build_help_text() -> String:
 	return """CÓMO JUGAR A TD-Z
 
 Objetivo: sobrevivir el mayor número de días y oleadas defendiendo tu BASE CENTRAL.
-Si cae la base central o mueren todos tus personajes, termina la partida.
+Las oleadas persiguen a tus personajes (rompen muros y barricadas que les bloquean el paso); la base central no puede destruirse. La partida termina solo si mueren todos tus personajes.
 
 Combate Manual y Movimiento Directo
   Flechas (↑ ↓ ← →) o WASD: mover directamente al superviviente principal (Shift: esprintar)

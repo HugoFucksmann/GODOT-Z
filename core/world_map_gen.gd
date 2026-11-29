@@ -125,6 +125,30 @@ static func mark_building_walls(w, rect: Rect2i, facing: int = 0) -> void:
 			g.set_terrain(Vector2i(x, y), Grid.TERRAIN_WALL)
 
 
+## Rango [min, max] de tiles de un lugar según `key` (ancho_tiles / alto_tiles) en lugares.json.
+static func tiles_range(ldef: Dictionary, key: String, fallback: Vector2i) -> Vector2i:
+	var r: Variant = ldef.get(key, null)
+	if r is Array and r.size() >= 2:
+		return Vector2i(int(r[0]), int(r[1]))
+	return fallback
+
+
+## Elige una clave de `weights` (pesos relativos) con `roll` en [0, 1). Vacío -> `fallback`.
+static func pick_weighted(weights: Dictionary, roll: float, fallback: String) -> String:
+	var total := 0.0
+	for k in weights:
+		total += maxf(float(weights[k]), 0.0)
+	if total <= 0.0:
+		return fallback
+	var acc := 0.0
+	var target := roll * total
+	for k in weights:
+		acc += maxf(float(weights[k]), 0.0)
+		if target < acc:
+			return str(k)
+	return fallback
+
+
 static func build_map(w) -> void:
 	rasterize_rivers_and_bridges(w)
 	var g: Grid = w.grid
@@ -161,11 +185,12 @@ static func build_map(w) -> void:
 			var range_: Array = poi["lugares"][lugar_id]
 			var n: int = w.rng.randi_range(range_[0], range_[1])
 			var ldef: Dictionary = lugar_defs[lugar_id]
-			var big_bld: bool = lugar_id in ["hospital", "supermercado", "almacen", "deposito_militar"]
+			var w_rng := tiles_range(ldef, "ancho_tiles", Vector2i(4, 5))
+			var h_rng := tiles_range(ldef, "alto_tiles", Vector2i(3, 4))
 			for _b in n:
 				for _try in 55:
-					var bw: int = w.rng.randi_range(5, 7) if big_bld else w.rng.randi_range(4, 5)
-					var bh: int = w.rng.randi_range(4, 5) if big_bld else w.rng.randi_range(3, 4)
+					var bw: int = w.rng.randi_range(w_rng.x, w_rng.y)
+					var bh: int = w.rng.randi_range(h_rng.x, h_rng.y)
 					var a: float = w.rng.randf() * TAU
 					var rr := sqrt(w.rng.randf()) * radius * 0.88
 					var bc := center + Vector2(cos(a), sin(a)) * rr
@@ -257,14 +282,7 @@ static func build_map(w) -> void:
 					break
 			if inside_bld:
 				continue
-			var roll: float = w.rng.randf()
-			var t := "caminante"
-			if pt["tipo"] in ["base_militar", "puesto_control"]:
-				t = "bruto" if roll < 0.16 else ("acechador" if roll < 0.28 else ("corredor" if roll < 0.48 else "caminante"))
-			elif pt["tipo"] == "ciudad_grande":
-				t = "bruto" if roll < 0.05 else ("acechador" if roll < 0.14 else ("corredor" if roll < 0.30 else "caminante"))
-			elif roll < 0.2:
-				t = "corredor"
+			var t := pick_weighted(poi.get("zombies_mapa", {}), w.rng.randf(), "caminante")
 			w.swarm.add(t, zp, ZombieSwarm.Mode.MAP, zp, 4.0)
 	var rid := 0
 	for r in w.data["mapa"]["reclutas"]:

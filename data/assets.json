@@ -1,5 +1,5 @@
 {
-  "_nota": "Manifiesto de referencias a modelos 3D externos (.glb / .gltf / .tscn / .tres). Si el archivo existe en res://assets/models/..., el juego lo carga automaticamente; si aun no existe, usa el modelo 3D procedural de Art.",
+  "_nota": "Manifiesto de referencias a modelos 3D externos (.glb / .gltf / .tscn / .tres). Si el archivo existe en res://assets/models/..., el juego lo carga automaticamente; si aun no existe, usa el modelo 3D procedural de Art. Variantes opcionales: agregar a una entrada \"variantes\": [\"res://.../casa_2.glb\", {\"path\": \"res://.../casa_3.glb\", \"rot_y\": 90.0}]. Se elige una por edificio segun su posicion (siempre la misma); la entrada base solo aporta escala/offset por defecto y las variantes pueden sobrescribirlos.",
   "piezas": {
     "central":          {"path": "res://assets/models/piezas/central.glb",          "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},
     "puesto":           {"path": "res://assets/models/piezas/puesto.glb",           "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "offset": [0.0, 0.0, 0.0]},

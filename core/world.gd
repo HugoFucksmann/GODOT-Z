@@ -24,6 +24,7 @@ const SITE_CLEAR_RADIUS := 9.0
 const FOG_EVERY := 6
 const DEPOSIT_EVERY := WorldCharOrders.DEPOSIT_EVERY
 const FIELD_MIN_INTERVAL := 0.2
+const FIELD_GOAL_INTERVAL := 0.5      # el recálculo cuesta ~40 ms: solo si hay oleada y los personajes cambiaron de celda
 const FOLLOW_DIST := WorldCharOrders.FOLLOW_DIST
 const STAMINA_SPRINT_DRAIN := WorldCharOrders.STAMINA_SPRINT_DRAIN
 const STAMINA_REGEN := WorldCharOrders.STAMINA_REGEN
@@ -90,6 +91,7 @@ var _break_ref: float
 var _factor_romper: float
 var _ring_radius: float
 var _since_field := 0.0
+var _field_goals := PackedInt32Array()      # celdas objetivo con las que se calculó el campo
 var _turrets: Dictionary = {}                 # idx -> cooldown
 var _turret_no_ammo: Dictionary = {}          # idx -> bool (aviso emitido sin munición)
 var _producers: Dictionary = {}               # idx -> tiempo acumulado
@@ -118,10 +120,9 @@ func _init(game_data: Dictionary, seed_arg: int = 1, with_map: bool = true, with
 	var map_h := int(mapa.get("alto", mundo["alto"]))
 	grid = Grid.new(map_w, map_h, data["piezas"], {"vida": central_cfg["vida"]},
 		central_cfg["radio_construccion"], Vector2i(mapa["central"][0], mapa["central"][1]))
-	grid.central_destroyed.connect(func(): _end("La base central cayó"))
 	grid.cell_changed.connect(_on_cell_changed)
 	grid.piece_destroyed.connect(_on_piece_destroyed)
-	grid.defs["puesto"] = {"id": "puesto", "nombre": "Puesto avanzado", "vida": bal["bases"]["puesto"]["vida"], "bloquea": true, "valor_progreso": 0}
+	grid.defs["puesto"] = {"id": "puesto", "nombre": "Puesto avanzado", "vida": bal["bases"]["puesto"]["vida"], "bloquea": true, "bloquea_balas": true, "altura_visual": 3.3, "valor_progreso": 0}
 	var si := 0
 	for s in mapa.get("sitios_puesto", []):
 		sites.append({"id": si, "nombre": s["nombre"], "pos": Vector2(s["pos"][0], s["pos"][1]) + Vector2(0.5, 0.5), "founded": false})
@@ -319,6 +320,12 @@ func cell_visible(cell: Vector2i) -> bool:
 		return false
 	return visible[cell.y * grid.width + cell.x] == 1
 
+## Radio de luz (tiles) de una pieza según `radio_luz` en piezas.json; 0 si no ilumina.
+func piece_light_radius(piece_id: String) -> float:
+	if not grid.defs.has(piece_id):
+		return 0.0
+	return float(grid.defs[piece_id].get("radio_luz", 0.0))
+
 func cell_explored(cell: Vector2i) -> bool:
 	if not grid.in_bounds(cell.x, cell.y):
 		return false
@@ -362,7 +369,7 @@ func clock_string() -> String:
 	return "%02d:%02d" % [hh, mm]
 
 func has_ammo_bench() -> bool:
-	return grid.has_piece("mesa_municion")
+	return grid.has_piece_with_flag("desbloquea_craft_municion")
 
 func capacity(c: Character) -> float:
 	var cap: float = bal["comunidad"]["capacidad_base"]
@@ -1081,7 +1088,10 @@ func tick() -> void:
 	_update_containers(tick_dt)
 	_update_resource_nodes(tick_dt)
 	_since_field += tick_dt
-	if (field.version != grid.version and _since_field >= FIELD_MIN_INTERVAL) or (grid.field_dirty and _since_field >= 1.5):
+	var field_stale := field.version != grid.version and _since_field >= FIELD_MIN_INTERVAL
+	var field_breach := grid.field_dirty and _since_field >= 1.5
+	var field_goal_moved := _since_field >= FIELD_GOAL_INTERVAL and _has_wave_zombies() and _field_goal_cells() != _field_goals
+	if field_stale or field_breach or field_goal_moved:
 		_recompute_field()
 	if _tick_n % FOG_EVERY == 0:
 		_update_fog()
@@ -1114,8 +1124,27 @@ func _spawn_boss_drop(p: Vector2) -> void:
 	containers[cont.id] = cont
 	alert.emit("¡Titán abatido! Soltó un botín valioso", 0)
 
+## Celdas (índices globales) de los personajes vivos que están dentro de la ventana del campo.
+## Las oleadas persiguen a los personajes, no a la base.
+func _field_goal_cells() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c in chars:
+		if not c.alive:
+			continue
+		var cell := cell_of(c.pos)
+		if field.in_window(cell.x, cell.y):
+			out.append(grid.idx(cell.x, cell.y))
+	return out
+
+func _has_wave_zombies() -> bool:
+	for i in swarm.count:
+		if swarm.mode[i] == ZombieSwarm.Mode.WAVE:
+			return true
+	return false
+
 func _recompute_field() -> void:
-	field.recompute(grid, _break_ref, _factor_romper)
+	_field_goals = _field_goal_cells()
+	field.recompute(grid, _break_ref, _factor_romper, _field_goals, false)
 	grid.field_dirty = false
 	_since_field = 0.0
 

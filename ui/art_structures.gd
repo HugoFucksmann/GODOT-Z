@@ -32,7 +32,8 @@ static func create_building(rect_tiles: Rect2i, lugar: String, tile_size: float,
 	root.position = Vector3(center_t.x * tile_size, 0.0, center_t.y * tile_size)
 	root.rotation.y = Grid.rot_to_yaw(f)
 
-	var custom := ArtCore.try_load_model("edificios", lugar, Vector2(w, d))
+	var variant_seed := absi(rect_tiles.position.x * 73856093 ^ rect_tiles.position.y * 19349663)
+	var custom := ArtCore.try_load_model("edificios", lugar, Vector2(w, d), variant_seed)
 	if custom != null:
 		root.add_child(custom)
 		var roof_mats_c := _prepare_fading_mats(custom, ["Techo", "Roof"], roof_col)
@@ -347,14 +348,15 @@ static func create_central(tile_size: float) -> Dictionary:
 static func create_piece(id: String, tile_size: float) -> Dictionary:
 	var root := Node3D.new()
 	var info := {"root": root, "id": id}
+	var pd := DataLoader.piece_def(id)
 	var custom := ArtCore.try_load_model("piezas", id)
 	if custom != null:
 		root.add_child(custom)
-		if id in ["torreta", "torreta_pesada"]:
+		if PieceRules.is_turret(pd):
 			var hnode := ArtCore.find_named_node(custom, ["Head", "Torreta", "Cabezal"])
 			if hnode != null:
 				info["head"] = hnode
-		elif id == "trampa_cuchillas":
+		elif PieceRules.has_rotor(pd):
 			var rnode := ArtCore.find_named_node(custom, ["Rotor", "Blades", "Cuchillas"])
 			if rnode != null:
 				info["rotor"] = rnode
@@ -362,7 +364,7 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			var fnode := ArtCore.find_named_node(custom, ["Flag", "Bandera"])
 			if fnode != null:
 				info["flag"] = fnode
-		elif id == "foco":
+		elif PieceRules.is_light(pd):
 			var pool_c := MeshInstance3D.new()
 			pool_c.mesh = ArtCore.ring_mesh(0.2, tile_size * 3.8, 32)
 			pool_c.position = Vector3(0, 0.03, 0)
@@ -376,14 +378,14 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			root.add_child(fl)
 			info["floodlight"] = fl
 			info["pool"] = pool_c
-		elif id in ["torre_vigia", "torre_vigia_piedra"]:
+		elif PieceRules.is_tower(pd):
 			var op_hc := ArtCore.find_named_node(custom, ["OpHead", "Operator", "Operador"])
 			if op_hc != null:
 				op_hc.visible = false
 				info["op_head"] = op_hc
 			var op_q := Label3D.new()
 			op_q.text = "?"
-			op_q.position = Vector3(0, 3.35 if id == "torre_vigia_piedra" else 3.05, 0)
+			op_q.position = Vector3(0, PieceRules.operator_height(pd), 0)
 			op_q.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			op_q.font_size = 56
 			op_q.pixel_size = 0.015
@@ -391,15 +393,14 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 			op_q.outline_size = 8
 			root.add_child(op_q)
 			info["op_q"] = op_q
-		if id in ["torreta", "torreta_pesada", "torre_vigia", "torre_vigia_piedra"]:
-			var aw_y := 4.05 if id == "torre_vigia_piedra" else (3.75 if id == "torre_vigia" else 2.05)
-			var aw := _make_ammo_warn_label(aw_y)
+		if PieceRules.is_shooter(pd):
+			var aw := _make_ammo_warn_label(PieceRules.warn_height(pd))
 			root.add_child(aw)
 			info["ammo_warn"] = aw
 		var dmg_c := _make_dmg_marks(tile_size)
 		root.add_child(dmg_c)
 		info["dmg_marks"] = dmg_c
-		var bar_yc := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
+		var bar_yc := PieceRules.bar_height(pd)
 		var hp_c := ArtCore.make_hp_bar(tile_size * 0.85, bar_yc)
 		hp_c["root"].visible = false
 		root.add_child(hp_c["root"])
@@ -691,7 +692,7 @@ static func create_piece(id: String, tile_size: float) -> Dictionary:
 	root.add_child(dmg_marks)
 	info["dmg_marks"] = dmg_marks
 
-	var bar_y := 4.55 if id == "torre_vigia_piedra" else (4.3 if id == "torre_vigia" else (3.3 if id in ["puesto", "foco"] else 2.35))
+	var bar_y := PieceRules.bar_height(pd)
 	var hp := ArtCore.make_hp_bar(s * 0.85, bar_y)
 	hp["root"].visible = false
 	root.add_child(hp["root"])

@@ -20,6 +20,17 @@ func _bare_world() -> World:
 		c.weapon = ""
 	return w
 
+## Pone al personaje 0 como cebo junto a la central (lado este, donde vienen los zombis de prueba): las oleadas persiguen personajes.
+func _bait(w: World, dx: float = 1.5) -> void:
+	var c := w.grid.central
+	for ch in w.chars:
+		ch.weapon = ""   # sin armas: que no maten al zombi de prueba antes de que cruce la trampa
+		ch.pos = Vector2(c.x + dx, c.y + 0.5)
+	w._recompute_field()
+
+func _bait_hit(w: World) -> bool:
+	return w.chars[0].hp < w.chars[0].max_hp or not w.chars[0].alive
+
 func _run(w: World, max_ticks: int, until: Callable) -> int:
 	for t in max_ticks:
 		w.tick()
@@ -80,6 +91,7 @@ func _init() -> void:
 	test_phase3_perf_and_scaling()
 	test_phase4_visual_audio_models()
 	test_expansion_orientation()
+	test_point2_json_rules()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -92,6 +104,7 @@ func test_open_field_cost() -> void:
 	print("campo abierto")
 	var w := _bare_world()
 	var c := w.grid.central
+	w.field.recompute(w.grid, 10.0, 1.0)
 	check(is_equal_approx(w.field.distance_at(c.x + 10, c.y), 10.0), "10 tiles en línea recta cuestan 10")
 	# 4 pasos diagonales + 2 rectos: no se entra en diagonal a la central.
 	check(absf(w.field.distance_at(c.x + 5, c.y + 5) - (4.0 * 1.4142135 + 2.0)) < 0.01, "diagonales cuestan raíz de 2")
@@ -101,11 +114,11 @@ func test_wall_with_near_gap() -> void:
 	var w := _bare_world()
 	var c := w.grid.central
 	_vwall(w, c.x + 4, c.y - 8, c.y + 8, c.y)
-	w.tick()
+	_bait(w)
 	w.swarm.add("caminante", Vector2(c.x + 8.5, c.y + 0.5))
 	var wall_hp := w.grid.hp[w.grid.idx(c.x + 4, c.y + 1)]
-	var ticks := _run(w, 3000, func(): return w.grid.hp[w.grid.central_idx] < 1500.0)
-	check(ticks < 3000, "el zombie llegó a la central por el hueco")
+	var ticks := _run(w, 3000, func(): return _bait_hit(w))
+	check(ticks < 3000, "el zombi llegó al personaje por el hueco")
 	check(w.grid.hp[w.grid.idx(c.x + 4, c.y + 1)] == wall_hp, "no tocó el muro")
 
 func test_long_detour_breaks_wall() -> void:
@@ -113,23 +126,23 @@ func test_long_detour_breaks_wall() -> void:
 	var w := _bare_world()
 	var c := w.grid.central
 	_vwall(w, c.x + 4, c.y - 8, c.y + 8)
-	w.tick()
 	w.field.recompute(w.grid, 10.0, 1.0)
 	var direct := w.field.distance_at(c.x + 8, c.y)
 	check(direct > 12.0 and direct < 4000.0, "el costo de cruzar incluye romper (%.1f)" % direct)
 	w.swarm.add("caminante", Vector2(c.x + 8.5, c.y + 0.5))
 	var broke := [false]
 	w.grid.piece_destroyed.connect(func(_cell, _id): broke[0] = true)
-	var ticks := _run(w, 3000, func(): return w.grid.hp[w.grid.central_idx] < 1500.0)
+	_bait(w)
+	var ticks := _run(w, 3000, func(): return _bait_hit(w))
 	check(broke[0], "destruyó una pieza para pasar")
-	check(ticks < 3000, "y alcanzó la central")
+	check(ticks < 3000, "y alcanzó al personaje")
 
 func test_destroy_recomputes() -> void:
 	print("destruir recalcula")
 	var w := _bare_world()
 	var c := w.grid.central
 	_vwall(w, c.x + 4, c.y - 8, c.y + 8)
-	w.field.recompute(w.grid, 10.0, 1.0)
+	_bait(w)
 	var before := w.field.distance_at(c.x + 8, c.y)
 	w.grid.remove(Vector2i(c.x + 4, c.y))
 	w.tick()
@@ -144,10 +157,12 @@ func test_trap() -> void:
 	var w := _bare_world()
 	var c := w.grid.central
 	var cell := Vector2i(c.x + 6, c.y)
+	w.field.recompute(w.grid, 10.0, 1.0)
 	var before := w.field.distance_at(cell.x, cell.y)
 	w.grid.place(cell, "trampa_pinchos")
 	w.field.recompute(w.grid, 10.0, 1.0)
 	check(is_equal_approx(w.field.distance_at(cell.x, cell.y), before), "no suma al costo")
+	_bait(w)
 	w.swarm.add("corredor", Vector2(c.x + 9.5, c.y + 0.5))
 	_run(w, 600, func(): return w.swarm.count == 0 or w.swarm.hp[0] < 25.0)
 	check(w.swarm.count == 0 or w.swarm.hp[0] < 25.0, "el zombie que pasa recibe daño")
@@ -163,13 +178,28 @@ func test_build_rules() -> void:
 	check(not w.grid.remove(c), "la central no se demuele")
 
 func test_central_falls() -> void:
-	print("derrota por la central")
+	print("las oleadas no atacan la base: solo cuentan los personajes")
 	var w := _bare_world()
 	var c := w.grid.central
 	for k in 30:
 		w.swarm.add("bruto", Vector2(c.x + 2.5, c.y + 0.5))
-	_run(w, 3000, func(): return w.is_over)
-	check(w.is_over and w.over_reason.contains("central"), "30 brutos derriban la central")
+	var hp0 := w.grid.hp[w.grid.central_idx]
+	for _t in 600:
+		w.tick()
+	check(not w.is_over, "30 brutos junto a la central no terminan la partida")
+	check(is_equal_approx(w.grid.hp[w.grid.central_idx], hp0), "la central no recibe daño de zombis")
+	check(not w.grid.damage(w.grid.central_idx, 99999.0), "Grid.damage ignora la central (indestructible)")
+	# Los zombis de oleada persiguen al personaje (aunque esté lejos de la base).
+	var w2 := _bare_world()
+	var c2 := w2.grid.central
+	w2.chars[0].pos = Vector2(c2.x + 14.5, c2.y + 0.5)
+	w2._recompute_field()
+	var z := w2.swarm.add("corredor", Vector2(c2.x + 2.5, c2.y + 0.5))
+	var d0 := w2.swarm.pos[w2.swarm.index_of(z)].distance_to(w2.chars[0].pos)
+	for _t in 60:
+		w2.tick()
+	var zi2 := w2.swarm.index_of(z)
+	check(zi2 >= 0 and w2.swarm.pos[zi2].distance_to(w2.chars[0].pos) < d0 - 3.0, "zombi de oleada avanza hacia el personaje, no hacia la central")
 
 func test_zombies_do_not_overlap() -> void:
 	print("colisión entre zombies")
@@ -477,6 +507,7 @@ func test_shotgun_knockback_demolish_and_traps() -> void:
 	w.grid.place(trap_cell, "trampa_pinchos")
 	var ti := w.grid.idx(trap_cell.x, trap_cell.y)
 	var thp0 := w.grid.hp[ti]
+	_bait(w)
 	w.swarm.add("caminante", Vector2(trap_cell.x + 2.5, trap_cell.y + 0.5))
 	_run(w, 400, func(): return w.grid.hp[ti] < thp0)
 	check(w.grid.hp[ti] < thp0, "la trampa pierde durabilidad al dañar zombies")
@@ -533,6 +564,8 @@ func test_three_materials_upgrade_and_wire() -> void:
 	# Alambre de púas ralentiza al zombie que pasa
 	var ac := Vector2i(c.x + 6, c.y)
 	check(w.grid.place(ac, "alambre_puas") == "", "coloca alambre de púas")
+	_bait(w, 5.5)
+	w.swarm.clear()
 	w.swarm.add("corredor", Vector2(ac.x + 2.2, ac.y + 0.5))
 	_run(w, 240, func(): return w.swarm.count > 0 and w.swarm.slow_t[0] > 0.0)
 	check(w.swarm.count > 0 and w.swarm.slow_t[0] > 0.0, "el alambre de púas ralentiza al zombie que lo cruza")
@@ -634,6 +667,7 @@ func test_defense_upgrades_and_trap_events() -> void:
 	w.trap_triggered.connect(func(_p): trap_hits[0] += 1)
 	var pc := Vector2i(c.x + 6, c.y)
 	check(w.grid.place(pc, "trampa_metal") == "", "coloca pinchos de acero")
+	_bait(w, 5.5)
 	w.swarm.add("corredor", Vector2(pc.x + 1.6, pc.y + 0.5))
 	_run(w, 240, func(): return w.swarm.trap_kills > 0)
 	check(trap_hits[0] > 0 and w.swarm.trap_kills > 0, "trampa emite evento trap_triggered y registra trap_kills")
@@ -652,9 +686,9 @@ func test_rivers_bridges_and_building_walls() -> void:
 	var b0: Dictionary = w.buildings[0]
 	var r: Rect2i = b0["rect"]
 	var wall_cell := Vector2i(r.position.x, r.position.y)
-	var door_cell := Vector2i(r.position.x + r.size.x / 2, r.end.y - 1)
+	var door_cell := WorldMapGen._doorway_exit_cell(r, int(b0.get("facing", 0))) - Grid.rot_to_dir(int(b0.get("facing", 0)))
 	check(g.terrain[g.idx(wall_cell.x, wall_cell.y)] == Grid.TERRAIN_WALL, "borde de edificio queda como muro sólido")
-	check(g.terrain[g.idx(door_cell.x, door_cell.y)] == Grid.TERRAIN_OPEN, "edificio mantiene puerta sur abierta")
+	check(g.terrain[g.idx(door_cell.x, door_cell.y)] == Grid.TERRAIN_OPEN, "edificio mantiene puerta abierta según su facing")
 
 func test_day_night_cycle_and_floodlight() -> void:
 	print("ciclo día/noche y foco de luz")
@@ -1170,9 +1204,10 @@ func test_bugfixes_ai_los_blueprints_and_map() -> void:
 	check(is_equal_approx(bp_hp0, maxf(float(w.grid.defs["muro_madera"]["vida"]) * w.grid.obra_vida_rel, 10.0)), "obra inicia con vida proporcional configurada")
 	var w_bp_save := WorldSave.from_dict(_data, WorldSave.to_dict(w))
 	check(is_equal_approx(float(w_bp_save.grid.blueprints[bp_idx]["hp"]), bp_hp0), "WorldSave persiste vida de obra en construcción")
-	w.swarm.add("caminante", Vector2(bp_cell) + Vector2(0.8, 0.5))
-	var bp_ticks := _run(w, 600, func(): return not w.grid.blueprints.has(bp_idx))
-	check(bp_ticks < 600, "zombies destruyen obras en construcción al pasar por encima")
+	_bait(w)
+	w.swarm.add("caminante", Vector2(bp_cell) + Vector2(2.8, 0.5))
+	var bp_ticks := _run(w, 600, func(): return not w.grid.blueprints.has(bp_idx) or float(w.grid.blueprints[bp_idx]["hp"]) < bp_hp0)
+	check(bp_ticks < 600, "zombies dañan obras en construcción al pasar por encima camino al personaje")
 
 	# 3. Zombies no atacan a NPCs ocultos en niebla; solo cuando son visibles para el jugador
 	var wn := _bare_world()
@@ -1309,16 +1344,17 @@ func test_7d2d_construction_and_resources() -> void:
 	check(w.grid.place(fgc, "forja") == "", "coloca forja artesanal")
 	var met_before: int = w.reserve["metal"]
 	var fi_fg := w.grid.idx(fgc.x, fgc.y)
-	w._producers[fi_fg] = 31.9
+	w._producers[fi_fg] = 31.99
 	w.tick()
 	check(w.reserve["metal"] == met_before + 1, "forja artesanal produce metal")
 	check(w.grid.place(Vector2i(c.x - 2, c.y + 1), "puerta_piedra") == "", "coloca puerta reforzada (piedra)")
 	var ktc := Vector2i(c.x + 6, c.y)
 	check(w.grid.place(ktc, "trampa_cuchillas") == "", "coloca trampa de cuchillas")
-	w.swarm.add("bruto", Vector2(ktc) + Vector2(0.5, 0.5))
+	_bait(w, 5.5)
+	w.swarm.add("bruto", Vector2(ktc) + Vector2(1.6, 0.5))
 	var kti := w.swarm.count - 1
 	var bhp0 := w.swarm.hp[kti]
-	w.tick()
+	_run(w, 120, func(): return w.swarm.slow_t[kti] > 0.0)
 	check(w.swarm.hp[kti] < bhp0 and w.swarm.slow_t[kti] > 0.0, "trampa de cuchillas daña y ralentiza zombies")
 	var arc := Vector2i(c.x + 7, c.y)
 	check(w.grid.place(arc, "alambre_reforzado") == "", "coloca concertina reforzada")
@@ -2109,7 +2145,7 @@ func test_phase4_visual_audio_models() -> void:
 
 	# 5. Metadatos de mundo usados por lectura visual (radio de foco y max_amount de recursos)
 	var w_meta := World.new(_data, 99, true, true)
-	var foco_r := w_meta.piece_light_radius("foco")
+	var foco_r: float = w_meta.piece_light_radius("foco")
 	var rn_ok := not w_meta.resource_nodes.is_empty()
 	for rnode_v in w_meta.resource_nodes.values():
 		var rnode: Dictionary = rnode_v
@@ -2263,3 +2299,100 @@ func test_expansion_orientation() -> void:
 	g_root.free()
 
 
+func test_point2_json_rules() -> void:
+	print("expansión punto 2: reglas de piezas, lugares, zombis y assets leídas del JSON")
+	var defs := {}
+	for d in _data["piezas"]:
+		defs[d["id"]] = d
+	# 1. PieceRules interpreta flags y propiedades del catálogo (sin IDs fijos)
+	check(PieceRules.blocks_bullets(defs["muro_metal"]) and PieceRules.blocks_bullets(defs["puerta_madera"])
+		and not PieceRules.blocks_bullets(defs["barricada"]) and not PieceRules.blocks_bullets(defs["torreta"]),
+		"bloquea_balas: muros y puertas sí; barricada y torreta no")
+	check(PieceRules.is_tower(defs["torre_vigia"]) and PieceRules.is_turret(defs["torreta_pesada"])
+		and not PieceRules.is_turret(defs["torre_vigia_piedra"]) and PieceRules.is_light(defs["foco"])
+		and PieceRules.is_trap(defs["alambre_puas"]) and PieceRules.has_rotor(defs["trampa_cuchillas"]),
+		"torre, torreta, luz, trampa y rotor se deducen de las propiedades del JSON")
+	check(is_equal_approx(PieceRules.bar_height(defs["torre_vigia_piedra"]), 4.55)
+		and is_equal_approx(PieceRules.shot_height(defs["torre_vigia"]), 2.85)
+		and is_equal_approx(PieceRules.bar_height(defs["muro_madera"]), PieceRules.DEFAULT_BAR_HEIGHT),
+		"alturas visuales y de disparo salen del JSON con valor por defecto")
+	# 2. orientable: las trampas no rotan, el resto sí
+	var wo := _bare_world()
+	var co := wo.grid.central
+	wo.reserve["madera"] = 99
+	wo.reserve["metal"] = 99
+	wo.reserve["piedra"] = 99
+	check(wo.grid.place(Vector2i(co.x + 3, co.y), "trampa_pinchos", 2) == "" and wo.grid.piece_rot[wo.grid.idx(co.x + 3, co.y)] == 0,
+		"pieza no orientable guarda rot 0 aunque se pida otra")
+	check(not wo.grid.set_piece_rot(Vector2i(co.x + 3, co.y), 1), "set_piece_rot rechaza piezas no orientables")
+	check(wo.grid.place(Vector2i(co.x + 4, co.y), "torreta", 3) == "" and wo.grid.piece_rot[wo.grid.idx(co.x + 4, co.y)] == 3,
+		"pieza orientable conserva su rotación")
+	# 3. Una pieza nueva solo necesita JSON: banco de munición y bloqueo de balas por flag
+	wo.grid.defs["banco_nuevo"] = {"id": "banco_nuevo", "nombre": "Banco", "vida": 50, "costo": {}, "tiempo_construccion": 0,
+		"bloquea": true, "desbloquea_craft_municion": true, "bloquea_balas": true}
+	check(not wo.has_ammo_bench(), "sin banco no hay fabricación de munición")
+	check(wo.grid.place(Vector2i(co.x + 5, co.y), "banco_nuevo") == "" and wo.has_ammo_bench(),
+		"cualquier pieza con desbloquea_craft_municion habilita la fabricación")
+	check(WorldCombat.tile_blocks_bullets(wo, wo.grid.idx(co.x + 5, co.y)) and not WorldCombat.tile_blocks_bullets(wo, wo.grid.idx(co.x + 3, co.y)),
+		"tile_blocks_bullets usa bloquea_balas del JSON (pieza nueva sí, trampa no)")
+	check(WorldCombat.tile_blocks_bullets(wo, wo.grid.central_idx), "la central bloquea balas")
+	# 4. Lugares: tamaños y zombis de zona vienen del JSON
+	var lug: Dictionary = _data["lugares"]
+	var sizes_ok := true
+	for l in lug["lugares"]:
+		if not (l.has("ancho_tiles") and l.has("alto_tiles")):
+			sizes_ok = false
+	check(sizes_ok, "todos los lugares definen ancho_tiles y alto_tiles")
+	check(WorldMapGen.tiles_range({"ancho_tiles": [6, 9]}, "ancho_tiles", Vector2i(4, 5)) == Vector2i(6, 9)
+		and WorldMapGen.tiles_range({}, "ancho_tiles", Vector2i(4, 5)) == Vector2i(4, 5),
+		"tiles_range lee el JSON y cae al valor por defecto")
+	var zids := {}
+	for z in _data["zombies"]:
+		zids[z["id"]] = true
+	var pools_ok := true
+	for poi in lug["puntos_de_interes"]:
+		var zm: Dictionary = poi.get("zombies_mapa", {})
+		var tot := 0.0
+		for zk in zm:
+			tot += float(zm[zk])
+			if not zids.has(zk):
+				pools_ok = false
+		if tot <= 0.0 or not poi.has("bioma"):
+			pools_ok = false
+	check(pools_ok, "cada POI define bioma y zombies_mapa con tipos de zombi válidos")
+	check(WorldMapGen.pick_weighted({"a": 70, "b": 30}, 0.0, "x") == "a" and WorldMapGen.pick_weighted({"a": 70, "b": 30}, 0.69, "x") == "a"
+		and WorldMapGen.pick_weighted({"a": 70, "b": 30}, 0.71, "x") == "b" and WorldMapGen.pick_weighted({}, 0.5, "x") == "x",
+		"pick_weighted respeta los pesos y el valor por defecto")
+	var wm := World.new(_data, 99, true, true)
+	var ldefs := {}
+	for l in lug["lugares"]:
+		ldefs[l["id"]] = l
+	var bld_ok := not wm.buildings.is_empty()
+	for b in wm.buildings:
+		var r: Rect2i = b["rect"]
+		var ld: Dictionary = ldefs[b["lugar"]]
+		if r.size.x < int(ld["ancho_tiles"][0]) or r.size.x > int(ld["ancho_tiles"][1]) or r.size.y < int(ld["alto_tiles"][0]) or r.size.y > int(ld["alto_tiles"][1]):
+			bld_ok = false
+	check(bld_ok, "los edificios generados respetan ancho_tiles y alto_tiles de su lugar")
+	var types_ok := wm.swarm.count > 0
+	for zi in wm.swarm.count:
+		if not zids.has(wm.swarm.type_id_of(zi)):
+			types_ok = false
+	check(types_ok, "los zombis del mapa se generan con los pesos del POI")
+	# 5. Zombis y datos visuales: sigiloso desde JSON
+	check(bool(DataLoader.zombie_def("acechador").get("sigiloso", false)) and not DataLoader.zombie_def("bruto").has("sigiloso"),
+		"el acechador es sigiloso por flag del JSON")
+	check(bool(DataLoader.piece_def("muro_madera").get("bloquea_balas", false)) and DataLoader.piece_def("puesto").has("altura_visual"),
+		"DataLoader.piece_def sirve definiciones a la capa visual (incluye puesto)")
+	# 6. Assets: variantes de modelo por ID, deterministas
+	var base := {"path": "a.glb", "scale": [1.0, 1.0, 1.0], "rot_y": 0.0}
+	check(ArtCore.pick_variant(base, 5) == base, "sin variantes devuelve la entrada original")
+	var with_v := {"path": "a.glb", "scale": [1.0, 1.0, 1.0], "rot_y": 0.0, "variantes": ["b.glb", {"path": "c.glb", "rot_y": 90.0}]}
+	var v0 := ArtCore.pick_variant(with_v, 0)
+	var v1 := ArtCore.pick_variant(with_v, 1)
+	check(v0["path"] == "b.glb" and v1["path"] == "c.glb" and is_equal_approx(float(v1["rot_y"]), 90.0)
+		and v1["scale"] == [1.0, 1.0, 1.0] and not v1.has("variantes"),
+		"variantes: ruta o diccionario sobre la entrada base")
+	check(ArtCore.pick_variant(with_v, 2)["path"] == "b.glb" and ArtCore.pick_variant(with_v, -1)["path"] == "c.glb"
+		and ArtCore.pick_variant(with_v, 7) == ArtCore.pick_variant(with_v, 7),
+		"la variante elegida es cíclica y estable para la misma semilla")

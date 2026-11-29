@@ -42,9 +42,7 @@ static func tile_blocks_bullets(w, gi: int) -> bool:
 	var id := g.piece[gi]
 	if id == "":
 		return false
-	if id == Grid.CENTRAL_ID or id == "puesto":
-		return true
-	return id.begins_with("muro_") or id.begins_with("puerta_")
+	return PieceRules.blocks_bullets(g.defs[id])
 
 
 static func has_los(w, a: Vector2, b: Vector2, block_pieces: bool = false, allow_end_cell: bool = false) -> bool:

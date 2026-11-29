@@ -40,6 +40,7 @@ func _init(w: int, h: int, piece_defs: Array, central_def: Dictionary, radio_con
 	var c := central_def.duplicate()
 	c["id"] = CENTRAL_ID
 	c["bloquea"] = true
+	c["bloquea_balas"] = true
 	defs[CENTRAL_ID] = c
 	var n := w * h
 	terrain.resize(n)
@@ -79,6 +80,20 @@ func set_terrain(cell: Vector2i, t: int) -> void:
 	if in_bounds(cell.x, cell.y):
 		terrain[idx(cell.x, cell.y)] = t
 
+## ¿Hay alguna pieza construida cuya definición tenga esta propiedad en true? (p. ej. "desbloquea_craft_municion")
+func has_piece_with_flag(flag: String) -> bool:
+	var seen := {}
+	for p in piece:
+		if p == "" or seen.has(p):
+			continue
+		seen[p] = true
+		if bool(defs[p].get(flag, false)):
+			return true
+	return false
+
+func is_orientable(id: String) -> bool:
+	return defs.has(id) and PieceRules.is_orientable(defs[id])
+
 func has_piece(id: String) -> bool:
 	for p in piece:
 		if p == id:
@@ -116,7 +131,7 @@ func _put(i: int, id: String, rot: int = 0) -> void:
 	piece[i] = id
 	hp[i] = d["vida"]
 	blocks[i] = 1 if d.get("bloquea", true) else 0
-	piece_rot[i] = posmod(rot, 4)
+	piece_rot[i] = posmod(rot, 4) if PieceRules.is_orientable(d) else 0
 	version += 1
 	cell_changed.emit(i)
 
@@ -162,7 +177,7 @@ func set_piece_rot(cell: Vector2i, rot: int) -> bool:
 	if not in_bounds(cell.x, cell.y):
 		return false
 	var i := idx(cell.x, cell.y)
-	if piece[i] == "" or i == central_idx:
+	if piece[i] == "" or i == central_idx or not is_orientable(piece[i]):
 		return false
 	var nr := posmod(rot, 4)
 	if piece_rot[i] == nr:
@@ -177,7 +192,7 @@ func start_blueprint(cell: Vector2i, id: String, rot: int = 0) -> String:
 	if err != "":
 		return err
 	var max_bp_hp := maxf(float(defs[id]["vida"]) * obra_vida_rel, 10.0)
-	blueprints[idx(cell.x, cell.y)] = {"id": id, "progress": 0.0, "hp": max_bp_hp, "max_hp": max_bp_hp, "rot": posmod(rot, 4)}
+	blueprints[idx(cell.x, cell.y)] = {"id": id, "progress": 0.0, "hp": max_bp_hp, "max_hp": max_bp_hp, "rot": posmod(rot, 4) if PieceRules.is_orientable(defs[id]) else 0}
 	version += 1
 	cell_changed.emit(idx(cell.x, cell.y))
 	return ""
@@ -262,6 +277,8 @@ func remove(cell: Vector2i) -> bool:
 
 ## Aplica daño a la pieza del tile. Devuelve true si la destruyó.
 func damage(i: int, amount: float) -> bool:
+	if i == central_idx:
+		return false   # la base central es indestructible: la derrota es solo por muerte de los personajes
 	hp[i] -= amount
 	if hp[i] > 0.0:
 		if blocks[i] == 1:

@@ -178,12 +178,12 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 				set_hp_bar(v, hp, ratio, col)
 			if pid == "puesto" and pn.has("flag"):
 				(pn["flag"] as Node3D).rotation.y = sin(v._t * 4.0 + i) * 0.22
-			elif pid == "foco" and pn.has("floodlight"):
+			elif PieceRules.is_light(g.defs[pid]) and pn.has("floodlight"):
 				var flg: OmniLight3D = pn["floodlight"]
 				flg.light_energy = 4.2 if v.world.is_night() else 0.35
 				if pn.has("pool"):
 					pn["pool"].visible = v.world.is_night()
-			elif pid in ["torre_vigia", "torre_vigia_piedra"]:
+			elif PieceRules.is_tower(g.defs[pid]):
 				var manned := g.operators.has(i)
 				if pn.has("op_head"):
 					var oph: Node3D = pn["op_head"]
@@ -201,7 +201,7 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 					pn["op_q"].visible = not manned
 					if not manned:
 						pn["op_q"].modulate.a = 0.55 + 0.45 * sin(v._t * 5.0)
-			elif pid in ["torreta", "torreta_pesada"] and pn.has("head"):
+			elif PieceRules.is_turret(g.defs[pid]) and pn.has("head"):
 				var hnode: Node3D = pn["head"]
 				if not pn.has("_head_pos"):
 					pn["_head_pos"] = hnode.position
@@ -243,11 +243,11 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 						v._turret_recoil[i] = rec
 				var hbase: Vector3 = pn["_head_pos"]
 				hnode.position = hbase - hnode.basis.z * (0.20 * rec)
-			elif pid == "huerto" and pn.has("crops"):
+			elif pn.has("crops"):
 				var crops: Array = pn["crops"]
 				for k in crops.size():
 					crops[k].rotation.z = sin(v._t * 2.2 + k) * 0.08
-			elif pid.begins_with("trampa_"):
+			elif PieceRules.is_trap(g.defs[pid]):
 				var tp := float(v._trap_pulse.get(i, 0.0))
 				if tp > 0.0:
 					tp = maxf(tp - delta, 0.0)
@@ -259,7 +259,7 @@ static func sync_pieces(v, delta: float = 0.016) -> void:
 					root.scale = Vector3(1.0 + pk * 0.14, 1.0 + pk * 0.26, 1.0 + pk * 0.14)
 				elif not root.scale.is_equal_approx(Vector3.ONE):
 					root.scale = Vector3.ONE
-				if pid == "trampa_cuchillas" and pn.has("rotor"):
+				if PieceRules.has_rotor(g.defs[pid]) and pn.has("rotor"):
 					var rot_spd := 6.0 + (tp / 0.28) * 16.0
 					(pn["rotor"] as Node3D).rotation.y = fposmod((pn["rotor"] as Node3D).rotation.y + delta * rot_spd, TAU)
 			if pn.has("ammo_warn"):
@@ -354,7 +354,7 @@ static func sync_resource_nodes(v) -> void:
 		var nmesh: Dictionary = v._node_meshes[nid]
 		var amt := int(nd.get("amount", 0))
 		var cell: Vector2i = v.world.cell_of(nd["pos"])
-		var show_node := amt > 0 and v.world.cell_explored(cell)
+		var show_node: bool = amt > 0 and v.world.cell_explored(cell)
 		nmesh["root"].visible = show_node
 		if show_node and nmesh.has("body"):
 			var max_amt := maxi(int(nd.get("max_amount", amt)), 1)
@@ -755,7 +755,7 @@ static func sync_zombies(v) -> void:
 	mms.resize(n_kinds)
 	var min_cap := 0x7fffffff
 	for k in n_kinds:
-		var mm := v._zombie_mm[k].multimesh
+		var mm: MultiMesh = v._zombie_mm[k].multimesh
 		mms[k] = mm
 		min_cap = mini(min_cap, mm.instance_count)
 	var vis_arr: PackedByteArray = v.world.visible
@@ -916,13 +916,15 @@ static func update_overlays(v) -> void:
 			v._hover_mat.albedo_color = Color(0.3, 1.0, 0.4, 0.48) if ok else Color(1.0, 0.3, 0.3, 0.48)
 			sync_ghost(v, v.build_piece)
 			v._ghost_node.position = Vector3((v._hover.x + 0.5) * tile, 0.0, (v._hover.y + 0.5) * tile)
-			v._ghost_node.rotation.y = Grid.rot_to_yaw(v.build_rot)
+			var orientable: bool = g.is_orientable(v.build_piece)
+			v._ghost_node.rotation.y = Grid.rot_to_yaw(v.build_rot) if orientable else 0.0
 			v._ghost_mat.albedo_color = Color(0.3, 1.0, 0.45, 0.42) if ok else Color(1.0, 0.25, 0.25, 0.42)
 			v._ghost_mat.emission = Color(0.2, 0.9, 0.4) if ok else Color(0.9, 0.2, 0.2)
 			var d: Dictionary = g.defs[v.build_piece]
 			var fail_code := err if err != "" else ("" if can_pay else "sin_materiales")
 			var fail_msg := ("\n" + WorldView.error_text(fail_code)) if fail_code != "" else ""
-			v._hover_lbl.text = "%s · %s · %ds · [R] %s%s" % [d["nombre"], v._fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0)), Grid.rot_label(v.build_rot), fail_msg]
+			var rot_txt := (" · [R] " + Grid.rot_label(v.build_rot)) if orientable else ""
+			v._hover_lbl.text = "%s · %s · %ds%s%s" % [d["nombre"], v._fmt_cost(d["costo"]), int(d.get("tiempo_construccion", 0)), rot_txt, fail_msg]
 			if d.has("alcance"):
 				show_range = true
 				range_pos = (Vector2(v._hover) + Vector2(0.5, 0.5)) * tile
@@ -982,7 +984,7 @@ static func update_overlays(v) -> void:
 				anchor2 = zp
 				has_active = true
 		elif otype != "idle" and otype != "follow" and otype != "hold":
-			var tpos_v := order_target_pos(v.world, c.order)
+			var tpos_v: Variant = order_target_pos(v.world, c.order)
 			var has_path_pts := c.path_i < c.path.size()
 			var col := Color(1.0, 0.45, 0.3, 0.85) if otype in ["attack_move", "attack_npc"] else (Color(1.0, 0.82, 0.3, 0.85) if otype in ["build", "upgrade", "repair", "loot", "gather", "found", "operate"] else Color(0.4, 1.0, 0.5, 0.85))
 			if has_path_pts:
@@ -1012,7 +1014,7 @@ static func update_overlays(v) -> void:
 			if not has_active:
 				prev_q = c.pos
 			for qord in c.order_queue:
-				var qpos_v := order_target_pos(v.world, qord)
+				var qpos_v: Variant = order_target_pos(v.world, qord)
 				if qpos_v == null:
 					continue
 				var qpos: Vector2 = qpos_v

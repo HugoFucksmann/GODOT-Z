@@ -1,7 +1,7 @@
 class_name CostField
 extends RefCounted
-## Mapa de costos compartido desde la base central (decisiones 40 y 42), limitado a una ventana
-## alrededor de la central: fuera de ella no se construye, así que el terreno es abierto.
+## Mapa de costos compartido hacia los personajes del jugador (decisiones 40 y 42), limitado a una
+## ventana alrededor de la central: fuera de ella no se construye, así que el terreno es abierto.
 ## Tile libre = 1. Pieza que bloquea = 1 + vida / danio_referencia * factor_romper.
 ## Terreno bloqueado (agua o paredes de edificio) es infranqueable.
 
@@ -39,7 +39,10 @@ func distance_at(x: int, y: int) -> float:
 		return INF
 	return dist[(y - oy) * size_w + (x - ox)]
 
-func recompute(grid: Grid, break_damage_ref: float, factor_romper: float) -> void:
+## `goal_cells`: índices GLOBALES de las celdas objetivo (p. ej. donde están los personajes).
+## Si `use_central` es true, la central también es objetivo (modo clásico, usado por tests).
+## Sin ningún objetivo dentro de la ventana el campo queda en INF y la horda usa persecución directa.
+func recompute(grid: Grid, break_damage_ref: float, factor_romper: float, goal_cells: PackedInt32Array = PackedInt32Array(), use_central: bool = true) -> void:
 	var t0 := Time.get_ticks_usec()
 	var w := size_w
 	var h := size_h
@@ -60,9 +63,20 @@ func recompute(grid: Grid, break_damage_ref: float, factor_romper: float) -> voi
 			else:
 				_tile_cost[lrow + lx] = 1.0 + hp[gi] * k if blocks[gi] == 1 else 1.0
 	_heap.clear()
-	var src := (grid.central.y - oy) * w + (grid.central.x - ox)
-	dist[src] = 0.0
-	_heap.push(0.0, src)
+	if use_central:
+		var src := (grid.central.y - oy) * w + (grid.central.x - ox)
+		dist[src] = 0.0
+		_heap.push(0.0, src)
+	for gc in goal_cells:
+		var gx := gc % gw
+		var gy := int(gc / gw)
+		if not in_window(gx, gy):
+			continue
+		var gs := (gy - oy) * w + (gx - ox)
+		if _tile_cost[gs] == INF:
+			continue
+		dist[gs] = 0.0
+		_heap.push(0.0, gs)
 	while _heap.size > 0:
 		var u := _heap.pop()
 		var du := _heap.last_key

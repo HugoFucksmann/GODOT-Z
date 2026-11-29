@@ -17,13 +17,32 @@ static func configure(assets_cfg: Dictionary) -> void:
 	_asset_cache.clear()
 
 
-static func asset_entry(category: String, id: String) -> Dictionary:
+static func asset_entry(category: String, id: String, variant_seed: int = 0) -> Dictionary:
 	var cat: Variant = _assets_cfg.get(category, {})
 	if cat is Dictionary:
 		var e: Variant = cat.get(id, {})
 		if e is Dictionary:
-			return e
+			return pick_variant(e, variant_seed)
 	return {}
+
+
+## Si la entrada tiene "variantes" (lista de rutas o de diccionarios con path/scale/rot_y/offset/fit_tile),
+## devuelve la entrada base con la variante `seed % n` encima. Misma semilla -> misma variante.
+## Sin "variantes" devuelve la entrada tal cual.
+static func pick_variant(entry: Dictionary, variant_seed: int) -> Dictionary:
+	var vs: Variant = entry.get("variantes", null)
+	if not (vs is Array) or (vs as Array).is_empty():
+		return entry
+	var arr: Array = vs
+	var pick: Variant = arr[posmod(variant_seed, arr.size())]
+	var out := entry.duplicate()
+	out.erase("variantes")
+	if pick is String:
+		out["path"] = pick
+	elif pick is Dictionary:
+		for k in pick:
+			out[k] = pick[k]
+	return out
 
 
 static func load_asset_resource(path: String) -> Resource:
@@ -180,8 +199,8 @@ static func transform_mesh(src: Mesh, cfg: Dictionary, pre_xf: Transform3D = Tra
 	return out_mesh if out_mesh.get_surface_count() > 0 else src
 
 
-static func try_load_model(category: String, id: String, fit_footprint: Vector2 = Vector2.ZERO) -> Node3D:
-	var cfg := asset_entry(category, id)
+static func try_load_model(category: String, id: String, fit_footprint: Vector2 = Vector2.ZERO, variant_seed: int = 0) -> Node3D:
+	var cfg := asset_entry(category, id, variant_seed)
 	var path := str(cfg.get("path", ""))
 	var res := load_asset_resource(path)
 	if res == null:

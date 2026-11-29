@@ -1,7 +1,8 @@
 class_name ZombieSwarm
 extends RefCounted
 ## Todos los zombies en arrays paralelos (barato con miles). Posiciones en unidades de tile.
-## Dos orígenes (modos): oleada (van a la central por el campo de costos) y mapa (vagan en su
+## Dos orígenes (modos): oleada (persiguen a los personajes por el campo de costos, rompiendo
+## lo que bloquea; NO atacan la base) y mapa (vagan en su
 ## zona, detectan personajes, los persiguen y pierden el interés). Colisión entre zombies con
 ## un hash espacial.
 
@@ -449,11 +450,11 @@ func uids_in_cone(origin: Vector2, dir: Vector2, radius: float, half_angle_rad: 
 		out.append(cands[k][1])
 	return out
 
-func step(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
-	_move(dt, grid, field, central_pos, cpos, calive, npos, nalive)
+func step(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
+	_move(dt, grid, field, _central_pos, cpos, calive, npos, nalive)
 	_separate(grid)
 
-func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
+func _move(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
 	var w := grid.width
 	var h := grid.height
 	var blocks := grid.blocks
@@ -549,8 +550,18 @@ func _move(dt: float, grid: Grid, field: CostField, central_pos: Vector2, cpos: 
 			var cy := clampi(int(p.y), 0, h - 1)
 			var b := field.best_neighbor(grid, cx, cy)
 			if b < 0:
-				if not field.in_window(cx, cy):
-					if _step_toward(i, p, central_pos, sp, grid) < 0:
+				# Sin camino en el campo (personajes fuera de la ventana o sin vía): persecución
+				# directa al personaje vivo más cercano. Sin personajes vivos, se quedan quietos.
+				var near_c := -1
+				var near_d2 := INF
+				for c in n_ac:
+					var cq := ac_pos[c]
+					var dq := (cq.x - p.x) * (cq.x - p.x) + (cq.y - p.y) * (cq.y - p.y)
+					if dq < near_d2:
+						near_d2 = dq
+						near_c = c
+				if near_c >= 0 and near_d2 > atk_char_r2:
+					if _step_toward(i, p, ac_pos[near_c], sp, grid) < 0:
 						continue
 				i += 1
 				continue

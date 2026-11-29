@@ -102,7 +102,7 @@ static func on_key(v, e: InputEventKey) -> void:
 			else:
 				v.focus_character(ch.id, true)
 			v.get_viewport().set_input_as_handled()
-	elif k == KEY_R and not e.ctrl_pressed and not e.alt_pressed and v.build_piece != "":
+	elif k == KEY_R and not e.ctrl_pressed and not e.alt_pressed and v.build_piece != "" and v.world.grid.is_orientable(v.build_piece):
 		v.build_rot = posmod(v.build_rot + (3 if e.shift_pressed else 1), 4)
 		v.world.sfx.emit("click")
 		v.get_viewport().set_input_as_handled()
@@ -512,7 +512,8 @@ static func update_camera(v, delta: float) -> void:
 		v._cam_pitch = lerpf(v._cam_pitch, v._cam_pitch_target, zk)
 		v._apply_camera_rig()
 	if not v.input_blocked and not Input.is_key_pressed(KEY_CTRL):
-		var rot_r := 0.0 if v.build_piece != "" else float(Input.is_key_pressed(KEY_R))
+		var rotating_piece: bool = v.build_piece != "" and v.world.grid.is_orientable(v.build_piece)
+		var rot_r := 0.0 if rotating_piece else float(Input.is_key_pressed(KEY_R))
 		var rot := rot_r - float(Input.is_key_pressed(KEY_Q))
 		if rot != 0.0:
 			v._cam_yaw += rot * 1.8 * delta

@@ -103,9 +103,9 @@ static func on_shot_kind(v, from: Vector2, to: Vector2, kind: String) -> void:
 		if kind == "rifle" and v.world.grid.in_bounds(fcell.x, fcell.y):
 			var fi: int = v.world.grid.idx(fcell.x, fcell.y)
 			var fpid: String = v.world.grid.piece[fi]
-			if fpid in ["torre_vigia", "torre_vigia_piedra"] and v.world.grid.operators.has(fi):
+			if PieceRules.is_tower(v.world.grid.defs[fpid]) and v.world.grid.operators.has(fi):
 				tower_shot = true
-				shot_y = 3.05 if fpid == "torre_vigia_piedra" else 2.85
+				shot_y = PieceRules.shot_height(v.world.grid.defs[fpid])
 				var d2 := to - from
 				if d2.length_squared() > 0.001:
 					v._turret_aim[fi] = atan2(d2.x, d2.y)
