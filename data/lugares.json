@@ -23,12 +23,12 @@
     "deposito_militar": {"capacidad": 30, "armadura": 70}
   },
   "puntos_de_interes": [
-    {"id": "suburbio",        "tier_zona": 1, "bioma": "suburbano", "lugares": {"casa": [5, 8], "farmacia": [0, 1], "ferreteria": [0, 1], "taller_gasolinera": [1, 1]}, "densidad_zombies": 2, "zombies_mapa": {"caminante": 80, "corredor": 20}},
-    {"id": "ciudad_pequena",  "tier_zona": 1, "bioma": "urbano", "lugares": {"casa": [5, 9], "supermercado": [1, 2], "farmacia": [0, 1], "taller_gasolinera": [0, 1], "comisaria": [0, 1]}, "densidad_zombies": 3, "zombies_mapa": {"caminante": 80, "corredor": 20}},
-    {"id": "zona_industrial", "tier_zona": 2, "bioma": "industrial", "lugares": {"almacen": [2, 4], "ferreteria": [1, 2], "taller_gasolinera": [1, 2], "casa": [1, 2]}, "densidad_zombies": 4, "zombies_mapa": {"caminante": 80, "corredor": 20}},
-    {"id": "ciudad_grande",   "tier_zona": 2, "bioma": "urbano", "lugares": {"casa": [12, 20], "supermercado": [2, 3], "hospital": [1, 1], "farmacia": [1, 2], "comisaria": [1, 2], "ferreteria": [1, 2], "taller_gasolinera": [1, 2]}, "densidad_zombies": 6, "zombies_mapa": {"caminante": 70, "corredor": 16, "acechador": 9, "bruto": 5}},
-    {"id": "puesto_control",  "tier_zona": 3, "bioma": "militar", "lugares": {"deposito_militar": [1, 1], "comisaria": [1, 1], "taller_gasolinera": [0, 1]}, "densidad_zombies": 7, "zombies_mapa": {"caminante": 52, "corredor": 20, "acechador": 12, "bruto": 16}},
-    {"id": "base_militar",    "tier_zona": 3, "bioma": "militar", "lugares": {"deposito_militar": [2, 4], "comisaria": [1, 1], "almacen": [1, 2]}, "densidad_zombies": 10, "zombies_mapa": {"caminante": 52, "corredor": 20, "acechador": 12, "bruto": 16}}
+    {"id": "suburbio",        "tier_zona": 1, "bioma": "suburbano",  "lugares": {"casa": [5, 8], "farmacia": [0, 1], "ferreteria": [0, 1], "taller_gasolinera": [1, 1]}, "densidad_zombies": 2, "zombies_mapa": {"caminante": 45, "oficinista": 25, "enfermera": 10, "corredor": 20}},
+    {"id": "ciudad_pequena",  "tier_zona": 1, "bioma": "urbano",     "lugares": {"casa": [5, 9], "supermercado": [1, 2], "farmacia": [0, 1], "taller_gasolinera": [0, 1], "comisaria": [0, 1]}, "densidad_zombies": 3, "zombies_mapa": {"caminante": 38, "oficinista": 22, "enfermera": 10, "policia_mujer": 6, "mecanico": 4, "corredor": 20}},
+    {"id": "zona_industrial", "tier_zona": 2, "bioma": "industrial", "lugares": {"almacen": [2, 4], "ferreteria": [1, 2], "taller_gasolinera": [1, 2], "casa": [1, 2]}, "densidad_zombies": 4, "zombies_mapa": {"caminante": 30, "obrero": 28, "mecanico": 22, "corredor": 20}},
+    {"id": "ciudad_grande",   "tier_zona": 2, "bioma": "urbano",     "lugares": {"casa": [12, 20], "supermercado": [2, 3], "hospital": [1, 1], "farmacia": [1, 2], "comisaria": [1, 2], "ferreteria": [1, 2], "taller_gasolinera": [1, 2]}, "densidad_zombies": 6, "zombies_mapa": {"caminante": 26, "oficinista": 18, "enfermera": 12, "policia_mujer": 8, "bombera": 6, "corredor": 16, "acechador": 9, "bruto": 5}},
+    {"id": "puesto_control",  "tier_zona": 3, "bioma": "militar",    "lugares": {"deposito_militar": [1, 1], "comisaria": [1, 1], "taller_gasolinera": [0, 1]}, "densidad_zombies": 7, "zombies_mapa": {"caminante": 28, "policia_mujer": 16, "bombera": 8, "corredor": 20, "acechador": 12, "bruto": 16}},
+    {"id": "base_militar",    "tier_zona": 3, "bioma": "militar",    "lugares": {"deposito_militar": [2, 4], "comisaria": [1, 1], "almacen": [1, 2]}, "densidad_zombies": 10, "zombies_mapa": {"caminante": 26, "obrero": 14, "bombera": 12, "corredor": 20, "acechador": 12, "bruto": 16}}
   ],
   "sitios_fundables_tipos": ["comisaria", "taller_gasolinera", "puente", "cuartel", "almacen", "aduana"]
 }

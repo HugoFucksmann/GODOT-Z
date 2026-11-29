@@ -34,9 +34,9 @@
     "jefe_cada_oleadas": 2,
     "presupuesto": {"base_inicial": 3, "crecimiento_por_minuto": 1.5, "factor_progreso": 0.25},
     "mezcla_por_minuto": [
-      {"desde": 0,  "pesos": {"caminante": 100, "corredor": 0,  "bruto": 0,  "acechador": 0}},
-      {"desde": 8,  "pesos": {"caminante": 68,  "corredor": 24, "bruto": 5,  "acechador": 3}},
-      {"desde": 18, "pesos": {"caminante": 45,  "corredor": 28, "bruto": 17, "acechador": 10}}
+      {"desde": 0,  "pesos": {"caminante": 55, "oficinista": 30, "enfermera": 15, "corredor": 0, "bruto": 0, "acechador": 0}},
+      {"desde": 8,  "pesos": {"caminante": 30, "oficinista": 14, "enfermera": 8, "mecanico": 8, "policia_mujer": 6, "obrero": 6, "corredor": 20, "bruto": 5, "acechador": 3}},
+      {"desde": 18, "pesos": {"caminante": 18, "oficinista": 8, "enfermera": 6, "mecanico": 6, "policia_mujer": 6, "obrero": 6, "bombera": 8, "corredor": 22, "bruto": 12, "acechador": 8}}
     ]
   },
   "furia": {
