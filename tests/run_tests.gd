@@ -92,6 +92,8 @@ func _init() -> void:
 	test_phase4_visual_audio_models()
 	test_expansion_orientation()
 	test_point2_json_rules()
+	test_polish_phase1_fixes()
+	test_polish_phase2_fixes()
 	print("\n%s (%d fallos)" % ["OK" if _fails == 0 else "FALLÓ", _fails])
 	quit(1 if _fails > 0 else 0)
 
@@ -2396,3 +2398,201 @@ func test_point2_json_rules() -> void:
 	check(ArtCore.pick_variant(with_v, 2)["path"] == "b.glb" and ArtCore.pick_variant(with_v, -1)["path"] == "c.glb"
 		and ArtCore.pick_variant(with_v, 7) == ArtCore.pick_variant(with_v, 7),
 		"la variante elegida es cíclica y estable para la misma semilla")
+
+
+func test_polish_phase1_fixes() -> void:
+	print("pulido fase 1: puentes sin construcción, cajas vacías sin reset, reparación con materiales")
+
+	# 1. No se puede construir sobre TERRAIN_BRIDGE aunque esté dentro del radio de un puesto, pero sigue siendo transitable
+	var wb := World.new(_data, 81)
+	wb.grid.add_base(Vector2i(81, 126), 10.0)
+	var bridge_cell := Vector2i(74, 126)
+	check(wb.grid.terrain[wb.grid.idx(bridge_cell.x, bridge_cell.y)] == Grid.TERRAIN_BRIDGE,
+		"puente existe dentro del radio de construcción de prueba")
+	check(not wb.grid.is_terrain_blocked(wb.grid.idx(bridge_cell.x, bridge_cell.y)) and not wb.nav.is_point_solid(bridge_cell),
+		"puente sigue siendo transitable para navegación")
+	check(wb.grid.can_build(bridge_cell, "muro_madera") == "terreno_puente",
+		"Grid.can_build rechaza construir sobre puente con terreno_puente")
+	check(WorldView.error_text("terreno_puente") != "" and WorldView.error_text("contenedor_vacio") != "",
+		"WorldView.error_text cubre terreno_puente y contenedor_vacio")
+
+	# 2. Cajas vacías rechazan cmd_loot, abortan do_loot y take_from no reinicia restock_in activo
+	var wl := _bare_world()
+	var cont := LootContainer.new()
+	cont.id = 500
+	cont.pos = Vector2(wl.grid.central) + Vector2(3.5, 0.5)
+	cont.lugar = "casa"
+	cont.restock_in = 123.0
+	wl.containers[500] = cont
+	check(cont.is_empty() and wl.cmd_loot([0], 500) == "contenedor_vacio",
+		"cmd_loot rechaza contenedor ya vacío con contenedor_vacio")
+	check(wl.chars[0].is_idle(), "personaje no recibe orden de saqueo sobre caja vacía")
+	wl.chars[0].pos = cont.pos
+	wl._take_from(wl.chars[0], cont)
+	check(is_equal_approx(cont.restock_in, 123.0),
+		"take_from sobre caja vacía no reinicia el temporizador de reposición")
+	wl.chars[0].set_order({"type": "loot", "cid": 500}, true)
+	WorldCharOrders.do_loot(wl, wl.chars[0], 0.1)
+	check(wl.chars[0].is_idle() and is_equal_approx(cont.restock_in, 123.0),
+		"do_loot aborta de inmediato si el contenedor ya quedó vacío")
+
+	# 3. cmd_repair_damaged filtra piezas reparables y devuelve sin_materiales si no hay saldo para ninguna
+	var wr := _bare_world()
+	var c_met := Vector2i(wr.grid.central.x + 2, wr.grid.central.y)
+	var c_mad := Vector2i(wr.grid.central.x + 3, wr.grid.central.y)
+	wr.grid.place(c_met, "muro_metal")
+	wr.grid.place(c_mad, "muro_madera")
+	var i_met := wr.grid.idx(c_met.x, c_met.y)
+	var i_mad := wr.grid.idx(c_mad.x, c_mad.y)
+	wr.grid.damage(i_met, 350.0) # peor ratio que muro_madera
+	wr.grid.damage(i_mad, 30.0)
+	wr.reserve["metal"] = 0
+	wr.reserve["madera"] = 10
+	check(wr.cmd_repair_damaged([0]) == "" and int(wr.chars[0].order.get("i", -1)) == i_mad,
+		"cmd_repair_damaged apunta directo a la estructura reparable con materiales disponibles")
+	wr.grid.repair(i_mad, 30.0) # solo queda muro_metal dañado sin metal
+	wr.cmd_hold([0])
+	check(wr.cmd_repair_damaged([0]) == "sin_materiales" and wr.chars[0].order["type"] == "hold",
+		"cmd_repair_damaged devuelve sin_materiales sin mover al personaje si no hay stock para ninguna pieza")
+
+
+func test_polish_phase2_fixes() -> void:
+	print("pulido fase 2: escopeta, retroceso inteligente, saqueadores, guardias y puestos")
+
+	# 1. Escopeta concentra perdigones en objetivo único a corta distancia vs menor daño a media distancia
+	var ws := _bare_world()
+	var sc := ws.chars[0]
+	sc.pos = Vector2(50.5, 50.5)
+	sc.weapon = "escopeta"
+	sc.ammo = {"cartuchos": 10}
+	sc.manejo_defensas = 0
+	ws.chars[1].pos = Vector2(10.5, 10.5)
+	var z_close := ws.swarm.add("bruto", sc.pos + Vector2(1.2, 0.0), ZombieSwarm.Mode.MAP, sc.pos + Vector2(1.2, 0.0), 0.0)
+	check(ws.cmd_manual_fire(0, sc.pos + Vector2(1.2, 0.0)) == "", "dispara escopeta manual a quemarropa")
+	var close_hp := ws.swarm.hp[ws.swarm.index_of(z_close)]
+	check(close_hp < 155.0, "a quemarropa concentra perdigones adicionales sobre el objetivo (hp=%.1f)" % close_hp)
+	sc.cooldown = 0.0
+	var z_far := ws.swarm.add("bruto", sc.pos + Vector2(0.0, 3.2), ZombieSwarm.Mode.MAP, sc.pos + Vector2(0.0, 3.2), 0.0)
+	ws.cmd_manual_fire(0, sc.pos + Vector2(0.0, 3.2))
+	var far_hp := ws.swarm.hp[ws.swarm.index_of(z_far)]
+	check(far_hp > close_hp and far_hp < 180.0, "a media distancia impactan menos perdigones extra (hp=%.1f > %.1f)" % [far_hp, close_hp])
+	# También aplica al auto-disparo de combate
+	sc.cooldown = 0.0
+	var z_auto := ws.swarm.add("bruto", sc.pos + Vector2(-1.1, 0.0), ZombieSwarm.Mode.MAP, sc.pos + Vector2(-1.1, 0.0), 0.0)
+	WorldCombat.fire(ws, sc, z_auto, WorldCombat.weapon_stats(ws, sc))
+	check(ws.swarm.hp[ws.swarm.index_of(z_auto)] < 155.0, "auto-disparo de escopeta también concentra perdigones a corto alcance")
+
+	# 2. Retroceso reactivo evita terreno bloqueado y sigue disparando durante la retirada
+	var wt := _bare_world()
+	var rc := wt.chars[0]
+	rc.pos = Vector2(50.5, 50.5)
+	rc.hp = 20.0
+	rc.weapon = "pistola"
+	rc.ammo = {"balas_pistola": 10}
+	rc.cooldown = 0.0
+	rc.retreat_t = 0.0
+	wt.chars[1].pos = Vector2(10.5, 10.5)
+	for dx in range(1, 5):
+		wt.grid.terrain[wt.grid.idx(50 - dx, 50)] = Grid.TERRAIN_WATER
+	wt._sync_nav_terrain()
+	var z_ret := wt.swarm.add("bruto", Vector2(51.6, 50.5), ZombieSwarm.Mode.MAP, Vector2(51.6, 50.5), 0.0)
+	wt.tick()
+	var rhp_after_t1 := wt.swarm.hp[wt.swarm.index_of(z_ret)]
+	check(rc.order.get("type", "") == "move" and bool(rc.order.get("reactive", false)),
+		"retroceso reactivo genera orden de movimiento marcada como reactive")
+	check(not wt.nav.is_point_solid(wt.cell_of(rc.order["dest"])),
+		"retroceso reactivo esquiva agua/obstáculos tras la espalda")
+	check(rhp_after_t1 < 200.0, "retroceso reactivo también dispara en el tick que inicia la retirada")
+	for _t in 15:
+		wt.tick()
+	var rhp_later := wt.swarm.hp[wt.swarm.index_of(z_ret)]
+	check(rhp_later < rhp_after_t1, "sigue disparando al zombi mientras se retira")
+
+	# 3. Saqueadores atacan estructuras destructibles/torretas y cazan sobrevivientes si no quedan defensas
+	var wr := _bare_world()
+	var rcent := wr.grid.central
+	wr.communities.append({"idx": 0, "id": "raiders", "nombre": "Saqueadores", "faction": "hostil", "pos": Vector2(rcent.x + 12, rcent.y),
+		"radio": 6.0, "hp": 500.0, "max_hp": 500.0, "alive": true, "rel": -100, "ofertas": [], "botin": {}, "recruited": false,
+		"raid_t": 999.0, "max_guards": 0, "guard_regen_t": 90.0})
+	var tur_c := Vector2i(rcent.x + 2, rcent.y)
+	var wal_c := Vector2i(rcent.x + 4, rcent.y)
+	wr.grid.place(tur_c, "torreta")
+	wr.grid.place(wal_c, "muro_madera")
+	var tur_i := wr.grid.idx(tur_c.x, tur_c.y)
+	var wal_i := wr.grid.idx(wal_c.x, wal_c.y)
+	var tur_hp0 := wr.grid.hp[tur_i]
+	var wal_hp0 := wr.grid.hp[wal_i]
+	wr._spawn_npc(0, Vector2(rcent.x + 6.5, rcent.y + 0.5), Vector2(rcent.x + 12, rcent.y), "hostil", true)
+	for _t in 45:
+		wr.tick()
+	check(wr.grid.hp[wal_i] < wal_hp0 and is_equal_approx(wr.grid.hp[wr.grid.central_idx], 1500.0),
+		"saqueador abre brecha en el muro delante de la torreta sin dañar central")
+	wr.grid.remove(wal_c)
+	wr.npcs[0]["cd"] = 0.0
+	for _t in 45:
+		wr.tick()
+	check(wr.grid.hp[tur_i] < tur_hp0, "saqueador destruye torreta expuesta como objetivo prioritario")
+
+	var wr2 := _bare_world()
+	var rc2 := wr2.grid.central
+	wr2.chars[0].pos = Vector2(rc2.x - 18, rc2.y)
+	wr2.chars[1].pos = Vector2(rc2.x - 18, rc2.y)
+	wr2.communities.append({"idx": 0, "id": "raiders", "nombre": "Saqueadores", "faction": "hostil", "pos": Vector2(rc2.x + 12, rc2.y),
+		"radio": 6.0, "hp": 500.0, "max_hp": 500.0, "alive": true, "rel": -100, "ofertas": [], "botin": {}, "recruited": false,
+		"raid_t": 999.0, "max_guards": 0, "guard_regen_t": 90.0})
+	wr2._spawn_npc(0, Vector2(rc2.x + 4.5, rc2.y + 0.5), Vector2(rc2.x + 12, rc2.y), "hostil", true)
+	for _t in 50:
+		wr2.tick()
+	check(wr2.npcs[0]["pos"].x < float(rc2.x),
+		"sin defensas destructibles, el saqueador cruza para cazar sobrevivientes en lugar de disparar a central")
+
+	# 4. Comunidades aliadas/neutrales curan guardias fuera de combate y refuerzan si queda alguno vivo
+	var wc := _bare_world()
+	wc.communities.append({"idx": 0, "id": "ally", "nombre": "Refugio", "faction": "aliada", "pos": Vector2(60.5, 60.5),
+		"radio": 6.0, "hp": 400.0, "max_hp": 400.0, "alive": true, "rel": 80, "ofertas": [], "botin": {}, "recruited": false,
+		"raid_t": 999.0, "max_guards": 2, "guard_regen_t": 90.0})
+	wc._spawn_npc(0, Vector2(60.5, 60.5), Vector2(60.5, 60.5), "aliada", false)
+	wc._spawn_npc(0, Vector2(61.5, 60.5), Vector2(60.5, 60.5), "aliada", false)
+	wc.npcs[0]["hp"] = 50.0
+	wc.npcs[0]["last_hit_t"] = 0.0
+	wc.game_time = 25.0
+	for _t in 20:
+		wc.tick()
+	check(float(wc.npcs[0]["hp"]) > 55.0 and wc.communities[0]["hp"] > 300.0,
+		"guardias aliados recuperan salud fuera de combate")
+	WorldCommunities.damage_npc_by_zombie(wc, wc.npcs[1], 999.0)
+	check(wc.communities[0]["alive"], "comunidad aliada sigue viva mientras quede al menos un guardia")
+	wc.game_time += 12.0
+	wc.communities[0]["guard_regen_t"] = 0.5
+	for _t in 15:
+		wc.tick()
+	var alive_after_reinf := 0
+	for n in wc.npcs:
+		if int(n["cid"]) == 0 and bool(n["alive"]):
+			alive_after_reinf += 1
+	check(alive_after_reinf == 2, "comunidad regenera guardia faltante tras pausa de combate")
+	for n in wc.npcs:
+		if int(n["cid"]) == 0 and bool(n["alive"]):
+			WorldCommunities.damage_npc_by_zombie(wc, n, 999.0)
+	check(not wc.communities[0]["alive"], "al morir todos los guardias cae la comunidad sin regenerarse")
+
+	# 5. Campo secundario en puestos lejanos guía oleadas alrededor de obstáculos
+	var wo := _bare_world()
+	wo.chars[0].pos = Vector2(40.5, 40.5)
+	wo.chars[1].pos = Vector2(40.5, 40.5)
+	wo.grid.add_base(Vector2i(40, 40), 10.0)
+	for wy in range(37, 44):
+		wo.grid.terrain[wo.grid.idx(43, wy)] = Grid.TERRAIN_WALL
+	wo.grid.version += 1
+	wo._sync_nav_terrain()
+	wo._recompute_field()
+	check(wo.outpost_fields.size() == 1 and wo.outpost_fields[0].in_window(46, 40),
+		"puesto lejano crea su CostField secundario")
+	var z_out := wo.swarm.add("caminante", Vector2(46.5, 40.5))
+	for _t in 160:
+		wo.tick()
+	var zoi := wo.swarm.index_of(z_out)
+	check(zoi >= 0 and wo.swarm.pos[zoi].distance_to(wo.chars[0].pos) < 2.5,
+		"zombi de oleada rodea muro de terreno hacia puesto lejano usando outpost_fields")
+
+

@@ -181,6 +181,8 @@ static func update_char(w, c: Character, dt: float) -> void:
 			"follow":
 				do_follow(w, c, dt)
 			"move":
+				if bool(o.get("reactive", false)):
+					w._reactive_fire(c, false)
 				if walk(w, c, dt):
 					finish_order(w, c)
 			"attack_move":
@@ -486,6 +488,9 @@ static func do_loot(w, c: Character, dt: float) -> void:
 		finish_order(w, c)
 		return
 	var cont: LootContainer = w.containers[cid]
+	if cont.is_empty():
+		finish_order(w, c)
+		return
 	if not approach(w, c, dt, cont.pos, w.bal["jugador"]["alcance_saqueo"]):
 		return
 	c.work += dt
@@ -496,6 +501,8 @@ static func do_loot(w, c: Character, dt: float) -> void:
 
 
 static func take_from(w, c: Character, cont: LootContainer) -> void:
+	if cont.is_empty():
+		return
 	var pr: Dictionary = w.data["equipo"]["peso_recursos"]
 	var left_over := false
 	for k in cont.resources.keys():
@@ -529,10 +536,11 @@ static func take_from(w, c: Character, cont: LootContainer) -> void:
 	if cont.is_empty():
 		if cont.is_body or cont.no_restock:
 			w.containers.erase(cont.id)
-		else:
+		elif cont.restock_in < 0.0:
 			for l in w.data["lugares"]["lugares"]:
 				if l["id"] == cont.lugar:
 					cont.restock_in = l["reposicion"]
+					break
 
 
 static func free_cell_for_zombie(w, cell: Vector2i) -> Vector2i:

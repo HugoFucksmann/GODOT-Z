@@ -161,6 +161,8 @@ func can_build(cell: Vector2i, id: String) -> String:
 	var i := idx(cell.x, cell.y)
 	if is_terrain_blocked(i):
 		return "terreno_bloqueado"
+	if terrain[i] == TERRAIN_BRIDGE:
+		return "terreno_puente"
 	if piece[i] != "" or blueprints.has(i):
 		return "ocupado"
 	return ""

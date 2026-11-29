@@ -30,44 +30,43 @@ func _ready() -> void:
 	# Degradado sutil izquierdo para legibilidad sobre el diorama 3D
 	var scrim := Panel.new()
 	scrim.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	scrim.offset_right = 490.0
+	scrim.offset_right = 430.0
 	var sb_scrim := StyleBoxFlat.new()
-	sb_scrim.bg_color = Color(0.04, 0.055, 0.068, 0.86)
-	sb_scrim.border_color = Color(0.24, 0.34, 0.32, 0.7)
+	sb_scrim.bg_color = Color(0.036, 0.048, 0.062, 0.90)
+	sb_scrim.border_color = Color(0.24, 0.34, 0.32, 0.72)
 	sb_scrim.border_width_right = 2
 	scrim.add_theme_stylebox_override("panel", sb_scrim)
 	add_child(scrim)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_LEFT_WIDE)
-	margin.offset_right = 470.0
+	margin.offset_right = 416.0
 	margin.add_theme_constant_override("margin_left", 32)
 	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_top", 24)
-	margin.add_theme_constant_override("margin_bottom", 20)
+	margin.add_theme_constant_override("margin_top", 28)
+	margin.add_theme_constant_override("margin_bottom", 22)
 	add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 8)
+	vb.add_theme_constant_override("separation", 9)
 	margin.add_child(vb)
 
 	var badge := Label.new()
-	badge.text = "SUPERVIVENCIA TÁCTICA · RTS 3D"
+	badge.text = "SUPERVIVENCIA TÁCTICA 3D"
 	badge.add_theme_font_size_override("font_size", 11)
-	badge.add_theme_color_override("font_color", Color(0.55, 0.88, 0.65))
+	badge.add_theme_color_override("font_color", Color(0.48, 0.88, 0.62))
 	vb.add_child(badge)
 
 	var t := Label.new()
 	t.text = "TD-Z"
-	t.add_theme_font_size_override("font_size", 56)
-	t.add_theme_color_override("font_color", Color(0.95, 0.97, 0.95))
+	t.add_theme_font_size_override("font_size", 58)
+	t.add_theme_color_override("font_color", Color(0.96, 0.98, 0.97))
 	vb.add_child(t)
 
 	var s := Label.new()
-	s.text = "Defendé tu base. Explorá la ciudad. Negociá o combatí."
-	s.add_theme_font_size_override("font_size", 14)
-	s.add_theme_color_override("font_color", Color(0.75, 0.80, 0.82))
-	s.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	s.text = "Construí, defendé y sobreviví."
+	s.add_theme_font_size_override("font_size", 13)
+	s.add_theme_color_override("font_color", Color(0.70, 0.77, 0.80))
 	vb.add_child(s)
 
 	var sep := HSeparator.new()
@@ -75,20 +74,18 @@ func _ready() -> void:
 
 	var has_save := SaveGame.any_exists()
 	_cont_btn = Button.new()
-	_cont_btn.text = "Continuar partida"
-	_cont_btn.custom_minimum_size = Vector2(0, 42)
+	_cont_btn.text = "  Continuar"
+	_cont_btn.icon = GameIcons.get_icon("play", Color(0.85, 1.0, 0.88), 18)
+	_cont_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_cont_btn.custom_minimum_size = Vector2(0, 44)
 	_cont_btn.pressed.connect(_continue_latest)
 	vb.add_child(_cont_btn)
 
-	_load_btn = Button.new()
-	_load_btn.text = "Cargar ranura"
-	_load_btn.custom_minimum_size = Vector2(0, 38)
-	_load_btn.pressed.connect(_open_slots)
-	vb.add_child(_load_btn)
-
 	_play_btn = Button.new()
-	_play_btn.text = "Nueva partida"
-	_play_btn.custom_minimum_size = Vector2(0, 40)
+	_play_btn.text = "  Nueva partida"
+	_play_btn.icon = GameIcons.get_icon("base", Color(0.86, 0.94, 0.98), 18)
+	_play_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_play_btn.custom_minimum_size = Vector2(0, 42)
 	_play_btn.pressed.connect(func():
 		if not SaveGame.read_raw(-1).is_empty():
 			_close_modals()
@@ -97,24 +94,42 @@ func _ready() -> void:
 			_start_new_game())
 	vb.add_child(_play_btn)
 
+	_load_btn = Button.new()
+	_load_btn.text = "  Cargar ranura"
+	_load_btn.icon = GameIcons.get_icon("load", Color(0.84, 0.90, 0.96), 18)
+	_load_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_load_btn.custom_minimum_size = Vector2(0, 38)
+	_load_btn.pressed.connect(_open_slots)
+	vb.add_child(_load_btn)
+
+	var row_sub := HBoxContainer.new()
+	row_sub.add_theme_constant_override("separation", 8)
+	vb.add_child(row_sub)
+
 	var rec_b := Button.new()
-	rec_b.text = "Récords de supervivencia"
+	rec_b.text = " Récords"
+	rec_b.icon = GameIcons.get_icon("trophy", Color(0.98, 0.84, 0.42), 16)
+	rec_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rec_b.custom_minimum_size = Vector2(0, 36)
 	rec_b.pressed.connect(_open_records)
-	vb.add_child(rec_b)
+	row_sub.add_child(rec_b)
 
 	var opt_b := Button.new()
-	opt_b.text = "Opciones y controles"
+	opt_b.text = " Opciones"
+	opt_b.icon = GameIcons.get_icon("settings", Color(0.76, 0.88, 0.94), 16)
+	opt_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	opt_b.custom_minimum_size = Vector2(0, 36)
 	opt_b.pressed.connect(func():
 		_close_modals()
 		_options_panel.refresh()
 		_options_panel.visible = true)
-	vb.add_child(opt_b)
+	row_sub.add_child(opt_b)
 
 	var quit := Button.new()
-	quit.text = "Salir"
-	quit.custom_minimum_size = Vector2(0, 36)
+	quit.text = "  Salir"
+	quit.icon = GameIcons.get_icon("close", Color(0.92, 0.62, 0.62), 16)
+	quit.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	quit.custom_minimum_size = Vector2(0, 34)
 	quit.pressed.connect(func(): get_tree().quit())
 	vb.add_child(quit)
 
@@ -127,19 +142,26 @@ func _ready() -> void:
 		var best: Dictionary = recs[0]
 		var rt := int(best.get("time", 0.0))
 		var rcard := PanelContainer.new()
-		rcard.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.08, 0.11, 0.13, 0.9), Color(0.32, 0.45, 0.42, 0.8), 6, 10, 1))
+		rcard.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.08, 0.11, 0.13, 0.9), Color(0.35, 0.48, 0.42, 0.85), 6, 8, 1))
+		var rhb := HBoxContainer.new()
+		rhb.add_theme_constant_override("separation", 8)
+		rcard.add_child(rhb)
+		var rico := TextureRect.new()
+		rico.texture = GameIcons.get_icon("trophy", Color(0.98, 0.84, 0.42), 18)
+		rico.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		rhb.add_child(rico)
 		var rlbl := Label.new()
-		rlbl.text = "MEJOR MARCA: Día %d · %02d:%02d · %d oleadas · %d bajas" % [
+		rlbl.text = "Día %d · %02d:%02d · %d oleadas · %d bajas" % [
 			int(best.get("day", 1)), rt / 60, rt % 60, int(best.get("waves", 0)), int(best.get("kills", 0))]
 		rlbl.add_theme_font_size_override("font_size", 12)
-		rlbl.add_theme_color_override("font_color", Color(0.95, 0.85, 0.48))
-		rlbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		rcard.add_child(rlbl)
+		rlbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.50))
+		rlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		rhb.add_child(rlbl)
 		vb.add_child(rcard)
 
 	_tip_lbl = Label.new()
-	_tip_lbl.add_theme_font_size_override("font_size", 12)
-	_tip_lbl.add_theme_color_override("font_color", Color(0.64, 0.70, 0.72))
+	_tip_lbl.add_theme_font_size_override("font_size", 11)
+	_tip_lbl.add_theme_color_override("font_color", Color(0.60, 0.68, 0.72))
 	_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vb.add_child(_tip_lbl)
 	_update_tip_text()
@@ -418,35 +440,49 @@ func _open_slots() -> void:
 	for ch in _slots_box.get_children():
 		ch.queue_free()
 	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
 	_slots_box.add_child(hdr)
+	var ico := TextureRect.new()
+	ico.texture = GameIcons.get_icon("load", Color(0.55, 0.86, 0.96), 18)
+	ico.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	hdr.add_child(ico)
 	var tl := Label.new()
 	tl.text = "CARGAR PARTIDA"
-	tl.add_theme_font_size_override("font_size", 18)
+	tl.add_theme_font_size_override("font_size", 17)
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(tl)
 	var cls := Button.new()
-	cls.text = "Cerrar"
+	cls.icon = GameIcons.get_icon("close", Color(0.92, 0.94, 0.96), 16)
+	cls.tooltip_text = "Cerrar (Esc)"
+	cls.custom_minimum_size = Vector2(32, 30)
+	GameTheme.style_icon_btn(cls, 4)
 	cls.pressed.connect(func(): _slots_panel.visible = false)
 	hdr.add_child(cls)
 
 	var slots: Array[int] = [-1, 0, 1, 2]
 	for s in slots:
+		var sum := SaveGame.slot_summary(s)
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.085, 0.11, 0.135, 0.92), Color(0.22, 0.30, 0.35, 0.85), 6, 8, 1))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var sum := SaveGame.slot_summary(s)
-		var sname := "Guardado rápido / Auto" if s < 0 else "Ranura %d" % (s + 1)
+		card.add_child(row)
+		var sname := "Autoguardado" if s < 0 else "Ranura %d" % (s + 1)
 		var desc := "Vacía"
 		if not sum.is_empty():
 			var secs := int(sum["time"])
-			desc = "%02d:%02d · Oleada %d · %d bajas (%s)" % [secs / 60, secs % 60, int(sum["wave_n"]), int(sum["kills"]), str(sum["saved_at"])]
+			desc = "%02d:%02d · O%d · %d bajas · %s" % [secs / 60, secs % 60, int(sum["wave_n"]), int(sum["kills"]), str(sum["saved_at"])]
 		var lbl := Label.new()
 		lbl.text = "%s\n%s" % [sname, desc]
 		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lbl.add_theme_font_size_override("font_size", 12)
+		lbl.add_theme_color_override("font_color", Color(0.55, 0.62, 0.66) if sum.is_empty() else Color(0.90, 0.94, 0.95))
 		row.add_child(lbl)
 		var lb := Button.new()
-		lb.text = "Cargar"
-		lb.custom_minimum_size = Vector2(90, 34)
+		lb.text = " Cargar"
+		lb.icon = GameIcons.get_icon("play", Color(0.58, 0.96, 0.68), 15)
+		lb.focus_mode = Control.FOCUS_NONE
+		lb.custom_minimum_size = Vector2(92, 34)
 		lb.disabled = sum.is_empty()
 		var sl := s
 		lb.pressed.connect(func():
@@ -455,15 +491,17 @@ func _open_slots() -> void:
 			get_tree().change_scene_to_file("res://scenes/game.tscn"))
 		row.add_child(lb)
 		var db := Button.new()
-		db.text = "Borrar"
-		db.custom_minimum_size = Vector2(76, 34)
+		db.icon = GameIcons.get_icon("trash", Color(0.95, 0.50, 0.48), 15)
+		db.tooltip_text = "Borrar ranura"
+		db.custom_minimum_size = Vector2(36, 34)
 		db.disabled = sum.is_empty()
+		GameTheme.style_icon_btn(db, 4)
 		db.pressed.connect(func():
 			SaveGame.delete(sl)
 			_refresh_save_buttons()
 			_open_slots())
 		row.add_child(db)
-		_slots_box.add_child(row)
+		_slots_box.add_child(card)
 	_refresh_save_buttons()
 	_slots_panel.visible = true
 
@@ -472,33 +510,46 @@ func _open_records() -> void:
 	for ch in _records_box.get_children():
 		ch.queue_free()
 	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
 	_records_box.add_child(hdr)
+	var ico := TextureRect.new()
+	ico.texture = GameIcons.get_icon("trophy", Color(0.98, 0.84, 0.42), 18)
+	ico.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	hdr.add_child(ico)
 	var tl := Label.new()
 	tl.text = "MEJORES PARTIDAS"
-	tl.add_theme_font_size_override("font_size", 18)
+	tl.add_theme_font_size_override("font_size", 17)
 	tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(tl)
 	var cls := Button.new()
-	cls.text = "Cerrar"
+	cls.icon = GameIcons.get_icon("close", Color(0.92, 0.94, 0.96), 16)
+	cls.tooltip_text = "Cerrar (Esc)"
+	cls.custom_minimum_size = Vector2(32, 30)
+	GameTheme.style_icon_btn(cls, 4)
 	cls.pressed.connect(func(): _records_panel.visible = false)
 	hdr.add_child(cls)
 
 	var recs := SaveGame.load_records()
 	if recs.is_empty():
 		var e := Label.new()
-		e.text = "Todavía no hay partidas terminadas registradas."
+		e.text = "Sin partidas registradas."
+		e.add_theme_color_override("font_color", Color(0.65, 0.72, 0.76))
 		_records_box.add_child(e)
 	else:
 		for k in recs.size():
 			var rc: Dictionary = recs[k]
 			var rt := int(rc.get("time", 0.0))
+			var card := PanelContainer.new()
+			var top_col := Color(0.95, 0.82, 0.36, 0.75) if k == 0 else Color(0.22, 0.30, 0.34, 0.75)
+			card.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.085, 0.11, 0.135, 0.92), top_col, 6, 8, 1))
 			var rl := Label.new()
-			rl.text = "#%d · Día %d · %02d:%02d · %d oleadas · %d abatidos · %.1f%% expl · Pts %d\n    %s (%s)" % [
+			rl.text = "#%d · Día %d · %02d:%02d · O%d · %d bajas · %.0f%% expl · %d pts\n%s (%s)" % [
 				k + 1, int(rc.get("day", 1)), rt / 60, rt % 60, int(rc.get("waves", 0)), int(rc.get("kills", 0)), float(rc.get("explored", 0.0)), int(rc.get("score", 0)), str(rc.get("reason", "")), str(rc.get("date", ""))]
 			rl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			rl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			rl.add_theme_font_size_override("font_size", 12)
-			_records_box.add_child(rl)
+			card.add_child(rl)
+			_records_box.add_child(card)
 	if _records_scroll != null:
 		_records_scroll.scroll_vertical = 0
 	_records_panel.visible = true

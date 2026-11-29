@@ -45,6 +45,7 @@ var data: Dictionary
 var bal: Dictionary
 var grid: Grid
 var field := CostField.new()
+var outpost_fields: Array[CostField] = []
 var swarm: ZombieSwarm
 var nav := AStarGrid2D.new()
 var chars: Array[Character] = []
@@ -92,6 +93,7 @@ var _factor_romper: float
 var _ring_radius: float
 var _since_field := 0.0
 var _field_goals := PackedInt32Array()      # celdas objetivo con las que se calculó el campo
+var _outpost_goals := PackedInt32Array()
 var _turrets: Dictionary = {}                 # idx -> cooldown
 var _turret_no_ammo: Dictionary = {}          # idx -> bool (aviso emitido sin munición)
 var _producers: Dictionary = {}               # idx -> tiempo acumulado
@@ -586,13 +588,19 @@ func cmd_set_prefer_melee(cid: int, prefer_melee: bool) -> void:
 	if cid >= 0 and cid < chars.size():
 		chars[cid].prefer_melee = prefer_melee
 
-func cmd_loot(cids: Array, container_id: int, queue: bool = false) -> void:
+func cmd_loot(cids: Array, container_id: int, queue: bool = false) -> String:
 	if not containers.has(container_id):
-		return
+		return "invalido"
+	var cont: LootContainer = containers[container_id]
+	if cont.is_empty():
+		return "contenedor_vacio"
+	var assigned := false
 	for id_v in cids:
 		var id := int(id_v)
 		if id >= 0 and id < chars.size() and chars[id].alive:
 			_assign(chars[id], {"type": "loot", "cid": container_id}, queue)
+			assigned = true
+	return "" if assigned else "sin_personaje"
 
 func cmd_recruit(cids: Array, recruit_id: int) -> String:
 	if cids.is_empty():
@@ -714,14 +722,16 @@ func cmd_repair_damaged(cids: Array) -> String:
 			break
 	if not any_alive:
 		return "sin_personaje"
-	var target := _next_damaged_idx()
+	var target := _next_damaged_idx(true)
 	if target < 0:
+		if _next_damaged_idx(false) >= 0:
+			return "sin_materiales"
 		return "sin_danios"
 	cmd_repair(cids, grid.cell_of(target), true)
 	return ""
 
-func _next_damaged_idx() -> int:
-	return WorldCharOrders.next_damaged_idx(self)
+func _next_damaged_idx(only_affordable: bool = false) -> int:
+	return WorldCharOrders.next_damaged_idx(self, only_affordable)
 
 func cmd_operate(cid: int, cell: Vector2i) -> String:
 	if not grid.in_bounds(cell.x, cell.y):
@@ -1068,7 +1078,7 @@ func tick() -> void:
 		npos.append(npc["pos"])
 		var npc_vis := bool(npc["alive"]) and cell_visible(cell_of(npc["pos"]))
 		nalive.append(1 if npc_vis else 0)
-	swarm.step(tick_dt, grid, field, central_pos(), cpos, calive, npos, nalive)
+	swarm.step(tick_dt, grid, field, central_pos(), cpos, calive, npos, nalive, outpost_fields)
 	if not swarm.trap_log.is_empty():
 		for tp in swarm.trap_log:
 			trap_triggered.emit(tp)
@@ -1088,9 +1098,10 @@ func tick() -> void:
 	_update_containers(tick_dt)
 	_update_resource_nodes(tick_dt)
 	_since_field += tick_dt
-	var field_stale := field.version != grid.version and _since_field >= FIELD_MIN_INTERVAL
+	var outposts_needed := maxi(grid.bases.size() - 1, 0)
+	var field_stale := (field.version != grid.version or outpost_fields.size() != outposts_needed) and _since_field >= FIELD_MIN_INTERVAL
 	var field_breach := grid.field_dirty and _since_field >= 1.5
-	var field_goal_moved := _since_field >= FIELD_GOAL_INTERVAL and _has_wave_zombies() and _field_goal_cells() != _field_goals
+	var field_goal_moved := _since_field >= FIELD_GOAL_INTERVAL and _has_wave_zombies() and (_field_goal_cells() != _field_goals or (outposts_needed > 0 and _outpost_goal_cells() != _outpost_goals))
 	if field_stale or field_breach or field_goal_moved:
 		_recompute_field()
 	if _tick_n % FOG_EVERY == 0:
@@ -1136,6 +1147,18 @@ func _field_goal_cells() -> PackedInt32Array:
 			out.append(grid.idx(cell.x, cell.y))
 	return out
 
+func _outpost_goal_cells() -> PackedInt32Array:
+	var out := PackedInt32Array()
+	for c in chars:
+		if not c.alive:
+			continue
+		var cell := cell_of(c.pos)
+		for of in outpost_fields:
+			if of.in_window(cell.x, cell.y):
+				out.append(grid.idx(cell.x, cell.y))
+				break
+	return out
+
 func _has_wave_zombies() -> bool:
 	for i in swarm.count:
 		if swarm.mode[i] == ZombieSwarm.Mode.WAVE:
@@ -1145,6 +1168,32 @@ func _has_wave_zombies() -> bool:
 func _recompute_field() -> void:
 	_field_goals = _field_goal_cells()
 	field.recompute(grid, _break_ref, _factor_romper, _field_goals, false)
+	var out_n := maxi(grid.bases.size() - 1, 0)
+	while outpost_fields.size() > out_n:
+		outpost_fields.pop_back()
+	while outpost_fields.size() < out_n:
+		outpost_fields.append(CostField.new())
+	var cf_margin := int(bal["mundo"].get("margen_campo_costos", 6))
+	for bi in range(1, grid.bases.size()):
+		var b: Dictionary = grid.bases[bi]
+		var bcell: Vector2i = b["cell"]
+		var bhalf := int(ceil(float(b["radius"]))) + cf_margin + 16
+		var of: CostField = outpost_fields[bi - 1]
+		var exp_ox := maxi(bcell.x - bhalf, 0)
+		var exp_oy := maxi(bcell.y - bhalf, 0)
+		var exp_w := mini(bcell.x + bhalf, grid.width - 1) - exp_ox + 1
+		var exp_h := mini(bcell.y + bhalf, grid.height - 1) - exp_oy + 1
+		if of.ox != exp_ox or of.oy != exp_oy or of.size_w != exp_w or of.size_h != exp_h:
+			of.setup_at(grid, bcell, bhalf)
+		var ogoals := PackedInt32Array()
+		for c in chars:
+			if not c.alive:
+				continue
+			var cell := cell_of(c.pos)
+			if of.in_window(cell.x, cell.y):
+				ogoals.append(grid.idx(cell.x, cell.y))
+		of.recompute(grid, _break_ref, _factor_romper, ogoals, false)
+	_outpost_goals = _outpost_goal_cells() if out_n > 0 else PackedInt32Array()
 	grid.field_dirty = false
 	_since_field = 0.0
 

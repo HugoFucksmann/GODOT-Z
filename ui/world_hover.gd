@@ -99,13 +99,15 @@ static func _hover_char(v, screen_mp: Vector2) -> Dictionary:
 	if fat_pct >= 5:
 		lines.append("Fatiga: %d%%" % fat_pct)
 
+	var is_escort: bool = not is_pilot and c.follow_id == v.controlled_id and c.follow_id >= 0
+	var hint_txt := "Movete o pulsá Guardia para bajar de la torre" if in_tower else ("PJ principal · Flechas o WASD para mover" if is_pilot else ("Clic der. / doble clic: tomar control · Shift+clic: dejar de escoltar" if is_escort else "Clic izq./der.: tomar control · Shift+clic: escoltar"))
 	return {
 		"key": "char:%d" % cid,
 		"title": "%s%s" % [c.char_name, " ★" if is_pilot else ""],
 		"subtitle": "%s · %s" % [role, ord_txt],
 		"accent": WorldView.CHAR_COLORS[cid % 6],
 		"lines": lines,
-		"hint": "Movete o pulsá Guardia para bajar de la torre" if in_tower else "Clic izq.: elegir · Shift+clic: escoltar",
+		"hint": hint_txt,
 	}
 
 
@@ -289,7 +291,13 @@ static func _hover_container(v, screen_mp: Vector2, tile_p: Vector2) -> Dictiona
 				}
 			if empty:
 				if c.restock_in > 0.0:
-					lines.append("Reposición estimada en %.0fs" % c.restock_in)
+					var restock_txt := "Reposición estimada en %.0fs" % c.restock_in
+					if bool(w.bal.get("exploracion", {}).get("reposicion_botin_pausa_si_hay_personajes_cerca", true)):
+						for ch in w.chars:
+							if ch.alive and ch.pos.distance_to(c.pos) < 15.0:
+								restock_txt += " (pausada: personaje cerca)"
+								break
+					lines.append(restock_txt)
 				else:
 					lines.append("Sin reposición automática" if c.no_restock else "Contenedor vacío")
 			else:

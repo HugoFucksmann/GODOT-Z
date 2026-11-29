@@ -450,11 +450,11 @@ func uids_in_cone(origin: Vector2, dir: Vector2, radius: float, half_angle_rad: 
 		out.append(cands[k][1])
 	return out
 
-func step(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
-	_move(dt, grid, field, _central_pos, cpos, calive, npos, nalive)
+func step(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray(), extra_fields: Array[CostField] = []) -> void:
+	_move(dt, grid, field, _central_pos, cpos, calive, npos, nalive, extra_fields)
 	_separate(grid)
 
-func _move(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray()) -> void:
+func _move(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos: PackedVector2Array, calive: PackedByteArray, npos: PackedVector2Array = PackedVector2Array(), nalive: PackedByteArray = PackedByteArray(), extra_fields: Array[CostField] = []) -> void:
 	var w := grid.width
 	var h := grid.height
 	var blocks := grid.blocks
@@ -549,6 +549,16 @@ func _move(dt: float, grid: Grid, field: CostField, _central_pos: Vector2, cpos:
 			var cx := clampi(int(p.x), 0, w - 1)
 			var cy := clampi(int(p.y), 0, h - 1)
 			var b := field.best_neighbor(grid, cx, cy)
+			if b < 0 and not extra_fields.is_empty():
+				var best_od := INF
+				for ef in extra_fields:
+					if ef.in_window(cx, cy):
+						var eb := ef.best_neighbor(grid, cx, cy)
+						if eb >= 0:
+							var ed := ef.distance_at(cx, cy)
+							if ed < best_od:
+								best_od = ed
+								b = eb
 			if b < 0:
 				# Sin camino en el campo (personajes fuera de la ventana o sin vía): persecución
 				# directa al personaje vivo más cercano. Sin personajes vivos, se quedan quietos.

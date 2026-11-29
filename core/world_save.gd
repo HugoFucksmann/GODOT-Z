@@ -106,6 +106,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"pos": _v2(cm["pos"]), "radio": cm["radio"], "hp": cm["hp"], "max_hp": cm["max_hp"],
 			"alive": cm["alive"], "rel": cm["rel"], "ofertas": cm["ofertas"], "botin": cm["botin"],
 			"recruited": cm["recruited"], "raid_t": cm["raid_t"],
+			"max_guards": int(cm.get("max_guards", 2)), "guard_regen_t": float(cm.get("guard_regen_t", 90.0)),
 		})
 	var npcs_arr := []
 	for n in w.npcs:
@@ -113,6 +114,7 @@ static func to_dict(w: World, ui_state: Dictionary = {}) -> Dictionary:
 			"id": n["id"], "cid": n["cid"], "pos": _v2(n["pos"]), "home": _v2(n["home"]),
 			"hp": n["hp"], "max_hp": n["max_hp"], "alive": n["alive"], "faction": n["faction"],
 			"dmg": n["dmg"], "range": n["range"], "cd": n["cd"], "is_raider": n["is_raider"],
+			"last_hit_t": float(n.get("last_hit_t", -100.0)),
 		})
 	var nodes_arr := []
 	for nid in w.resource_nodes:
@@ -302,6 +304,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 				"alive": bool(cm["alive"]), "rel": int(cm["rel"]), "ofertas": _norm_offers(cm.get("ofertas", [])),
 				"botin": _ints(cm.get("botin", {})), "recruited": bool(cm.get("recruited", false)),
 				"raid_t": float(cm.get("raid_t", 200.0)),
+				"max_guards": int(cm.get("max_guards", 2)), "guard_regen_t": float(cm.get("guard_regen_t", 90.0)),
 			})
 		w.npcs.clear()
 		for n in d.get("npcs", []):
@@ -309,6 +312,7 @@ static func from_dict(data: Dictionary, d: Dictionary) -> World:
 				"id": int(n["id"]), "cid": int(n["cid"]), "pos": _fv(n["pos"]), "home": _fv(n["home"]),
 				"hp": float(n["hp"]), "max_hp": float(n["max_hp"]), "alive": bool(n["alive"]), "faction": str(n["faction"]),
 				"dmg": float(n["dmg"]), "range": float(n["range"]), "cd": float(n["cd"]), "is_raider": bool(n.get("is_raider", false)),
+				"last_hit_t": float(n.get("last_hit_t", -100.0)),
 			})
 		w._next_npc_id = int(d.get("next_npc", 1))
 	else:

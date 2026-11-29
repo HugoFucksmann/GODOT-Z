@@ -149,24 +149,82 @@ static func reactive_fire(w, c: Character, allow_retreat: bool = true) -> void:
 		return
 	c.retreat_t -= w.tick_dt
 	var st := weapon_stats(w, c)
-	# Retroceso reactivo (docs/11): herido y con un zombie encima, se aleja para dar tiempo al jugador.
+	# Retroceso reactivo: herido y con un zombie encima, elige una ruta despejada (evitando agua/muros y acercándose a cobertura aliada).
 	var jp: Dictionary = w.bal["jugador"]
 	var sw: ZombieSwarm = w.swarm
 	if allow_retreat and jp.get("retroceso_reactivo", false) and c.retreat_t <= 0.0 and c.hp < c.max_hp * jp["retroceso_vida_bajo"]:
 		var near := sw.nearest_uid(c.pos, 1.6)
 		if near >= 0:
-			var zi := sw.index_of(near)
-			if zi >= 0:
-				var away := (c.pos - sw.pos[zi]).normalized()
-				if away == Vector2.ZERO:
-					away = Vector2.RIGHT
-				c.retreat_t = 2.0
-				var retreat_dest := c.pos + away * float(jp["retroceso_distancia"])
-				retreat_dest.x = clampf(retreat_dest.x, 0.5, w.grid.width - 0.5)
-				retreat_dest.y = clampf(retreat_dest.y, 0.5, w.grid.height - 0.5)
-				w._assign(c, {"type": "move", "dest": retreat_dest})
-				w._plan(c, retreat_dest)
-				return
+			var repel := Vector2.ZERO
+			var threat_r := 3.2
+			var tr2 := threat_r * threat_r
+			if sw._sp_w > 0 and sw._sp_h > 0:
+				var x0 := clampi(int(floor(c.pos.x - threat_r)), 0, sw._sp_w - 1)
+				var x1 := clampi(int(floor(c.pos.x + threat_r)), 0, sw._sp_w - 1)
+				var y0 := clampi(int(floor(c.pos.y - threat_r)), 0, sw._sp_h - 1)
+				var y1 := clampi(int(floor(c.pos.y + threat_r)), 0, sw._sp_h - 1)
+				for cy in range(y0, y1 + 1):
+					var row := cy * sw._sp_w
+					for cx in range(x0, x1 + 1):
+						var zi := sw._cell_head[row + cx]
+						while zi >= 0:
+							var dv := c.pos - sw.pos[zi]
+							var d2 := dv.length_squared()
+							if d2 > 0.0001 and d2 <= tr2:
+								repel += dv / maxf(d2, 0.25)
+							zi = sw._znext[zi]
+			else:
+				for zi in sw.count:
+					var dv := c.pos - sw.pos[zi]
+					var d2 := dv.length_squared()
+					if d2 > 0.0001 and d2 <= tr2:
+						repel += dv / maxf(d2, 0.25)
+			if repel == Vector2.ZERO:
+				var zi0 := sw.index_of(near)
+				if zi0 >= 0:
+					repel = c.pos - sw.pos[zi0]
+			var away := repel.normalized() if repel.length_squared() > 0.0001 else Vector2.RIGHT
+			var anchor_dir := Vector2.ZERO
+			var best_anchor_d2 := 14.0 * 14.0
+			for ch in w.chars:
+				if ch.alive and ch.id != c.id:
+					var d2 := c.pos.distance_squared_to(ch.pos)
+					if d2 > 4.0 and d2 < best_anchor_d2:
+						best_anchor_d2 = d2
+						anchor_dir = (ch.pos - c.pos).normalized()
+			for ti in w._turrets:
+				var tp := Vector2(w.grid.cell_of(ti)) + Vector2(0.5, 0.5)
+				var d2 := c.pos.distance_squared_to(tp)
+				if d2 > 2.25 and d2 < best_anchor_d2:
+					best_anchor_d2 = d2
+					anchor_dir = (tp - c.pos).normalized()
+			var has_anchor := anchor_dir != Vector2.ZERO
+			var retreat_dist := float(jp["retroceso_distancia"])
+			var best_dest := Vector2(
+				clampf(c.pos.x + away.x * retreat_dist, 0.5, w.grid.width - 0.5),
+				clampf(c.pos.y + away.y * retreat_dist, 0.5, w.grid.height - 0.5))
+			var best_score := -INF
+			for ang in [0.0, 0.52, -0.52, 1.05, -1.05, 1.57, -1.57, PI]:
+				var cdir := away.rotated(ang)
+				var cand := Vector2(
+					clampf(c.pos.x + cdir.x * retreat_dist, 0.5, w.grid.width - 0.5),
+					clampf(c.pos.y + cdir.y * retreat_dist, 0.5, w.grid.height - 0.5))
+				var cc: Vector2i = w.cell_of(cand)
+				var sc := cdir.dot(away) * 2.5
+				if not w.nav.is_point_solid(cc) and w._has_clear_walk_line(c.pos, cand):
+					sc += 4.0
+				elif not w.nav.is_point_solid(cc):
+					sc += 1.5
+				else:
+					sc -= 8.0
+				if has_anchor and cdir.dot(away) >= 0.2:
+					sc += cdir.dot(anchor_dir) * 0.65
+				if sc > best_score:
+					best_score = sc
+					best_dest = cand
+			c.retreat_t = 2.0
+			w._assign(c, {"type": "move", "dest": best_dest, "reactive": true})
+			w._plan(c, best_dest)
 	if c.cooldown > 0.0:
 		return
 	var u := nearest_visible_zombie(w, c.pos, st["alcance"] + 0.3)
@@ -261,14 +319,12 @@ static func cmd_manual_fire(w, cid: int, aim_pos: Vector2) -> String:
 	if pellets > 1:
 		var spread: float = float(st.get("dispersion", 0.55))
 		var raw_hits := sw.uids_in_cone(c.pos, d_norm, max_range + 0.5, spread, pellets * 2)
-		var hits: Array[int] = []
+		var sg_targets: Array = []
 		for hid in raw_hits:
-			if hits.size() >= pellets:
-				break
 			var hzi := sw.index_of(hid)
 			if hzi >= 0 and has_los(w, c.pos, sw.pos[hzi], false):
-				hits.append(hid)
-		var npc_hits: Array = []
+				var zp := sw.pos[hzi]
+				sg_targets.append({"kind": "z", "id": hid, "pos": zp, "dist": c.pos.distance_to(zp), "dmg": dmg, "pellets": 1, "extra": 0})
 		var min_dot := cos(spread)
 		for npc in w.npcs:
 			if not npc["alive"] or npc["faction"] == "aliada":
@@ -278,8 +334,8 @@ static func cmd_manual_fire(w, cid: int, aim_pos: Vector2) -> String:
 			var dist := v.length()
 			if dist > 0.05 and dist <= max_range + 0.5 and v.normalized().dot(d_norm) >= min_dot and has_los(w, c.pos, np, false):
 				if npc["faction"] == "hostil" or (npc["faction"] == "neutral" and aim_pos.distance_to(np) < 0.85):
-					npc_hits.append(npc)
-		if hits.is_empty() and npc_hits.is_empty():
+					sg_targets.append({"kind": "npc", "id": int(npc["id"]), "pos": np, "dist": dist, "dmg": dmg, "pellets": 1, "extra": 0})
+		if sg_targets.is_empty():
 			for ang in [-spread * 0.65, 0.0, spread * 0.65]:
 				var ray_dir := d_norm.rotated(ang)
 				var rlen := ray_wall_dist(w, c.pos, ray_dir, max_range + 0.5)
@@ -287,22 +343,28 @@ static func cmd_manual_fire(w, cid: int, aim_pos: Vector2) -> String:
 				w.shot.emit(c.pos, miss_pt, true)
 				w.shot_kind.emit(c.pos, miss_pt, "shotgun")
 			return ""
-		for hid in hits:
-			var hzi := sw.index_of(hid)
-			if hzi >= 0:
-				var hp2 := sw.pos[hzi]
-				w.shot.emit(c.pos, hp2, true)
-				w.shot_kind.emit(c.pos, hp2, "shotgun")
-				w.zombie_hit.emit(hp2, dmg)
-				sw.damage_uid(hid, dmg)
-				if kb > 0.0:
-					sw.knockback_uid(hid, hp2 - c.pos, kb, g)
-		for nh in npc_hits:
-			var np: Vector2 = nh["pos"]
-			w.shot.emit(c.pos, np, true)
-			w.shot_kind.emit(c.pos, np, "shotgun")
-			w.zombie_hit.emit(np, dmg)
-			w._damage_npc(nh["id"], dmg, c.id)
+		sg_targets.sort_custom(func(a, b): return float(a["dist"]) < float(b["dist"]))
+		if sg_targets.size() > pellets:
+			sg_targets = sg_targets.slice(0, pellets)
+		_resolve_shotgun_pellets(sg_targets, pellets, dmg, max_range)
+		for tg in sg_targets:
+			var tp: Vector2 = tg["pos"]
+			var tdmg := float(tg["dmg"])
+			var tpel := int(tg["pellets"])
+			if tg["kind"] == "z":
+				var hid := int(tg["id"])
+				if sw.index_of(hid) >= 0:
+					w.shot.emit(c.pos, tp, true)
+					w.shot_kind.emit(c.pos, tp, "shotgun")
+					w.zombie_hit.emit(tp, tdmg)
+					sw.damage_uid(hid, tdmg)
+					if kb > 0.0:
+						sw.knockback_uid(hid, tp - c.pos, kb * (1.0 + 0.12 * float(tpel - 1)), g)
+			else:
+				w.shot.emit(c.pos, tp, true)
+				w.shot_kind.emit(c.pos, tp, "shotgun")
+				w.zombie_hit.emit(tp, tdmg)
+				w._damage_npc(int(tg["id"]), tdmg, c.id)
 		return ""
 
 	# Disparo único (pistola, subfusil, rifle, arco) a lo largo de la línea de mira
@@ -430,6 +492,23 @@ static func emit_weapon_noise(w, origin: Vector2, skind: String, custom_noise: f
 			w.noise_emitted.emit(origin, r)
 
 
+static func _resolve_shotgun_pellets(targets: Array, pellets: int, dmg: float, max_range: float) -> void:
+	if targets.is_empty() or targets.size() >= pellets:
+		return
+	var rem := pellets - targets.size()
+	var n := targets.size()
+	var rng_f := maxf(max_range, 0.5)
+	for k in rem:
+		var ti := k % n
+		targets[ti]["extra"] = int(targets[ti]["extra"]) + 1
+		var extra_n := int(targets[ti]["extra"])
+		var d_frac := float(targets[ti]["dist"]) / rng_f
+		var hit_ok := (extra_n == 1 and d_frac <= 0.78) or (extra_n == 2 and d_frac <= 0.45) or (extra_n >= 3 and d_frac <= 0.35)
+		if hit_ok:
+			targets[ti]["dmg"] = float(targets[ti]["dmg"]) + dmg * 0.60
+			targets[ti]["pellets"] = int(targets[ti]["pellets"]) + 1
+
+
 static func fire(w, c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var sw: ZombieSwarm = w.swarm
 	var zi := sw.index_of(zombie_uid)
@@ -450,26 +529,33 @@ static func fire(w, c: Character, zombie_uid: int, st: Dictionary) -> void:
 	var skind := shot_fx_kind(st)
 	emit_weapon_noise(w, c.pos, skind, float(st.get("ruido", -1.0)))
 	if pellets > 1:
-		var raw_hits := sw.uids_in_cone(c.pos, dir, st["alcance"] + 0.5, st.get("dispersion", 0.55), pellets * 2)
-		var hits: Array[int] = []
+		var dmg := float(st["danio"])
+		var max_range := float(st["alcance"])
+		var raw_hits := sw.uids_in_cone(c.pos, dir, max_range + 0.5, st.get("dispersion", 0.55), pellets * 2)
+		var sg_targets: Array = []
 		for hid in raw_hits:
-			if hits.size() >= pellets:
+			if sg_targets.size() >= pellets:
 				break
 			var hzi := sw.index_of(hid)
 			if hzi >= 0 and has_los(w, c.pos, sw.pos[hzi], false):
-				hits.append(hid)
-		if hits.is_empty():
-			hits = [zombie_uid]
-		for hid in hits:
+				var hp2 := sw.pos[hzi]
+				sg_targets.append({"kind": "z", "id": hid, "pos": hp2, "dist": c.pos.distance_to(hp2), "dmg": dmg, "pellets": 1, "extra": 0})
+		if sg_targets.is_empty():
+			sg_targets.append({"kind": "z", "id": zombie_uid, "pos": zp, "dist": c.pos.distance_to(zp), "dmg": dmg, "pellets": 1, "extra": 0})
+		_resolve_shotgun_pellets(sg_targets, pellets, dmg, max_range)
+		for tg in sg_targets:
+			var hid := int(tg["id"])
 			var hzi := sw.index_of(hid)
 			if hzi >= 0:
 				var hp3 := sw.pos[hzi]
+				var tdmg := float(tg["dmg"])
+				var tpel := int(tg["pellets"])
 				w.shot.emit(c.pos, hp3, true)
 				w.shot_kind.emit(c.pos, hp3, skind)
-				w.zombie_hit.emit(hp3, st["danio"])
-				sw.damage_uid(hid, st["danio"])
+				w.zombie_hit.emit(hp3, tdmg)
+				sw.damage_uid(hid, tdmg)
 				if kb > 0.0:
-					sw.knockback_uid(hid, hp3 - c.pos, kb, w.grid)
+					sw.knockback_uid(hid, hp3 - c.pos, kb * (1.0 + 0.12 * float(tpel - 1)), w.grid)
 	else:
 		w.shot.emit(c.pos, zp, st["alcance"] > 1.6)
 		w.shot_kind.emit(c.pos, zp, skind)

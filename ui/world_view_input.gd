@@ -186,10 +186,12 @@ static func on_key(v, e: InputEventKey) -> void:
 		v.get_viewport().set_input_as_handled()
 
 
-static func pick_char_at_screen(v, screen_mp: Vector2, max_px: float = 24.0) -> int:
+static func pick_char_at_screen(v, screen_mp: Vector2, max_px: float = 24.0, exclude_id: int = -1) -> int:
 	var best := -1
 	var bd := max_px
 	for c in v.world.alive_chars():
+		if c.id == exclude_id:
+			continue
 		var h := 1.25 if v.world.is_operating(c) else 0.85
 		var d := screen_pos(v, c.pos, h).distance_to(screen_mp)
 		if d < bd:
@@ -235,23 +237,40 @@ static func on_mouse_button(v, e: InputEventMouseButton) -> void:
 					v._box_screen_start = v.get_viewport().get_mouse_position()
 				else:
 					var mp: Vector2 = v.get_viewport().get_mouse_position()
+					var ch: Character = v.active_controlled()
 					var enemy_near := false
 					for zi in v.world.swarm.count:
 						var zp: Vector2 = v.world.swarm.pos[zi]
-						if v.world.cell_visible(v.world.cell_of(zp)) and screen_pos(v, zp, 0.85).distance_to(mp) < 28.0:
+						if v.world.cell_visible(v.world.cell_of(zp)) and screen_pos(v, zp, 0.85).distance_to(mp) < 48.0:
 							enemy_near = true
 							break
 					if not enemy_near:
 						for npc in v.world.npcs:
-							if npc["alive"] and npc["faction"] == "hostil" and v.world.cell_visible(v.world.cell_of(npc["pos"])) and screen_pos(v, npc["pos"], 0.85).distance_to(mp) < 28.0:
+							if npc["alive"] and npc["faction"] == "hostil" and v.world.cell_visible(v.world.cell_of(npc["pos"])) and screen_pos(v, npc["pos"], 0.85).distance_to(mp) < 48.0:
 								enemy_near = true
 								break
+					if not enemy_near and ch != null and not v.world.is_operating(ch):
+						var aim_t := mouse_tile(v)
+						var aim_dir := aim_t - ch.pos
+						var d_norm := aim_dir.normalized() if aim_dir.length_squared() > 0.0001 else (v._face.get(ch.id, Vector2.DOWN) as Vector2)
+						var st: Dictionary = v.world.weapon_stats(ch)
+						var occ_r: float = v.world._ray_wall_dist(ch.pos, d_norm, float(st["alcance"]))
+						if WorldViewSync.aim_has_target(v, ch.pos, aim_t, d_norm, occ_r, st):
+							enemy_near = true
 					var picked_c := -1 if enemy_near else pick_char_at_screen(v, mp, 24.0)
-					if picked_c >= 0 and (picked_c != v.controlled_id or not v._follow_cam or v.camera_center().distance_to(v.world.chars[picked_c].pos) >= 1.5):
+					var should_focus := false
+					if picked_c >= 0:
+						var picked_ch: Character = v.world.chars[picked_c]
+						if picked_c == v.controlled_id:
+							should_focus = not v._follow_cam and v.camera_center().distance_to(picked_ch.pos) >= 4.0
+						elif picked_ch.follow_id == v.controlled_id and v.controlled_id >= 0:
+							should_focus = e.double_click or e.ctrl_pressed
+						else:
+							should_focus = true
+					if should_focus:
 						v._firing_held = false
 						v.focus_principal(picked_c)
 					else:
-						var ch: Character = v.active_controlled()
 						if ch != null and v.world.is_operating(ch):
 							v._firing_held = false
 							v._report("en_torre")
@@ -339,7 +358,7 @@ static func finish_selection(v, additive: bool, select_screen_on_unit: bool = fa
 		v.focus_character(v.controlled_id, true)
 
 
-## Clic derecho: la orden depende de lo que hay bajo el cursor 3D (Shift = atacar en movimiento, Ctrl = encolar orden).
+## Clic derecho: interactúa con objetos, estructuras, objetivos u otros personajes bajo el cursor 3D (Shift+clic der. en PJ = escoltar, Ctrl = encolar).
 static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool = false) -> void:
 	var mp: Vector2 = v.get_viewport().get_mouse_position()
 	var ids: Array = []
@@ -363,17 +382,6 @@ static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool 
 	if actor_ids.has(v.controlled_id):
 		actor_ids.erase(v.controlled_id)
 		actor_ids.push_front(v.controlled_id)
-	var move_ids: Array = []
-	for cid in actor_ids:
-		if cid == v.controlled_id or v.world.chars[cid].follow_id != v.controlled_id:
-			move_ids.append(cid)
-	if move_ids.is_empty():
-		move_ids = actor_ids
-	if attack_move:
-		v.world.cmd_attack_move(move_ids, t, queue)
-		if queue:
-			v.flash("Orden encolada")
-		return
 	var cell: Vector2i = v.world.cell_of(t)
 	var sw: ZombieSwarm = v.world.swarm
 	var best_z := -1
@@ -391,6 +399,19 @@ static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool 
 			if d2 < bd and v.world.cell_visible(v.world.cell_of(sw.pos[i])):
 				bd = d2
 				best_z = sw.uid[i]
+	var picked_rc := pick_char_at_screen(v, mp, 24.0, v.controlled_id)
+	if picked_rc >= 0:
+		var rc_ch: Character = v.world.chars[picked_rc]
+		var rc_h := 1.25 if v.world.is_operating(rc_ch) else 0.85
+		var rc_px := screen_pos(v, rc_ch.pos, rc_h).distance_to(mp)
+		if best_z < 0 or attack_move or rc_px <= bd_px:
+			if attack_move:
+				v.toggle_follower(picked_rc)
+				v.flash("%s ahora te escolta" % rc_ch.char_name if rc_ch.follow_id == v.controlled_id else "%s dejó de escoltar" % rc_ch.char_name)
+			else:
+				v.focus_principal(picked_rc)
+				v.flash("Controlando a %s" % rc_ch.char_name)
+			return
 	if best_z >= 0:
 		v.world.cmd_attack(ids, best_z, queue)
 		return
@@ -403,6 +424,14 @@ static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool 
 		var c: LootContainer = v.world.containers[cid]
 		if c.is_body or v.world.cell_visible(v.world.cell_of(c.pos)):
 			if screen_pos(v, c.pos, 0.4).distance_to(mp) < 30.0 or c.pos.distance_to(t) < 0.95:
+				if c.is_empty():
+					if not c.is_body:
+						if c.restock_in > 0.0:
+							v.flash("Caja vacía (se repone en %ds)" % int(ceil(c.restock_in)))
+						else:
+							v.flash("Caja vacía")
+						return
+					continue
 				v.world.cmd_loot(ids, cid, queue)
 				return
 	for r in v.world.recruits:
@@ -468,9 +497,6 @@ static func context_order(v, t: Vector2, attack_move: bool = false, queue: bool 
 	if pid == Grid.CENTRAL_ID and g.hp[i] < g.max_hp(pid):
 		v.world.cmd_repair(ids, cell, false, queue)
 		return
-	v.world.cmd_move(move_ids, t, queue)
-	if queue:
-		v.flash("Punto de ruta encolado")
 
 
 static func manual_move_vector(v) -> Vector2:

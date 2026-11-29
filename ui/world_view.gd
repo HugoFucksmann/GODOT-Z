@@ -597,6 +597,8 @@ static func error_text(err: String) -> String:
 	var texts := {
 		"sin_materiales": "Faltan materiales", "fuera_de_radio": "Fuera del radio de construcción", "ocupado": "Tile ocupado",
 		"terreno_bloqueado": "No se puede construir sobre agua o muros del mapa",
+		"terreno_puente": "No se puede construir sobre puentes",
+		"contenedor_vacio": "Ese contenedor ya está vacío",
 		"fuera_del_mapa": "Fuera del mapa", "sin_personaje": "Seleccioná un personaje para construir esto",
 		"sin_medicina": "No hay medicina", "vida_completa": "Ya tiene la vida completa", "no_es_de_puesto": "No es una defensa de puesto",
 		"ya_reclutado": "Ya está reclutado", "no_domina": "No domina ese tipo de arma",

@@ -11,6 +11,7 @@ static func build_communities(w) -> void:
 		var cp := Vector2(cd["pos"][0], cd["pos"][1]) + Vector2(0.5, 0.5)
 		var fac := str(cd.get("faccion", "neutral"))
 		var max_hp := float(cd.get("vida", 800.0))
+		var ng := int(cd.get("guardias", 2))
 		var comm := {
 			"idx": ci,
 			"id": str(cd["id"]),
@@ -26,9 +27,10 @@ static func build_communities(w) -> void:
 			"botin": cd.get("botin_campamento", {}).duplicate(),
 			"recruited": false,
 			"raid_t": raid_interval * (0.85 + 0.3 * w.rng.randf()),
+			"max_guards": ng,
+			"guard_regen_t": 90.0,
 		}
 		w.communities.append(comm)
-		var ng := int(cd.get("guardias", 2))
 		for gk in ng:
 			var ang := TAU * float(gk) / maxf(float(ng), 1.0)
 			var gp := cp + Vector2(cos(ang), sin(ang)) * 2.4
@@ -53,6 +55,7 @@ static func spawn_npc(w, comm_idx: int, p: Vector2, home_p: Vector2, faction: St
 		"range": 6.5,
 		"cd": w.rng.randf() * 0.5,
 		"is_raider": is_raider,
+		"last_hit_t": -100.0,
 	})
 	return id
 
@@ -170,6 +173,77 @@ static func cmd_recruit_community(w, comm_idx: int) -> String:
 	return ""
 
 
+static func _raider_struct_score(w, np: Vector2, pi: int) -> float:
+	var g: Grid = w.grid
+	if pi < 0 or pi >= g.piece.size() or pi == g.central_idx:
+		return 1e18
+	var pid: String = g.piece[pi]
+	if pid == "":
+		return 1e18
+	var pp := Vector2(g.cell_of(pi)) + Vector2(0.5, 0.5)
+	var d := np.distance_to(pp)
+	var pdef: Dictionary = g.defs.get(pid, {})
+	var bonus := 0.0
+	if w._turrets.has(pi) or pid == "torre_vigia" or str(pdef.get("tipo", "")) == "defensa":
+		bonus = 6.0
+	elif w._producers.has(pi) or pid == "puesto":
+		bonus = 3.5
+	return d - bonus
+
+
+static func _pick_raider_struct(w, np: Vector2) -> int:
+	var g: Grid = w.grid
+	var best_i := -1
+	var best_sc := 1e18
+	for ti in w._turrets:
+		var sc := _raider_struct_score(w, np, int(ti))
+		if sc < best_sc:
+			best_sc = sc
+			best_i = int(ti)
+	for pi in w._producers:
+		var sc := _raider_struct_score(w, np, int(pi))
+		if sc < best_sc:
+			best_sc = sc
+			best_i = int(pi)
+	for s in w.sites:
+		if bool(s.get("founded", false)):
+			var scell: Vector2i = w.world_cell(s["pos"])
+			var si := g.idx(scell.x, scell.y)
+			var sc := _raider_struct_score(w, np, si)
+			if sc < best_sc:
+				best_sc = sc
+				best_i = si
+	var nc: Vector2i = w.cell_of(np)
+	for dy in range(-9, 10):
+		var cy := nc.y + dy
+		if cy < 0 or cy >= g.height:
+			continue
+		for dx in range(-9, 10):
+			var cx := nc.x + dx
+			if cx < 0 or cx >= g.width:
+				continue
+			var gi := g.idx(cx, cy)
+			var sc := _raider_struct_score(w, np, gi)
+			if sc < best_sc:
+				best_sc = sc
+				best_i = gi
+	var cc: Vector2i = g.central
+	for dy in range(-8, 9):
+		var cy := cc.y + dy
+		if cy < 0 or cy >= g.height:
+			continue
+		for dx in range(-8, 9):
+			var cx := cc.x + dx
+			if cx < 0 or cx >= g.width:
+				continue
+			var gi := g.idx(cx, cy)
+			var sc := _raider_struct_score(w, np, gi)
+			if sc < best_sc:
+				best_sc = sc
+				best_i = gi
+	return best_i
+
+
 static func update_communities(w, dt: float) -> void:
 	if w.communities.is_empty():
 		return
@@ -178,6 +252,16 @@ static func update_communities(w, dt: float) -> void:
 	var ccfg: Dictionary = w.bal.get("comunidades_ia", {})
 	var aggro_r := float(ccfg.get("radio_agresion_hostil", 13.0))
 	var raid_interval := float(ccfg.get("intervalo_incursion", 260.0))
+	var alive_guards := {}
+	var last_camp_hit := {}
+	for npc in w.npcs:
+		if not bool(npc.get("is_raider", false)):
+			var cid := int(npc["cid"])
+			if npc["alive"]:
+				alive_guards[cid] = int(alive_guards.get(cid, 0)) + 1
+			var lht := float(npc.get("last_hit_t", -100.0))
+			if lht > float(last_camp_hit.get(cid, -100.0)):
+				last_camp_hit[cid] = lht
 	for comm in w.communities:
 		if not comm["alive"]:
 			continue
@@ -189,12 +273,38 @@ static func update_communities(w, dt: float) -> void:
 					var off := Vector2(w.rng.randf_range(-2.0, 2.0), w.rng.randf_range(-2.0, 2.0))
 					spawn_npc(w, comm["idx"], w._walkable_spawn_pos(comm["pos"] + off), comm["pos"], "hostil", true)
 				w.alert.emit("¡Incursión de %s rumbo a tu base!" % comm["nombre"], 2)
+		else:
+			var cid := int(comm["idx"])
+			var alive_n := int(alive_guards.get(cid, 0))
+			var max_g := int(comm.get("max_guards", 2))
+			if alive_n > 0 and alive_n < max_g:
+				var quiet: bool = (float(w.game_time) - float(last_camp_hit.get(cid, -100.0)) > 10.0) and sw.nearest_uid(comm["pos"], float(comm["radio"]) + 2.0) < 0
+				if quiet:
+					var rt := float(comm.get("guard_regen_t", 90.0)) - dt
+					if rt <= 0.0:
+						comm["guard_regen_t"] = 90.0
+						for ni in w.npcs.size():
+							var dead_n: Dictionary = w.npcs[ni]
+							if int(dead_n["cid"]) == cid and not bool(dead_n.get("is_raider", false)) and not bool(dead_n["alive"]):
+								w.npcs.remove_at(ni)
+								break
+						var ang := w.rng.randf() * TAU
+						var gp := w._walkable_spawn_pos(comm["pos"] + Vector2(cos(ang), sin(ang)) * 2.4)
+						spawn_npc(w, cid, gp, comm["pos"], str(comm["faction"]), false)
+						sync_comm_hp(w, comm)
+						w.community_updated.emit(cid)
+					else:
+						comm["guard_regen_t"] = rt
+	var sync_dirty := {}
 	for npc in w.npcs:
 		if not npc["alive"]:
 			continue
 		npc["cd"] = maxf(float(npc["cd"]) - dt, 0.0)
 		var np: Vector2 = npc["pos"]
 		var fac: String = npc["faction"]
+		var is_raider: bool = bool(npc.get("is_raider", false))
+		var cid := int(npc["cid"])
+		var comm: Dictionary = w.communities[cid] if cid >= 0 and cid < w.communities.size() else {}
 		var tgt_char: Character = null
 		var best_cd := aggro_r * aggro_r
 		if fac == "hostil":
@@ -209,6 +319,12 @@ static func update_communities(w, dt: float) -> void:
 			z_uid = w._nearest_visible_zombie(np, float(npc["range"]) + 2.5)
 			if z_uid < 0:
 				z_uid = sw.nearest_uid(np, float(npc["range"]) + 2.5)
+		if not is_raider and fac != "hostil" and tgt_char == null and z_uid < 0:
+			var cur_hp := float(npc["hp"])
+			var max_hp := float(npc["max_hp"])
+			if cur_hp < max_hp and float(w.game_time) - float(npc.get("last_hit_t", -100.0)) > 10.0:
+				npc["hp"] = minf(max_hp, cur_hp + 3.5 * dt)
+				sync_dirty[cid] = true
 		if tgt_char != null:
 			var d := np.distance_to(tgt_char.pos)
 			if d <= float(npc["range"]) and w._has_los(np, tgt_char.pos, fac == "hostil"):
@@ -218,7 +334,7 @@ static func update_communities(w, dt: float) -> void:
 					w.shot_kind.emit(np, tgt_char.pos, "rifle")
 					if tgt_char.dodge_t <= 0.0:
 						w._hurt(tgt_char, float(npc["dmg"]) * (1.0 - w.armor_reduction(tgt_char)))
-			elif fac == "hostil" and npc["is_raider"] and d <= float(npc["range"]):
+			elif fac == "hostil" and is_raider and d <= float(npc["range"]):
 				var bi: int = w._first_blocking_piece(np, tgt_char.pos)
 				if bi >= 0:
 					if npc["cd"] <= 0.0:
@@ -235,6 +351,7 @@ static func update_communities(w, dt: float) -> void:
 			var zi := sw.index_of(z_uid)
 			if zi >= 0:
 				var zp := sw.pos[zi]
+				var leash := float(comm.get("radio", 6.5)) + 5.0
 				if np.distance_to(zp) <= float(npc["range"]) and w._has_los(np, zp, false):
 					if npc["cd"] <= 0.0:
 						npc["cd"] = 0.85
@@ -242,34 +359,56 @@ static func update_communities(w, dt: float) -> void:
 						w.shot_kind.emit(np, zp, "pistol")
 						w.zombie_hit.emit(zp, float(npc["dmg"]))
 						sw.damage_uid(z_uid, float(npc["dmg"]))
-				else:
+				elif is_raider or zp.distance_to(npc["home"]) <= leash:
 					move_npc_toward(w, npc, zp, 2.2, dt)
-		elif npc["is_raider"]:
-			var cpos: Vector2 = w.central_pos()
-			if np.distance_to(cpos) <= float(npc["range"]):
-				if w._has_los(np, cpos, true, true):
-					if npc["cd"] <= 0.0:
-						npc["cd"] = 0.9
-						w.shot.emit(np, cpos, true)
-						w.shot_kind.emit(np, cpos, "rifle")
-						g.damage(g.central_idx, float(npc["dmg"]))
-				else:
-					var bi: int = w._first_blocking_piece(np, cpos)
-					if bi >= 0:
+				elif np.distance_to(npc["home"]) > 3.5:
+					move_npc_toward(w, npc, npc["home"], 1.8, dt)
+		elif is_raider:
+			var struct_i := _pick_raider_struct(w, np)
+			if struct_i >= 0:
+				var sp := Vector2(g.cell_of(struct_i)) + Vector2(0.5, 0.5)
+				if np.distance_to(sp) <= float(npc["range"]):
+					if w._has_los(np, sp, true, true):
 						if npc["cd"] <= 0.0:
-							var bp := Vector2(g.cell_of(bi)) + Vector2(0.5, 0.5)
 							npc["cd"] = 0.9
-							w.shot.emit(np, bp, true)
-							w.shot_kind.emit(np, bp, "rifle")
-							g.damage(bi, float(npc["dmg"]))
+							w.shot.emit(np, sp, true)
+							w.shot_kind.emit(np, sp, "rifle")
+							g.damage(struct_i, float(npc["dmg"]))
 					else:
-						move_npc_toward(w, npc, cpos, 2.3, dt)
+						var bi: int = w._first_blocking_piece(np, sp)
+						if bi >= 0:
+							if npc["cd"] <= 0.0:
+								var bp := Vector2(g.cell_of(bi)) + Vector2(0.5, 0.5)
+								npc["cd"] = 0.9
+								w.shot.emit(np, bp, true)
+								w.shot_kind.emit(np, bp, "rifle")
+								g.damage(bi, float(npc["dmg"]))
+						else:
+							move_npc_toward(w, npc, sp, 2.35, dt)
+				else:
+					move_npc_toward(w, npc, sp, 2.35, dt)
 			else:
-				move_npc_toward(w, npc, cpos, 2.3, dt)
+				var hunt_ch: Character = null
+				var best_hd2 := 1e18
+				for ch in w.alive_chars():
+					var hd2 := np.distance_squared_to(ch.pos)
+					if hd2 < best_hd2:
+						best_hd2 = hd2
+						hunt_ch = ch
+				if hunt_ch != null:
+					move_npc_toward(w, npc, hunt_ch.pos, 2.35, dt)
+				else:
+					var cpos: Vector2 = w.central_pos()
+					if np.distance_to(cpos) > 3.5:
+						move_npc_toward(w, npc, cpos, 2.3, dt)
 		else:
 			var home: Vector2 = npc["home"]
 			if np.distance_to(home) > 3.5:
 				move_npc_toward(w, npc, home, 1.8, dt)
+	for scid in sync_dirty:
+		if int(scid) >= 0 and int(scid) < w.communities.size():
+			sync_comm_hp(w, w.communities[int(scid)])
+			w.community_updated.emit(int(scid))
 
 
 static func move_npc_toward(w, npc: Dictionary, goal: Vector2, speed: float, dt: float) -> void:
@@ -314,7 +453,7 @@ static func move_npc_toward(w, npc: Dictionary, goal: Vector2, speed: float, dt:
 		return
 	if bool(npc.get("is_raider", false)):
 		var cc: Vector2i = w.cell_of(np)
-		var b: int = w.field.best_neighbor(g, cc.x, cc.y)
+		var b: int = w.field.best_neighbor(g, cc.x, cc.y) if goal.distance_squared_to(w.central_pos()) <= 400.0 else -1
 		var step_goal := (Vector2(g.cell_of(b)) + Vector2(0.5, 0.5)) if b >= 0 else goal
 		var to_b := step_goal - np
 		var db := to_b.length()
@@ -386,6 +525,7 @@ static func damage_npc_by_zombie(w, npc: Dictionary, amount: float) -> void:
 	if not npc["alive"]:
 		return
 	var comm: Dictionary = w.communities[npc["cid"]]
+	npc["last_hit_t"] = float(w.game_time)
 	npc["hp"] -= amount
 	if npc["hp"] <= 0.0:
 		_kill_npc(w, npc, comm, false)
@@ -407,6 +547,7 @@ static func damage_npc(w, npc_id: int, amount: float, attacker_cid: int = -1) ->
 						n2["faction"] = "hostil"
 				w.alert.emit("¡%s ahora es hostil por tu ataque!" % comm["nombre"], 2)
 				w.community_updated.emit(comm["idx"])
+			npc["last_hit_t"] = float(w.game_time)
 			npc["hp"] -= amount
 			if npc["hp"] <= 0.0:
 				_kill_npc(w, npc, comm, attacker_cid >= 0)

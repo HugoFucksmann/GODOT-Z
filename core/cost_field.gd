@@ -21,11 +21,13 @@ var _heap := MinHeap.new()
 var _tile_cost := PackedFloat32Array()
 
 func setup(grid: Grid, margin: int) -> void:
-	var half := int(ceil(grid.build_radius)) + margin
-	ox = maxi(grid.central.x - half, 0)
-	oy = maxi(grid.central.y - half, 0)
-	size_w = mini(grid.central.x + half, grid.width - 1) - ox + 1
-	size_h = mini(grid.central.y + half, grid.height - 1) - oy + 1
+	setup_at(grid, grid.central, int(ceil(grid.build_radius)) + margin)
+
+func setup_at(grid: Grid, center: Vector2i, half: int) -> void:
+	ox = maxi(center.x - half, 0)
+	oy = maxi(center.y - half, 0)
+	size_w = mini(center.x + half, grid.width - 1) - ox + 1
+	size_h = mini(center.y + half, grid.height - 1) - oy + 1
 	dist.resize(size_w * size_h)
 	next_cell.resize(size_w * size_h)
 	next_cell.fill(-1)
