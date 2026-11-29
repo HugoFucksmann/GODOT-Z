@@ -218,7 +218,7 @@ static func _rebuild_equip_tab(h, target_c: Character, target_id: int) -> void:
 			var s_key: String = spair[1]
 			var sl_v: String = spair[2]
 			var slot_card := PanelContainer.new()
-			var has_item := (sl_v != "" and h.world.items.has(sl_v))
+			var has_item: bool = (sl_v != "" and h.world.items.has(sl_v))
 			slot_card.add_theme_stylebox_override("panel", GameTheme.panel_box(
 				Color(0.10, 0.13, 0.16, 0.95) if has_item else Color(0.065, 0.08, 0.10, 0.8),
 				Color(0.28, 0.40, 0.46, 0.9) if has_item else Color(0.16, 0.21, 0.25, 0.65), 6, 6, 1))
@@ -486,7 +486,7 @@ static func _rebuild_craft_tab(h, r: Dictionary, bench: bool) -> void:
 	for rec in h.world.data["equipo"].get("recetas_municion", []):
 		var rec_id := str(rec["id"])
 		var ammo_id := str(rec.get("municion", rec_id))
-		var can_pay := bench and h.world.can_afford(rec["costo"])
+		var can_pay: bool = bench and h.world.can_afford(rec["costo"])
 		var card := PanelContainer.new()
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		card.add_theme_stylebox_override("panel", GameTheme.panel_box(Color(0.09, 0.115, 0.14, 0.95), Color(0.28, 0.42, 0.48, 0.88) if can_pay else Color(0.20, 0.24, 0.28, 0.7), 6, 10, 1))

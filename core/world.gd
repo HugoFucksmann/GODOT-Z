@@ -793,6 +793,11 @@ func cmd_demolish(cell: Vector2i) -> bool:
 			var ucost := upgrade_cost(pid)
 			for k in ucost:
 				refund[k] = refund.get(k, 0) + int(ucost[k])
+	# El operador sale de la torre antes de quitarla: después el tile ya no es sólido y no se lo desalojaría.
+	if grid.operators.has(i):
+		for c in chars:
+			if c.alive and c.order["type"] == "operate" and int(c.order.get("i", -1)) == i:
+				_evict_operator(c)
 	if not grid.remove(cell):
 		return false
 	for c in chars:

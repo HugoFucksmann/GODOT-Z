@@ -126,11 +126,15 @@ static func _vec3_from_cfg(cfg: Dictionary, key: String, fallback: Vector3) -> V
 
 
 static func apply_model_transform(inst: Node3D, cfg: Dictionary, fit_footprint: Vector2 = Vector2.ZERO) -> Node3D:
+	# holder > scale_pivot (escala y posición, en ejes del mundo) > rot_pivot (rot_y) > modelo.
+	# La escala de ajuste se calcula con el modelo ya rotado, así que debe aplicarse fuera de la rotación.
 	var holder := Node3D.new()
+	var scale_pivot := Node3D.new()
 	var rot_pivot := Node3D.new()
 	rot_pivot.rotation.y = deg_to_rad(float(cfg.get("rot_y", 0.0)))
 	rot_pivot.add_child(inst)
-	holder.add_child(rot_pivot)
+	scale_pivot.add_child(rot_pivot)
+	holder.add_child(scale_pivot)
 
 	var sc := _vec3_from_cfg(cfg, "scale", Vector3.ONE)
 	var target_w := fit_footprint.x
@@ -152,10 +156,10 @@ static func apply_model_transform(inst: Node3D, cfg: Dictionary, fit_footprint: 
 			var uni := minf(sx, sz)
 			sc *= Vector3(sx if fit_footprint != Vector2.ZERO else uni, uni, sz if fit_footprint != Vector2.ZERO else uni)
 
-	rot_pivot.scale = sc
+	scale_pivot.scale = sc
 	var off := _vec3_from_cfg(cfg, "offset", Vector3.ZERO)
 	var ground_y := (-min_y * sc.y) if (bool(cfg.get("ground", true)) and not box_arr.is_empty()) else 0.0
-	rot_pivot.position = Vector3(off.x, ground_y + off.y, off.z)
+	scale_pivot.position = Vector3(off.x, ground_y + off.y, off.z)
 	return holder
 
 

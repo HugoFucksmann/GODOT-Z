@@ -288,8 +288,8 @@ static func update_communities(w, dt: float) -> void:
 							if int(dead_n["cid"]) == cid and not bool(dead_n.get("is_raider", false)) and not bool(dead_n["alive"]):
 								w.npcs.remove_at(ni)
 								break
-						var ang := w.rng.randf() * TAU
-						var gp := w._walkable_spawn_pos(comm["pos"] + Vector2(cos(ang), sin(ang)) * 2.4)
+						var ang: float = w.rng.randf() * TAU
+						var gp: Vector2 = w._walkable_spawn_pos(comm["pos"] + Vector2(cos(ang), sin(ang)) * 2.4)
 						spawn_npc(w, cid, gp, comm["pos"], str(comm["faction"]), false)
 						sync_comm_hp(w, comm)
 						w.community_updated.emit(cid)

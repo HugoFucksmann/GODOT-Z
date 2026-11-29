@@ -756,6 +756,11 @@ static func do_repair(w, c: Character, dt: float) -> void:
 		w.reserve[mat_key] -= 1
 		c.repair_acc -= 1.0
 	g.repair(i, amount)
+	# Al completar la pieza se cobra la fracción pendiente: sin esto, reparar daños pequeños saldría gratis.
+	if g.hp[i] >= max_hp and c.repair_acc > 0.0:
+		if int(w.reserve.get(mat_key, 0)) >= 1:
+			w.reserve[mat_key] -= 1
+		c.repair_acc = 0.0
 
 
 static func do_operate(w, c: Character, dt: float) -> void:

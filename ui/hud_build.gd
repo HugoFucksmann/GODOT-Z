@@ -563,13 +563,13 @@ static func update_info(h) -> void:
 	h._dodge_lbl.text = "Listo" if dodge_ready else ("%.1fs" % c.dodge_cd if c.dodge_cd > 0.05 else "Sin est.")
 	h._dodge_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.65) if dodge_ready else Color(0.95, 0.70, 0.35))
 
-	var cw := h.world.carried_weight(c)
-	var cap := h.world.capacity(c)
-	var enc := h.world.is_encumbered(c)
+	var cw: float = h.world.carried_weight(c)
+	var cap: float = h.world.capacity(c)
+	var enc: bool = h.world.is_encumbered(c)
 	h._bag_lbl.text = "%.1f/%d" % [cw, int(round(cap))]
 	h._bag_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.38) if enc else Color(0.86, 0.90, 0.94))
 
-	var fl_on := h.view.is_flashlight_on()
+	var fl_on: bool = h.view.is_flashlight_on()
 	h._flash_btn.text = "ON" if fl_on else "OFF"
 	h._flash_btn.modulate = Color(1.0, 0.92, 0.48) if fl_on else Color(0.70, 0.76, 0.82)
 

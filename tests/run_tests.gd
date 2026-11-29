@@ -18,6 +18,7 @@ func _bare_world() -> World:
 	for c in w.chars:
 		c.pos = Vector2(3, 3)
 		c.weapon = ""
+		c.ammo.clear()   # sin arma no hay munición: si no, el depósito en base la devuelve a la reserva y falsea los conteos
 	return w
 
 ## Pone al personaje 0 como cebo junto a la central (lado este, donde vienen los zombis de prueba): las oleadas persiguen personajes.
@@ -256,6 +257,7 @@ func test_combat_and_ammo() -> void:
 	check(w.weapon_stats(ch)["municion"] == "balas_pistola", "arranca con pistola")
 	check(ch.ammo.get("balas_pistola", 0) > 0, "reabastecido en la base")
 	var before: int = ch.ammo["balas_pistola"]
+	w._deposit_t[ch.id] = 0.0   # evita que el reabastecimiento en base rellene la munición en el mismo tick del disparo
 	w.swarm.add("caminante", ch.pos + Vector2(4, 0))
 	_run(w, 300, func(): return w.swarm.count == 0)
 	check(w.swarm.count == 0, "mató al zombie que se acercó")
@@ -1007,17 +1009,18 @@ func test_loot_tables_and_zone_progression() -> void:
 	check(saw_mil_t3, "depósito militar en zona tier 3 suelta armamento y equipo tier 3")
 	check(total_t3 > total_t1, "zona tier 3 genera más cantidad y tiradas de botín que zona tier 1")
 	# 4. WorldSave conserva zone_tier de contenedores
-	var w := World.new(_data, 99, false, false)
+	var w := World.new(_data, 99)
 	var has_t2_or_t3 := false
-	for c in w.containers:
+	for c in w.containers.values():
 		if c.zone_tier >= 2:
 			has_t2_or_t3 = true
 			break
 	check(has_t2_or_t3, "el mapa genera contenedores con zone_tier >= 2 en POIs peligrosos")
 	if not w.containers.is_empty():
-		w.containers[0].zone_tier = 3
+		var first_id: int = w.containers.keys()[0]
+		w.containers[first_id].zone_tier = 3
 		var w2 := WorldSave.from_dict(_data, WorldSave.to_dict(w))
-		check(w2.containers[0].zone_tier == 3, "WorldSave persiste zone_tier de cada contenedor")
+		check(w2.containers[first_id].zone_tier == 3, "WorldSave persiste zone_tier de cada contenedor")
 
 func test_expanded_weapons_and_noise() -> void:
 	print("catálogo ampliado de armas y ruido desde JSON")
@@ -1108,6 +1111,7 @@ func test_fatigue_and_encumbrance() -> void:
 		w.tick()
 	check(ch.stamina <= w.effective_max_stamina(ch) + 0.05, "la estamina no regenera por encima del tope reducido por fatiga")
 	# 2. Descansar en base recupera fatiga mucho más rápido que fuera de base
+	ch.fatigue = 30.0   # tras el sprint casi no queda fatiga: partimos de un valor alto para poder comparar
 	var fat_out_before := ch.fatigue
 	for _t in 60:
 		w.tick()
@@ -1611,6 +1615,7 @@ func test_bugfixes_tower_fog_lights_save() -> void:
 	ch.pos = Vector2(tc) + Vector2(0.5, 0.5)
 	ch.weapon = "pistola"
 	ch.ammo = {"balas_pistola": 7}
+	wt._deposit_t[ch.id] = 0.0   # evita el reabastecimiento en base durante el tick de la prueba
 	wt.cmd_operate(0, tc)
 	wt.tick()
 	check(wt.is_operating(ch), "operador queda activo en torre vigía")
@@ -1839,8 +1844,8 @@ func test_phase1_sim_bugfixes() -> void:
 	wp.grid.damage(mi, 70.0) # queda con 50/120 HP
 	wp.chars[0].pos = Vector2(mc) + Vector2(1.0, 0.5)
 	wp.reserve["madera"] = 1
-	wp.chars[0].repair_acc = 0.8
 	wp.cmd_repair([0], mc, false)
+	wp.chars[0].repair_acc = 0.8   # después de la orden: set_order reinicia repair_acc
 	WorldCharOrders.do_repair(wp, wp.chars[0], 10.0)
 	check(wp.reserve["madera"] == 0 and is_equal_approx(wp.chars[0].repair_acc, 0.0) and wp.chars[0].is_idle(),
 		"reparación con último material consume lo disponible, limpia repair_acc y termina la orden")
@@ -2032,7 +2037,7 @@ func test_phase3_perf_and_scaling() -> void:
 	check(wh.swarm.state[wh.swarm.index_of(got_near)] == 1, "emit_noise espacial alerta a zombies cercanos")
 	check(WorldCombat.nearest_visible_zombie(wh, Vector2(hc), 12.0) >= 0, "nearest_visible_zombie espacial detecta objetivo visible")
 	wh.sites.append({"nombre": "Sitio Prueba", "pos": Vector2(hc) + Vector2(9.5, 0.0), "founded": false})
-	check(not wh.site_cleared(wh.sites[0]), "site_cleared usa any_in_radius espacial y detecta ocupación")
+	check(not wh.site_cleared(wh.sites[wh.sites.size() - 1]), "site_cleared usa any_in_radius espacial y detecta ocupación")
 
 	# 3. Niebla incremental: skip estacionario, limpieza selectiva al moverse y respaldo externo
 	var wf := _bare_world()
@@ -2050,13 +2055,13 @@ func test_phase3_perf_and_scaling() -> void:
 			exp_manual += 1
 	check(wf.fog_version == fv0 + 1 and not wf.cell_visible(far_left) and wf._explored_count == exp_manual,
 		"_update_fog incremental limpia celdas previas y mantiene _explored_count exacto")
-	# Respaldo ante modificación externa estilo demo_city (visible.fill(1) + fog_version += 1)
+	# Respaldo ante modificación externa estilo demo_city (se comprueba (200,200): (1,1) la ve el segundo personaje, que está en (3,3)) — visible.fill(1) + fog_version += 1
 	wf.visible.fill(1)
 	wf.explored.fill(1)
 	wf.fog_version += 1
 	wf.recount_explored()
 	wf._update_fog()
-	check(wf.cell_visible(wf.cell_of(wf.chars[0].pos)) and not wf.cell_visible(Vector2i(1, 1)),
+	check(wf.cell_visible(wf.cell_of(wf.chars[0].pos)) and not wf.cell_visible(Vector2i(200, 200)),
 		"_update_fog limpia visible completo si fog_version fue alterado externamente")
 
 
@@ -2503,7 +2508,7 @@ func test_polish_phase2_fixes() -> void:
 	check(not wt.nav.is_point_solid(wt.cell_of(rc.order["dest"])),
 		"retroceso reactivo esquiva agua/obstáculos tras la espalda")
 	check(rhp_after_t1 < 200.0, "retroceso reactivo también dispara en el tick que inicia la retirada")
-	for _t in 15:
+	for _t in 30:   # la pistola tarda ~0.67 s entre disparos: hay que esperar al segundo
 		wt.tick()
 	var rhp_later := wt.swarm.hp[wt.swarm.index_of(z_ret)]
 	check(rhp_later < rhp_after_t1, "sigue disparando al zombi mientras se retira")
@@ -2541,7 +2546,7 @@ func test_polish_phase2_fixes() -> void:
 		"radio": 6.0, "hp": 500.0, "max_hp": 500.0, "alive": true, "rel": -100, "ofertas": [], "botin": {}, "recruited": false,
 		"raid_t": 999.0, "max_guards": 0, "guard_regen_t": 90.0})
 	wr2._spawn_npc(0, Vector2(rc2.x + 4.5, rc2.y + 0.5), Vector2(rc2.x + 12, rc2.y), "hostil", true)
-	for _t in 50:
+	for _t in 100:   # rodea la central (tile sólido) a ~2.3 tiles/s: 50 ticks no alcanzan a cruzarla
 		wr2.tick()
 	check(wr2.npcs[0]["pos"].x < float(rc2.x),
 		"sin defensas destructibles, el saqueador cruza para cazar sobrevivientes en lugar de disparar a central")
@@ -2556,14 +2561,14 @@ func test_polish_phase2_fixes() -> void:
 	wc.npcs[0]["hp"] = 50.0
 	wc.npcs[0]["last_hit_t"] = 0.0
 	wc.game_time = 25.0
-	for _t in 20:
+	for _t in 90:   # la curación fuera de combate es de 3.5 HP/s: hacen falta ~3 s para superar el umbral
 		wc.tick()
 	check(float(wc.npcs[0]["hp"]) > 55.0 and wc.communities[0]["hp"] > 300.0,
 		"guardias aliados recuperan salud fuera de combate")
 	WorldCommunities.damage_npc_by_zombie(wc, wc.npcs[1], 999.0)
 	check(wc.communities[0]["alive"], "comunidad aliada sigue viva mientras quede al menos un guardia")
 	wc.game_time += 12.0
-	wc.communities[0]["guard_regen_t"] = 0.5
+	wc.communities[0]["guard_regen_t"] = 0.3   # margen: con 0.5 y 15 ticks el redondeo float lo deja en un positivo mínimo
 	for _t in 15:
 		wc.tick()
 	var alive_after_reinf := 0
@@ -2589,7 +2594,7 @@ func test_polish_phase2_fixes() -> void:
 	check(wo.outpost_fields.size() == 1 and wo.outpost_fields[0].in_window(46, 40),
 		"puesto lejano crea su CostField secundario")
 	var z_out := wo.swarm.add("caminante", Vector2(46.5, 40.5))
-	for _t in 160:
+	for _t in 360:   # el rodeo del muro mide ~10 tiles a ~1.2 tiles/s
 		wo.tick()
 	var zoi := wo.swarm.index_of(z_out)
 	check(zoi >= 0 and wo.swarm.pos[zoi].distance_to(wo.chars[0].pos) < 2.5,

@@ -194,14 +194,14 @@ static func draw_map_layers(h, ctrl: Control, px_size: float, detailed: bool) ->
 				ctrl.draw_circle(dest_p * s, 2.8, Color(col.r, col.g, col.b, 0.85))
 				prev_p = dest_p
 			else:
-				var o_tp := WorldViewSync.order_target_pos(h.world, c.order)
+				var o_tp: Variant = WorldViewSync.order_target_pos(h.world, c.order)
 				if o_tp != null:
 					var dp: Vector2 = o_tp
 					ctrl.draw_line(prev_p * s, dp * s, Color(col.r, col.g, col.b, 0.72), 1.4)
 					ctrl.draw_circle(dp * s, 2.8, Color(col.r, col.g, col.b, 0.85))
 					prev_p = dp
 			for qord in c.order_queue:
-				var q_tp := WorldViewSync.order_target_pos(h.world, qord)
+				var q_tp: Variant = WorldViewSync.order_target_pos(h.world, qord)
 				if q_tp != null:
 					var qp: Vector2 = q_tp
 					ctrl.draw_line(prev_p * s, qp * s, Color(0.35, 0.88, 1.0, 0.72), 1.2)

@@ -954,10 +954,10 @@ func _build() -> void:
 	var ehdr := HBoxContainer.new()
 	ehdr.add_theme_constant_override("separation", 8)
 	evb.add_child(ehdr)
-	var eic := TextureRect.new()
-	eic.texture = GameIcons.get_icon("backpack", Color(0.92, 0.84, 0.50), 22)
-	eic.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	ehdr.add_child(eic)
+	var eqic := TextureRect.new()
+	eqic.texture = GameIcons.get_icon("backpack", Color(0.92, 0.84, 0.50), 22)
+	eqic.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	ehdr.add_child(eqic)
 	var etitle := Label.new()
 	etitle.text = "EQUIPO Y SUMINISTROS"
 	etitle.add_theme_font_size_override("font_size", 18)
